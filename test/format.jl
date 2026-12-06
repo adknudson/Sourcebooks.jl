@@ -45,6 +45,26 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
         @test_throws ArgumentError Cell("x = 2"; layer=:unknown)
     end
 
+    @testset "equal values hash alike" begin
+        id = UUID("10000000-0000-4000-8000-000000000003")
+        cell_a = Cell("x = 3"; id=id, metadata=Dict("note" => "kept"))
+        cell_b = Cell("x = 3"; id=id, metadata=Dict("note" => "kept"))
+
+        @test cell_a == cell_b
+        @test hash(cell_a) == hash(cell_b)
+        @test cell_a in Set([cell_b])
+
+        project_a = Sourcebooks.ProjectFile("Project")
+        project_b = Sourcebooks.ProjectFile("Project")
+        @test hash(project_a) == hash(project_b)
+        @test project_a in Set([project_b])
+
+        sheet_a = Sourcebooks.SheetFile("sheet.jl"; cells=[cell_a])
+        sheet_b = Sourcebooks.SheetFile("sheet.jl"; cells=[cell_b])
+        @test hash(sheet_a) == hash(sheet_b)
+        @test sheet_a in Set([sheet_b])
+    end
+
     @testset "the example project file parses" begin
         project = Sourcebooks.read_project_file(
             joinpath(EXAMPLE_ROOT, "src", "ReactiveProject.jl"),
@@ -161,6 +181,92 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
         @test reparsed == sheet
     end
 
+    @testset "a commented cell without disabled metadata stays enabled" begin
+        text = """
+        ### A Pluto.jl notebook ###
+        # v0.20.0
+
+        # ╔═╡ 41000000-0000-4000-8000-000000000001
+        #=╠═╡
+        x = 1
+          ╠═╡ =#
+
+        # ╔═╡ Cell order:
+        # ╠═41000000-0000-4000-8000-000000000001
+        """
+
+        sheet = Sourcebooks.parse_sheet(text; name="static.jl")
+        cell = only(sheet.cells)
+
+        @test !cell.disabled
+        @test cell.code == "x = 1"
+    end
+
+    @testset "nested metadata round-trips" begin
+        id = UUID("42000000-0000-4000-8000-000000000001")
+        cell = Cell("x = 1";
+            id=id,
+            sheet="meta.jl",
+            metadata=Dict("ui" => Dict("width" => 10), "note" => "kept"),
+        )
+        sheet = Sourcebooks.SheetFile("meta.jl"; cells=[cell])
+
+        text = Sourcebooks.format_sheet(sheet)
+        @test occursin("# ╠═╡ [ui]", text)
+        @test occursin("# ╠═╡ width = 10", text)
+
+        reparsed = Sourcebooks.parse_sheet(text; name="meta.jl")
+        @test reparsed == sheet
+        @test reparsed.cells[1].code == "x = 1"
+    end
+
+    @testset "the sheet version comes from the header" begin
+        text = """
+        ### A Pluto.jl notebook ###
+        # v0.20.0
+
+        # ╔═╡ 43000000-0000-4000-8000-000000000001
+        # v2
+        x = 1
+
+        # ╔═╡ Cell order:
+        # ╠═43000000-0000-4000-8000-000000000001
+        """
+
+        @test Sourcebooks.parse_sheet(text; name="version.jl").version == "0.20.0"
+    end
+
+    @testset "order validation rejects incomplete or unknown entries" begin
+        cell = Cell("x = 1"; sheet="t.jl")
+        sheet = Sourcebooks.SheetFile("t.jl"; cells=[cell], display_order=UUID[])
+        @test_throws ArgumentError Sourcebooks.format_sheet(sheet)
+
+        project = Sourcebooks.ProjectFile("Project";
+            includes=["inputs.jl"],
+            sheet_order=["summary.jl"],
+        )
+        @test_throws ArgumentError Sourcebooks.format_project(project)
+        @test_throws ArgumentError Sourcebooks.parse_project("""
+        module Project
+        include("inputs.jl")
+        end
+
+        # ╔═╡ Sheet order:
+        # ╠═summary.jl
+        """)
+
+        @test_throws ArgumentError Sourcebooks.parse_sheet("""
+        ### A Pluto.jl notebook ###
+        # v0.20.0
+
+        # ╔═╡ 44000000-0000-4000-8000-000000000001
+        x = 1
+
+        # ╔═╡ Cell order:
+        # ╠═not-a-uuid
+        """)
+    end
+
     @testset "writers create files that parse back" begin
         source = Sourcebooks.read_project_files(EXAMPLE_ROOT)
 
@@ -176,8 +282,14 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
 
     @testset "a malformed file raises an informative error" begin
         @test_throws ArgumentError Sourcebooks.parse_project("# v0.1.0\n")
-        @test_throws ArgumentError Sourcebooks.parse_sheet(
-            "# ╔═╡ 50000000-0000-4000-8000-000000000001\n# ╠═╡ layer = \"wrong\"\nx = 1\n",
-        )
+        @test_throws ArgumentError Sourcebooks.parse_sheet("function broken(\n")
+        @test_throws ArgumentError Sourcebooks.parse_sheet("""
+        ### A Pluto.jl notebook ###
+        # v0.20.0
+
+        # ╔═╡ 50000000-0000-4000-8000-000000000001
+        # ╠═╡ layer = "wrong"
+        x = 1
+        """)
     end
 end

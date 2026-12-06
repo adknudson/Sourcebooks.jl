@@ -60,3 +60,6 @@ function Base.:(==)(a::Cell, b::Cell)
            a.disabled == b.disabled &&
            a.metadata == b.metadata
 end
+
+# Equal cells share an id, so the id alone gives a hash that agrees with `==`.
+Base.hash(cell::Cell, h::UInt) = hash(cell.id, h)

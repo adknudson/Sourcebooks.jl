@@ -75,6 +75,8 @@ function Base.:(==)(a::ProjectFile, b::ProjectFile)
            a.sheet_order == b.sheet_order
 end
 
+Base.hash(project::ProjectFile, h::UInt) = hash(project.name, h)
+
 function Base.:(==)(a::SheetFile, b::SheetFile)
     return a.name == b.name &&
            a.version == b.version &&
@@ -82,8 +84,34 @@ function Base.:(==)(a::SheetFile, b::SheetFile)
            a.display_order == b.display_order
 end
 
+Base.hash(sheet::SheetFile, h::UInt) = hash(sheet.name, h)
+
 function Base.:(==)(a::ProjectSource, b::ProjectSource)
     return a.root == b.root && a.project == b.project && a.sheets == b.sheets
+end
+
+Base.hash(source::ProjectSource, h::UInt) = hash(source.root, h)
+
+function validate_project_order(project::ProjectFile, filename::AbstractString="<project>")
+    length(unique(project.includes)) == length(project.includes) || throw(ArgumentError(
+        "$filename: duplicate sheet include",
+    ))
+    length(unique(project.sheet_order)) == length(project.sheet_order) || throw(ArgumentError(
+        "$filename: duplicate sheet in sheet order",
+    ))
+
+    for sheet in project.sheet_order
+        sheet in project.includes || throw(ArgumentError(
+            "$filename: sheet order names unknown sheet $sheet",
+        ))
+    end
+    for sheet in project.includes
+        sheet in project.sheet_order || throw(ArgumentError(
+            "$filename: sheet order omits sheet $sheet",
+        ))
+    end
+
+    return project
 end
 
 const CELL_HEADER_RE = r"^#\s*╔═╡\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*$"
@@ -150,7 +178,9 @@ function parse_project(text::AbstractString; filename::AbstractString="<project>
             isempty(stripped) && continue
 
             matched = match(r"^#\s*[╠╟][─═]\s*(\S+)\s*$", stripped)
-            matched === nothing && break
+            matched === nothing && throw(ArgumentError(
+                "$filename: invalid sheet order line $(repr(stripped))",
+            ))
             push!(sheet_order, String(matched.captures[1]))
         end
     end
@@ -159,8 +189,9 @@ function parse_project(text::AbstractString; filename::AbstractString="<project>
         append!(sheet_order, includes)
     end
 
-    return ProjectFile(name; version=version, imports=imports, includes=includes,
+    project = ProjectFile(name; version=version, imports=imports, includes=includes,
         sheet_order=sheet_order)
+    return validate_project_order(project, filename)
 end
 
 """
@@ -169,6 +200,7 @@ end
 Write a `ProjectFile` as canonical entry file text.
 """
 function format_project(project::ProjectFile)
+    validate_project_order(project, "<project>")
     lines = String[
         "### A Sourcebooks.jl project ###",
         "# v$(project.version)",
@@ -200,12 +232,15 @@ end
 
 Parse the text of one Pluto-format sheet file. The parser reads cell UUIDs,
 code, layer metadata, disabled blocks, extra metadata, and display order. It
-does not parse or run the cell code.
+does not parse or run the cell code. Leading and trailing blank lines in cell
+code may be trimmed.
 """
 function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
     filename::AbstractString=name)
     lines = source_lines(text)
-    version = something(source_version(lines, length(lines)), "0.20.0")
+    isempty(lines) || lines[1] == "### A Pluto.jl notebook ###" || throw(ArgumentError(
+        "$filename: not a Pluto.jl notebook",
+    ))
 
     order_index = findfirst(line -> strip(line) == CELL_ORDER_HEADER, lines)
     footer_index = something(order_index, length(lines) + 1)
@@ -215,6 +250,9 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
         index >= footer_index && break
         occursin(CELL_HEADER_RE, line) && push!(header_indices, index)
     end
+
+    version_stop = isempty(header_indices) ? footer_index - 1 : header_indices[1] - 1
+    version = something(source_version(lines, version_stop), "0.20.0")
 
     parts = NamedTuple[]
     seen_ids = Set{UUID}()
@@ -228,26 +266,26 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
         block = lines[(start + 1):(stop - 1)]
         metadata = Dict{String,Any}()
         index = 1
+        while index <= length(block) && isempty(strip(block[index]))
+            index += 1
+        end
+
+        metadata_lines = String[]
         while index <= length(block)
             stripped = strip(block[index])
-            if isempty(stripped)
-                index += 1
-                continue
-            end
             startswith(stripped, "# ╠═╡") || break
-
-            payload = strip(chopprefix(stripped, "# ╠═╡"))
-            if !isempty(payload)
-                parsed = try
-                    TOML.parse(payload)
-                catch error
-                    throw(ArgumentError(
-                        "$filename: invalid metadata for cell $id: $(sprint(showerror, error))",
-                    ))
-                end
-                merge!(metadata, parsed)
-            end
+            push!(metadata_lines, strip(chopprefix(stripped, "# ╠═╡")))
             index += 1
+        end
+
+        if !isempty(metadata_lines)
+            metadata = try
+                TOML.parse(join(metadata_lines, "\n"))
+            catch error
+                throw(ArgumentError(
+                    "$filename: invalid metadata for cell $id: $(sprint(showerror, error))",
+                ))
+            end
         end
 
         code_lines = block[index:end]
@@ -255,12 +293,11 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
             pop!(code_lines)
         end
 
-        disabled_block = false
         code = join(code_lines, "\n")
         if startswith(code, "#=╠═╡") && endswith(code, "╠═╡ =#")
-            disabled_block = true
+            # This wrapper also marks static-error cells, so it does not set `disabled`.
             code = chopsuffix(chopprefix(code, "#=╠═╡"), "╠═╡ =#")
-            code = strip(code, '\n')
+            code = rstrip(strip(code, '\n'))
             code_lines = isempty(code) ? String[] : split(code, '\n')
         end
 
@@ -282,7 +319,7 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
             id=id,
             code=code,
             layer=layer,
-            disabled=disabled_block || disabled_value,
+            disabled=disabled_value,
             metadata=metadata,
         ))
     end
@@ -295,7 +332,9 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
             isempty(stripped) && continue
 
             matched = match(r"^#\s*(╠═|╟─)\s*([0-9a-fA-F-]{36})\s*$", stripped)
-            matched === nothing && break
+            matched === nothing && throw(ArgumentError(
+                "$filename: invalid cell order line $(repr(stripped))",
+            ))
             id = UUID(matched.captures[2])
             push!(display_order, id)
             matched.captures[1] == "╟─" && push!(folded_ids, id)
@@ -330,22 +369,19 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
     return SheetFile(name; version=version, cells=cells, display_order=display_order)
 end
 
-function toml_metadata_line(key::AbstractString, value)
-    text = strip(sprint(TOML.print, Dict(String(key) => value)))
-    return "# ╠═╡ $text"
-end
-
 function cell_metadata_lines(cell::Cell)
-    lines = String[]
-    if cell.layer !== :transform
-        push!(lines, toml_metadata_line("layer", String(cell.layer)))
-    end
-    cell.disabled && push!(lines, toml_metadata_line("disabled", true))
-    for key in sort!(collect(keys(cell.metadata)))
+    metadata = Dict{String,Any}()
+    cell.layer === :transform || (metadata["layer"] = String(cell.layer))
+    cell.disabled && (metadata["disabled"] = true)
+    for (key, value) in cell.metadata
         key in ("layer", "disabled") && continue
-        push!(lines, toml_metadata_line(key, cell.metadata[key]))
+        metadata[key] = value
     end
-    return lines
+    isempty(metadata) && return String[]
+
+    text = strip(sprint(io -> TOML.print(io, metadata; sorted=true)))
+    isempty(text) && return String[]
+    return ["# ╠═╡ $line" for line in split(text, '\n')]
 end
 
 """
@@ -367,6 +403,11 @@ function format_sheet(sheet::SheetFile)
     for id in sheet.display_order
         haskey(cells_by_id, id) || throw(ArgumentError(
             "$(sheet.name): display order names unknown cell $id",
+        ))
+    end
+    for id in cell_ids
+        id in sheet.display_order || throw(ArgumentError(
+            "$(sheet.name): display order omits cell $id",
         ))
     end
 
