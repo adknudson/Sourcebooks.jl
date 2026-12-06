@@ -1,0 +1,349 @@
+using Test
+using UUIDs
+using PlutoDependencyExplorer
+using Sourcebooks
+
+const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+
+@testset "format" begin
+    @testset "Cell stores one reactive cell" begin
+        cell = Cell("x = 1")
+
+        @test cell isa PlutoDependencyExplorer.AbstractCell
+        @test cell.id isa UUID
+        @test cell.sheet === nothing
+        @test cell.code == "x = 1"
+        @test cell.layer === :transform
+        @test !cell.folded
+        @test !cell.disabled
+        @test isempty(cell.metadata)
+    end
+
+    @testset "Cell accepts every keyword" begin
+        id = UUID("10000000-0000-4000-8000-000000000001")
+        cell = Cell("left = [1]";
+            id=id,
+            sheet="inputs.jl",
+            layer=:define,
+            folded=true,
+            disabled=true,
+            metadata=Dict("note" => "kept"),
+        )
+
+        @test cell.id == id
+        @test cell.sheet == "inputs.jl"
+        @test cell.layer === :define
+        @test cell.folded
+        @test cell.disabled
+        @test cell.metadata == Dict("note" => "kept")
+    end
+
+    @testset "Cell accepts a string id and rejects an unknown layer" begin
+        id = UUID("10000000-0000-4000-8000-000000000002")
+
+        @test Cell("x = 2"; id="10000000-0000-4000-8000-000000000002").id == id
+        @test_throws ArgumentError Cell("x = 2"; layer=:unknown)
+        @test_throws ArgumentError Cell("x = 2"; metadata=Dict("layer" => "define"))
+        @test_throws ArgumentError Cell("x = 2"; metadata=Dict("disabled" => true))
+    end
+
+    @testset "equal values hash alike" begin
+        id = UUID("10000000-0000-4000-8000-000000000003")
+        cell_a = Cell("x = 3"; id=id, metadata=Dict("note" => "kept"))
+        cell_b = Cell("x = 3"; id=id, metadata=Dict("note" => "kept"))
+
+        @test cell_a == cell_b
+        @test hash(cell_a) == hash(cell_b)
+        @test cell_a in Set([cell_b])
+
+        project_a = Sourcebooks.ProjectFile("Project")
+        project_b = Sourcebooks.ProjectFile("Project")
+        @test hash(project_a) == hash(project_b)
+        @test project_a in Set([project_b])
+
+        sheet_a = Sourcebooks.SheetFile("sheet.jl"; cells=[cell_a])
+        sheet_b = Sourcebooks.SheetFile("sheet.jl"; cells=[cell_b])
+        @test hash(sheet_a) == hash(sheet_b)
+        @test sheet_a in Set([sheet_b])
+    end
+
+    @testset "the example project file parses" begin
+        project = Sourcebooks.read_project_file(
+            joinpath(EXAMPLE_ROOT, "src", "ReactiveProject.jl"),
+        )
+
+        @test project.name == "ReactiveProject"
+        @test project.version == "0.1.0"
+        @test project.imports == ["using TOML"]
+        @test project.includes == ["inputs.jl", "calculations.jl", "summary.jl"]
+        @test project.sheet_order == ["summary.jl", "inputs.jl", "calculations.jl"]
+    end
+
+    @testset "the example sheets parse" begin
+        source = Sourcebooks.read_project_files(EXAMPLE_ROOT)
+
+        @test source.project.name == "ReactiveProject"
+        @test [sheet.name for sheet in source.sheets] ==
+              ["inputs.jl", "calculations.jl", "summary.jl"]
+
+        inputs = source.sheets[1]
+        @test inputs.version == "0.20.0"
+        @test [cell.code for cell in inputs.cells] == [
+            "left = TOML.parsefile(joinpath(@__DIR__, \"..\", \"data\", \"left.toml\"))[\"values\"]",
+            "right = [5, 7]",
+            "weight = 1",
+        ]
+        @test [cell.layer for cell in inputs.cells] == [:define, :define, :define]
+        @test [cell.id for cell in inputs.cells] == [
+            UUID("10000000-0000-4000-8000-000000000001"),
+            UUID("10000000-0000-4000-8000-000000000002"),
+            UUID("10000000-0000-4000-8000-000000000003"),
+        ]
+        @test inputs.display_order == [cell.id for cell in inputs.cells]
+        @test all(cell -> !cell.folded, inputs.cells)
+        @test all(cell -> !cell.disabled, inputs.cells)
+
+        calculations = source.sheets[2]
+        @test [cell.code for cell in calculations.cells] == [
+            "weighted_sum(xs, w) = w * sum(xs)",
+            "left_sum = weighted_sum(left, weight)",
+            "right_sum = sum(right)",
+            "total = left_sum + right_sum",
+        ]
+        @test [cell.layer for cell in calculations.cells] ==
+              [:transform, :transform, :transform, :transform]
+        @test [cell.folded for cell in calculations.cells] ==
+              [true, false, false, false]
+        @test calculations.display_order == [
+            UUID("20000000-0000-4000-8000-000000000004"),
+            UUID("20000000-0000-4000-8000-000000000002"),
+            UUID("20000000-0000-4000-8000-000000000003"),
+            UUID("20000000-0000-4000-8000-000000000001"),
+        ]
+
+        summary = source.sheets[3]
+        @test [cell.layer for cell in summary.cells] == [:present, :present]
+        @test summary.display_order == [
+            UUID("30000000-0000-4000-8000-000000000002"),
+            UUID("30000000-0000-4000-8000-000000000001"),
+        ]
+    end
+
+    @testset "the example project round-trips without changing text" begin
+        source = Sourcebooks.read_project_files(EXAMPLE_ROOT)
+
+        project_path = joinpath(EXAMPLE_ROOT, "src", "ReactiveProject.jl")
+        @test Sourcebooks.format_project(source.project) == read(project_path, String)
+        @test Sourcebooks.parse_project(read(project_path, String)) == source.project
+
+        for sheet in source.sheets
+            path = joinpath(EXAMPLE_ROOT, "src", sheet.name)
+            text = read(path, String)
+            @test Sourcebooks.format_sheet(sheet) == text
+            @test Sourcebooks.parse_sheet(text; name=sheet.name) == sheet
+        end
+    end
+
+    @testset "disabled, folded, and extra metadata round-trip" begin
+        text = """
+        ### A Pluto.jl notebook ###
+        # v0.20.0
+
+        # ╔═╡ 40000000-0000-4000-8000-000000000001
+        # ╠═╡ layer = "present"
+        # ╠═╡ disabled = true
+        #=╠═╡
+        error("this code must not run")
+        ╠═╡ =#
+
+        # ╔═╡ 40000000-0000-4000-8000-000000000002
+        # ╠═╡ note = "keep me"
+        y = x + 1
+
+        # ╔═╡ Cell order:
+        # ╟─40000000-0000-4000-8000-000000000001
+        # ╠═40000000-0000-4000-8000-000000000002
+        """
+
+        sheet = Sourcebooks.parse_sheet(text; name="custom.jl")
+
+        @test length(sheet.cells) == 2
+        first_cell, second_cell = sheet.cells
+        @test first_cell.layer === :present
+        @test first_cell.disabled
+        @test first_cell.folded
+        @test first_cell.code == "error(\"this code must not run\")"
+        @test second_cell.layer === :transform
+        @test !second_cell.disabled
+        @test !second_cell.folded
+        @test second_cell.metadata == Dict("note" => "keep me")
+        @test sheet.display_order == [first_cell.id, second_cell.id]
+
+        reparsed = Sourcebooks.parse_sheet(Sourcebooks.format_sheet(sheet); name="custom.jl")
+        @test reparsed == sheet
+    end
+
+    @testset "a commented cell without disabled metadata stays enabled" begin
+        text = """
+        ### A Pluto.jl notebook ###
+        # v0.20.0
+
+        # ╔═╡ 41000000-0000-4000-8000-000000000001
+        #=╠═╡
+        x = 1
+          ╠═╡ =#
+
+        # ╔═╡ Cell order:
+        # ╠═41000000-0000-4000-8000-000000000001
+        """
+
+        sheet = Sourcebooks.parse_sheet(text; name="static.jl")
+        cell = only(sheet.cells)
+
+        @test !cell.disabled
+        @test cell.code == "x = 1"
+    end
+
+    @testset "commented cells unwrap with blank lines and padded markers" begin
+        text = """
+        ### A Pluto.jl notebook ###
+        # v0.20.0
+
+        # ╔═╡ 41000000-0000-4000-8000-000000000002
+        # ╠═╡ disabled = true
+
+          #=╠═╡  
+        x = 1   
+        ╠═╡ =#  
+
+        # ╔═╡ Cell order:
+        # ╠═41000000-0000-4000-8000-000000000002
+        """
+
+        sheet = Sourcebooks.parse_sheet(text; name="spaced.jl")
+        cell = only(sheet.cells)
+
+        @test cell.disabled
+        @test cell.code == "x = 1   "
+        @test Sourcebooks.parse_sheet(Sourcebooks.format_sheet(sheet); name="spaced.jl") == sheet
+    end
+
+    @testset "project files round-trip sheet names with spaces" begin
+        project = Sourcebooks.ProjectFile("SpacedProject";
+            includes=["my inputs.jl", "nested/cash flow.jl"],
+            sheet_order=["nested/cash flow.jl", "my inputs.jl"],
+        )
+
+        text = Sourcebooks.format_project(project)
+        @test Sourcebooks.parse_project(text) == project
+    end
+
+    @testset "nested metadata round-trips" begin
+        id = UUID("42000000-0000-4000-8000-000000000001")
+        cell = Cell("x = 1";
+            id=id,
+            sheet="meta.jl",
+            metadata=Dict("ui" => Dict("width" => 10), "note" => "kept"),
+        )
+        sheet = Sourcebooks.SheetFile("meta.jl"; cells=[cell])
+
+        text = Sourcebooks.format_sheet(sheet)
+        @test occursin("# ╠═╡ [ui]", text)
+        @test occursin("# ╠═╡ width = 10", text)
+
+        reparsed = Sourcebooks.parse_sheet(text; name="meta.jl")
+        @test reparsed == sheet
+        @test reparsed.cells[1].code == "x = 1"
+    end
+
+    @testset "the sheet version comes from the header" begin
+        text = """
+        ### A Pluto.jl notebook ###
+        # v0.20.0
+
+        # ╔═╡ 43000000-0000-4000-8000-000000000001
+        # v2
+        x = 1
+
+        # ╔═╡ Cell order:
+        # ╠═43000000-0000-4000-8000-000000000001
+        """
+
+        @test Sourcebooks.parse_sheet(text; name="version.jl").version == "0.20.0"
+    end
+
+    @testset "order validation rejects incomplete or unknown entries" begin
+        cell = Cell("x = 1"; sheet="t.jl")
+        sheet = Sourcebooks.SheetFile("t.jl"; cells=[cell], display_order=UUID[])
+        @test_throws ArgumentError Sourcebooks.format_sheet(sheet)
+
+        project = Sourcebooks.ProjectFile("Project";
+            includes=["inputs.jl"],
+            sheet_order=["summary.jl"],
+        )
+        @test_throws ArgumentError Sourcebooks.format_project(project)
+        @test_throws ArgumentError Sourcebooks.parse_project("""
+        module Project
+        include("inputs.jl")
+        end
+
+        # ╔═╡ Sheet order:
+        # ╠═summary.jl
+        """)
+
+        @test_throws ArgumentError Sourcebooks.parse_sheet("""
+        ### A Pluto.jl notebook ###
+        # v0.20.0
+
+        # ╔═╡ 44000000-0000-4000-8000-000000000001
+        x = 1
+
+        # ╔═╡ Cell order:
+        # ╠═not-a-uuid
+        """)
+
+        err = try
+            Sourcebooks.parse_sheet("""
+            ### A Pluto.jl notebook ###
+            # v0.20.0
+
+            # ╔═╡ 44000000-0000-4000-8000-000000000001
+            x = 1
+
+            # ╔═╡ Cell order:
+            # ╠═000000000000000000000000000000000000
+            """; name="bad_uuid.jl")
+            nothing
+        catch error
+            error
+        end
+        @test err isa ArgumentError
+        @test occursin("bad_uuid.jl", sprint(showerror, err))
+    end
+
+    @testset "writers create files that parse back" begin
+        source = Sourcebooks.read_project_files(EXAMPLE_ROOT)
+
+        mktempdir() do root
+            write(joinpath(root, "Project.toml"), "name = \"ReactiveProject\"\n")
+            Sourcebooks.write_project_files(source, root)
+
+            reloaded = Sourcebooks.read_project_files(root)
+            @test reloaded.project == source.project
+            @test reloaded.sheets == source.sheets
+        end
+    end
+
+    @testset "a malformed file raises an informative error" begin
+        @test_throws ArgumentError Sourcebooks.parse_project("# v0.1.0\n")
+        @test_throws ArgumentError Sourcebooks.parse_sheet("function broken(\n")
+        @test_throws ArgumentError Sourcebooks.parse_sheet("""
+        ### A Pluto.jl notebook ###
+        # v0.20.0
+
+        # ╔═╡ 50000000-0000-4000-8000-000000000001
+        # ╠═╡ layer = "wrong"
+        x = 1
+        """)
+    end
+end
