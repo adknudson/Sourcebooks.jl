@@ -2,35 +2,40 @@
 
 ## What this project is
 
-Sourcebooks.jl is a headless Julia engine for projects that have multiple source
-and data files. The engine loads a project once, builds a graph of inputs and
-calculations, and reruns only the calculations that depend on a changed input.
-A source edit rebuilds the graph in the same session. A clean run and a
-refreshed session must agree on values and errors.
+Sourcebooks.jl is a Pluto-style reactive Julia backend for workbook projects
+structured as standard Julia packages. A project has `Project.toml`, a module
+entry file (`src/<Name>.jl`), and one included `.jl` file per sheet tab.
+Comment markers store cell UUIDs, layer metadata, cell display order, and UI
+tab order. Code saves in dependency order so `using <Name>` and `Pkg.test()`
+run in plain Julia without Sourcebooks installed. When a cell changes in a live
+session, the engine reruns only that cell and its dependents.
 
-The long-term design is a domain-agnostic reactive workbook kernel. It has three
-layers: Define (typed data), Transform (pure functions), and Present (layout
-only). Presentation never feeds calculation. The first domain plugin will cover
-casino and slot math, but the kernel stays general. See `ref/` for the design
+The design is a domain-agnostic reactive workbook kernel with three layers:
+Define (typed data), Transform (pure functions and calculations), and Present
+(layout and reporting only). Presentation never feeds calculation. A browser UI
+or standalone desktop app will sit on top of this backend later, and the first
+domain plugin will cover casino and slot math. See `ref/` for the design
 history.
 
 ## Where to look
 
 | Path | Holds |
 | --- | --- |
-| `PLAN.md` | Implementation scope, shared contract, and the T01 to T11 task queue. Read this before starting a task. |
+| `PLAN.md` | Implementation scope, shared contract, UI roadmap, and the T01 to T08 task queue. Read this before starting a task. |
 | `ref/` | Original design documents and review. They explain intent but do not set scope. |
 | `src/` | Engine code. The module entry point is `src/Sourcebooks.jl`. |
-| `test/` | Tests, run through `test/runtests.jl`. |
-| `examples/reactive_project/` | End-to-end example, added in T03. |
-| `benchmark/` | Refresh benchmark, added in T10. |
+| `test/` | Engine tests, run through `test/runtests.jl`. |
+| `examples/reactive_project/` | Reference multi-sheet Sourcebooks package (`ReactiveProject`) with its own `test/runtests.jl`. |
+| `benchmark/` | Reactivity benchmark, added in T07. |
 | `Project.toml` | Package metadata and dependencies. |
 
 ## Current state
 
-The repository is an early scaffold. `src/Sourcebooks.jl` is an empty module and
-there is no test suite yet. The work queue in `PLAN.md` starts at T01. Use Julia
-1.13.4 for the reference run, and use the Julia standard library for the MVP.
+`examples/reactive_project/` holds the target multi-sheet package layout. The
+work queue in `PLAN.md` starts at T01. T01 replaces the earlier declaration and
+loader scaffold in `src/` with Pluto-format sheet and cell I/O built on
+`ExpressionExplorer.jl` and `PlutoDependencyExplorer.jl`. Use Julia 1.13.4 for
+the reference run.
 
 ## Public API
 
@@ -38,16 +43,17 @@ there is no test suite yet. The work queue in `PLAN.md` starts at T01. Use Julia
 
 | Function | Purpose |
 | --- | --- |
-| `input(name, path, decode; at)` | Declare one data file as a named input. |
-| `calc(name, deps, f; at)` | Declare one calculation with ordered dependencies. |
-| `open_project(root)` | Load and evaluate a project once. Return a session. |
-| `refresh!(s; full=false)` | Read disk changes, publish results, and return the session. |
-| `inspect(s)` and `inspect(s, name)` | Read project or node status, diagnostics, and stats. |
-| `value(s, name)` | Return a value only for an `:ok` node in a usable project. |
-| `start_watching!(s; interval=0.1)` and `stop_watching!(s)` | Manage one polling task per session. |
+| `Cell(code; id, sheet, layer, folded, disabled, metadata)` | Construct one reactive cell (`:define`, `:transform`, or `:present`). |
+| `open_project(root)` and `new_project(root; name, imports, sheets)` | Load or create a multi-sheet package and evaluate runnable cells once. |
+| `save_project(s, root=s.root)` | Save `src/<Name>.jl` and sheet `.jl` files in topological execution order with display-order footers. |
+| `add_sheet!`, `delete_sheet!`, `move_sheet!`, `set_imports!` | Manage sheet tabs and module-level `using`/`import` statements. |
+| `add_cell!`, `update_cell!`, `delete_cell!`, `move_cell!`, `set_disabled!`, `set_folded!` | Edit or reorder cells and recompute only affected dependents. |
+| `inspect(s)` and `inspect(s, target)` | Read project, sheet, cell, or symbol status, diagnostics, and stats. |
+| `value(s, target)` | Return a cell output (`UUID`) or bound value (`Symbol`) only when `:ok`. |
+| `catalog(s)` and `has_visual_editor(T)` | Inspect active bindings and opt-in visual-editor traits for UI extensions. |
 
-Project status is `:ready`, `:partial`, `:invalid`, or `:restart_required`.
-Node status is `:ok`, `:error`, or `:blocked`.
+Project status is `:ready`, `:partial`, or `:invalid`.
+Cell status is `:ok`, `:error`, `:blocked`, or `:disabled`.
 
 ## Commands
 
@@ -57,27 +63,27 @@ Run the package tests from the repository root:
 julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 ```
 
-Run the example after T04 exists:
+Run the example package tests in plain Julia:
 
 ```sh
-julia --startup-file=no --project=examples/reactive_project examples/reactive_project/run.jl
+julia --startup-file=no --project=examples/reactive_project -e 'using Pkg; Pkg.test()'
 ```
 
-Run the benchmark after T10 exists:
+Run the benchmark after T07 exists:
 
 ```sh
-julia --project=. benchmark/refresh.jl
+julia --project=. benchmark/reactivity.jl
 ```
 
 ## Workflow
 
 ### Test-driven development
 
-Write the failing test first for any change that carries logic: declarations,
-graph validation, loading, refresh, watching, and statistics. Add tests to
-`test/runtests.jl` or to the included test file for that task. Then write the
-smallest implementation that passes. Run the full test command before you
-commit.
+Write the failing test first for any change that carries logic: file parsing
+and serialization, topology and layer checks, evaluation, incremental edits,
+catalog inspection, and statistics. Add tests to `test/runtests.jl` or to the
+included test file for that task. Then write the smallest implementation that
+passes. Run the full test command before you commit.
 
 Some changes do not need a new unit test: documentation, configuration, CI
 wiring, formatting, and pure scaffolding. Skip the test for those, and say why
@@ -88,12 +94,12 @@ in the pull request.
 - Start from an up-to-date `main`:
   `git switch main && git pull --ff-only`
 - Create one branch per distinct feature or plan task:
-  `git switch -c feat/T01-declarations`
+  `git switch -c feat/T01-cells-format`
 - Commit each distinct group of edits as its own commit. Keep a test and the
   code it covers in the same commit when they form one change. Do not bundle
   unrelated edits.
 - Write imperative commit messages that name the change, for example
-  `Add declaration constructors for input and calc`.
+  `Add Pluto-format sheet and cell serializer`.
 - Push the branch when the work is ready for review.
 
 ### Pull requests
@@ -111,10 +117,10 @@ branch.
 
 ### Scope
 
-Take one task from the `PLAN.md` queue at a time. Do not add an editor, a report
-generator, a domain plugin, or a parallel graph executor during the MVP queue.
-Keep changes inside the files that the task lists, unless a small supporting
-change is needed.
+Take one task from the `PLAN.md` queue at a time. Do not add a UI, a report
+generator, a domain plugin, or a parallel graph executor during the backend MVP
+queue. Keep changes inside the files that the task lists, unless a small
+supporting change is needed.
 
 ## Code and documentation style
 
@@ -136,16 +142,24 @@ that only restate the code.
 
 - Keep code, commands, paths, identifiers, numbers, and units exact.
 - Prefer one term for one thing across a file.
-- Do not commit generated files. `Manifest*.toml` stays ignored, except the
-  example manifest that T03 adds under a narrow `.gitignore` exception.
+- Do not commit generated files. `Manifest*.toml` stays ignored, except
+  `examples/reactive_project/Manifest.toml` under its narrow `.gitignore`
+  exception.
 - Do not commit unrelated working-tree changes.
 
 ## Invariants
 
-- Project files are authoritative. Cached results live in memory only.
+- Saved package files are authoritative and run as standard Julia without
+  Sourcebooks installed. Cached results live in memory only.
 - The engine never activates an environment or installs packages.
-- The engine does not infer dependencies from function bodies.
-- Transforms treat their arguments as read-only.
-- Callers must not mutate values returned by the engine.
+- Static dependencies come from Julia syntax through `ExpressionExplorer.jl`
+  and `PlutoDependencyExplorer.jl`.
+- Top-level value dependencies across sheets form a directed acyclic graph so
+  `src/<Name>.jl` can order `include` statements validly.
+- Editing or deleting a cell removes bindings it no longer defines before
+  dependents rerun.
+- Transforms treat their arguments as read-only, and callers must not mutate
+  values returned by the engine.
 - Presentation code never feeds calculation.
-- A clean run and a refreshed session must agree on values and errors.
+- Loading a saved project in plain Julia and evaluating it in a Sourcebooks
+  session must agree on values and errors.

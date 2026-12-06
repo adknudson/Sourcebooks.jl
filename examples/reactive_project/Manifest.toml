@@ -2,7 +2,7 @@
 
 julia_version = "1.13.4"
 manifest_format = "2.1"
-project_hash = "e167fcff628a9f61fab42674d0644f439a041779"
+project_hash = "2f40c59820ea0d9d0d112ac6579d755d40e9dd0c"
 
 [[deps.Dates]]
 deps = ["Printf"]
@@ -14,9 +14,10 @@ deps = ["Unicode"]
 uuid = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 version = "1.11.0"
 
-[[deps.Sourcebooks]]
-path = "../.."
-uuid = "08c86c88-94c2-45f4-adad-25d00622fb63"
+[[deps.ReactiveProject]]
+deps = ["TOML"]
+path = "."
+uuid = "d4e81f20-9a3b-4f1c-8b52-61e0c4f8a901"
 version = "0.1.0"
 
 [[deps.TOML]]
