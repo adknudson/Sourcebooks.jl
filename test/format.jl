@@ -1,0 +1,183 @@
+using Test
+using UUIDs
+using PlutoDependencyExplorer
+using Sourcebooks
+
+const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+
+@testset "format" begin
+    @testset "Cell stores one reactive cell" begin
+        cell = Cell("x = 1")
+
+        @test cell isa PlutoDependencyExplorer.AbstractCell
+        @test cell.id isa UUID
+        @test cell.sheet === nothing
+        @test cell.code == "x = 1"
+        @test cell.layer === :transform
+        @test !cell.folded
+        @test !cell.disabled
+        @test isempty(cell.metadata)
+    end
+
+    @testset "Cell accepts every keyword" begin
+        id = UUID("10000000-0000-4000-8000-000000000001")
+        cell = Cell("left = [1]";
+            id=id,
+            sheet="inputs.jl",
+            layer=:define,
+            folded=true,
+            disabled=true,
+            metadata=Dict("note" => "kept"),
+        )
+
+        @test cell.id == id
+        @test cell.sheet == "inputs.jl"
+        @test cell.layer === :define
+        @test cell.folded
+        @test cell.disabled
+        @test cell.metadata == Dict("note" => "kept")
+    end
+
+    @testset "Cell accepts a string id and rejects an unknown layer" begin
+        id = UUID("10000000-0000-4000-8000-000000000002")
+
+        @test Cell("x = 2"; id="10000000-0000-4000-8000-000000000002").id == id
+        @test_throws ArgumentError Cell("x = 2"; layer=:unknown)
+    end
+
+    @testset "the example project file parses" begin
+        project = Sourcebooks.read_project_file(
+            joinpath(EXAMPLE_ROOT, "src", "ReactiveProject.jl"),
+        )
+
+        @test project.name == "ReactiveProject"
+        @test project.version == "0.1.0"
+        @test project.imports == ["using TOML"]
+        @test project.includes == ["inputs.jl", "calculations.jl", "summary.jl"]
+        @test project.sheet_order == ["summary.jl", "inputs.jl", "calculations.jl"]
+    end
+
+    @testset "the example sheets parse" begin
+        source = Sourcebooks.read_project_files(EXAMPLE_ROOT)
+
+        @test source.project.name == "ReactiveProject"
+        @test [sheet.name for sheet in source.sheets] ==
+              ["inputs.jl", "calculations.jl", "summary.jl"]
+
+        inputs = source.sheets[1]
+        @test inputs.version == "0.20.0"
+        @test [cell.code for cell in inputs.cells] == [
+            "left = TOML.parsefile(joinpath(@__DIR__, \"..\", \"data\", \"left.toml\"))[\"values\"]",
+            "right = [5, 7]",
+            "weight = 1",
+        ]
+        @test [cell.layer for cell in inputs.cells] == [:define, :define, :define]
+        @test [cell.id for cell in inputs.cells] == [
+            UUID("10000000-0000-4000-8000-000000000001"),
+            UUID("10000000-0000-4000-8000-000000000002"),
+            UUID("10000000-0000-4000-8000-000000000003"),
+        ]
+        @test inputs.display_order == [cell.id for cell in inputs.cells]
+        @test all(cell -> !cell.folded, inputs.cells)
+        @test all(cell -> !cell.disabled, inputs.cells)
+
+        calculations = source.sheets[2]
+        @test [cell.code for cell in calculations.cells] == [
+            "weighted_sum(xs, w) = w * sum(xs)",
+            "left_sum = weighted_sum(left, weight)",
+            "right_sum = sum(right)",
+            "total = left_sum + right_sum",
+        ]
+        @test [cell.layer for cell in calculations.cells] ==
+              [:transform, :transform, :transform, :transform]
+        @test [cell.folded for cell in calculations.cells] ==
+              [true, false, false, false]
+        @test calculations.display_order == [
+            UUID("20000000-0000-4000-8000-000000000004"),
+            UUID("20000000-0000-4000-8000-000000000002"),
+            UUID("20000000-0000-4000-8000-000000000003"),
+            UUID("20000000-0000-4000-8000-000000000001"),
+        ]
+
+        summary = source.sheets[3]
+        @test [cell.layer for cell in summary.cells] == [:present, :present]
+        @test summary.display_order == [
+            UUID("30000000-0000-4000-8000-000000000002"),
+            UUID("30000000-0000-4000-8000-000000000001"),
+        ]
+    end
+
+    @testset "the example project round-trips without changing text" begin
+        source = Sourcebooks.read_project_files(EXAMPLE_ROOT)
+
+        project_path = joinpath(EXAMPLE_ROOT, "src", "ReactiveProject.jl")
+        @test Sourcebooks.format_project(source.project) == read(project_path, String)
+        @test Sourcebooks.parse_project(read(project_path, String)) == source.project
+
+        for sheet in source.sheets
+            path = joinpath(EXAMPLE_ROOT, "src", sheet.name)
+            text = read(path, String)
+            @test Sourcebooks.format_sheet(sheet) == text
+            @test Sourcebooks.parse_sheet(text; name=sheet.name) == sheet
+        end
+    end
+
+    @testset "disabled, folded, and extra metadata round-trip" begin
+        text = """
+        ### A Pluto.jl notebook ###
+        # v0.20.0
+
+        # ╔═╡ 40000000-0000-4000-8000-000000000001
+        # ╠═╡ layer = "present"
+        # ╠═╡ disabled = true
+        #=╠═╡
+        error("this code must not run")
+        ╠═╡ =#
+
+        # ╔═╡ 40000000-0000-4000-8000-000000000002
+        # ╠═╡ note = "keep me"
+        y = x + 1
+
+        # ╔═╡ Cell order:
+        # ╟─40000000-0000-4000-8000-000000000001
+        # ╠═40000000-0000-4000-8000-000000000002
+        """
+
+        sheet = Sourcebooks.parse_sheet(text; name="custom.jl")
+
+        @test length(sheet.cells) == 2
+        first_cell, second_cell = sheet.cells
+        @test first_cell.layer === :present
+        @test first_cell.disabled
+        @test first_cell.folded
+        @test first_cell.code == "error(\"this code must not run\")"
+        @test second_cell.layer === :transform
+        @test !second_cell.disabled
+        @test !second_cell.folded
+        @test second_cell.metadata == Dict("note" => "keep me")
+        @test sheet.display_order == [first_cell.id, second_cell.id]
+
+        reparsed = Sourcebooks.parse_sheet(Sourcebooks.format_sheet(sheet); name="custom.jl")
+        @test reparsed == sheet
+    end
+
+    @testset "writers create files that parse back" begin
+        source = Sourcebooks.read_project_files(EXAMPLE_ROOT)
+
+        mktempdir() do root
+            write(joinpath(root, "Project.toml"), "name = \"ReactiveProject\"\n")
+            Sourcebooks.write_project_files(source, root)
+
+            reloaded = Sourcebooks.read_project_files(root)
+            @test reloaded.project == source.project
+            @test reloaded.sheets == source.sheets
+        end
+    end
+
+    @testset "a malformed file raises an informative error" begin
+        @test_throws ArgumentError Sourcebooks.parse_project("# v0.1.0\n")
+        @test_throws ArgumentError Sourcebooks.parse_sheet(
+            "# ╔═╡ 50000000-0000-4000-8000-000000000001\n# ╠═╡ layer = \"wrong\"\nx = 1\n",
+        )
+    end
+end
