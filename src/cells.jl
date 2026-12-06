@@ -40,6 +40,15 @@ function Cell(code::AbstractString;
         "cell layer must be one of $(join(CELL_LAYERS, ", ")), got $(repr(cell_layer))",
     ))
 
+    cell_metadata = Dict{String,Any}()
+    for (key, value) in metadata
+        key_name = string(key)
+        key_name in ("layer", "disabled") && throw(ArgumentError(
+            "cell metadata cannot set reserved key $(repr(key_name))",
+        ))
+        cell_metadata[key_name] = value
+    end
+
     return Cell(
         String(code),
         cell_id,
@@ -47,7 +56,7 @@ function Cell(code::AbstractString;
         cell_layer,
         folded,
         disabled,
-        Dict{String,Any}(string(key) => value for (key, value) in metadata),
+        cell_metadata,
     )
 end
 

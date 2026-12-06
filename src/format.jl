@@ -114,7 +114,9 @@ function validate_project_order(project::ProjectFile, filename::AbstractString="
     return project
 end
 
-const CELL_HEADER_RE = r"^#\s*╔═╡\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*$"
+const UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+const CELL_HEADER_RE = Regex("^#\\s*╔═╡\\s*($UUID_PATTERN)\\s*\$")
+const CELL_ORDER_ENTRY_RE = Regex("^#\\s*(╠═|╟─)\\s*($UUID_PATTERN)\\s*\$")
 const CELL_ORDER_HEADER = "# ╔═╡ Cell order:"
 const SHEET_ORDER_HEADER = "# ╔═╡ Sheet order:"
 const INCLUDED_SHEET_RE = r"^\s*include\(\"([^\"]+)\"\)\s*$"
@@ -177,7 +179,7 @@ function parse_project(text::AbstractString; filename::AbstractString="<project>
             stripped = strip(line)
             isempty(stripped) && continue
 
-            matched = match(r"^#\s*[╠╟][─═]\s*(\S+)\s*$", stripped)
+            matched = match(r"^#\s*[╠╟][─═]\s*(.+)$", stripped)
             matched === nothing && throw(ArgumentError(
                 "$filename: invalid sheet order line $(repr(stripped))",
             ))
@@ -238,7 +240,7 @@ code may be trimmed.
 function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
     filename::AbstractString=name)
     lines = source_lines(text)
-    isempty(lines) || lines[1] == "### A Pluto.jl notebook ###" || throw(ArgumentError(
+    (!isempty(lines) && lines[1] == "### A Pluto.jl notebook ###") || throw(ArgumentError(
         "$filename: not a Pluto.jl notebook",
     ))
 
@@ -288,18 +290,22 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
             end
         end
 
+        while index <= length(block) && isempty(strip(block[index]))
+            index += 1
+        end
+
         code_lines = block[index:end]
         while !isempty(code_lines) && isempty(strip(last(code_lines)))
             pop!(code_lines)
         end
 
-        code = join(code_lines, "\n")
-        if startswith(code, "#=╠═╡") && endswith(code, "╠═╡ =#")
+        if length(code_lines) >= 2 &&
+           strip(first(code_lines)) == "#=╠═╡" &&
+           strip(last(code_lines)) == "╠═╡ =#"
             # This wrapper also marks static-error cells, so it does not set `disabled`.
-            code = chopsuffix(chopprefix(code, "#=╠═╡"), "╠═╡ =#")
-            code = rstrip(strip(code, '\n'))
-            code_lines = isempty(code) ? String[] : split(code, '\n')
+            code_lines = code_lines[2:(end - 1)]
         end
+        code = join(code_lines, "\n")
 
         layer_value = pop!(metadata, "layer", "transform")
         if !(layer_value isa AbstractString || layer_value isa Symbol)
@@ -331,7 +337,7 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
             stripped = strip(line)
             isempty(stripped) && continue
 
-            matched = match(r"^#\s*(╠═|╟─)\s*([0-9a-fA-F-]{36})\s*$", stripped)
+            matched = match(CELL_ORDER_ENTRY_RE, stripped)
             matched === nothing && throw(ArgumentError(
                 "$filename: invalid cell order line $(repr(stripped))",
             ))
@@ -345,7 +351,8 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
         append!(display_order, (part.id for part in parts))
     end
 
-    length(unique(display_order)) == length(display_order) || throw(ArgumentError(
+    display_ids = Set(display_order)
+    length(display_ids) == length(display_order) || throw(ArgumentError(
         "$filename: duplicate cell in display order",
     ))
 
@@ -356,7 +363,10 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
         ))
     end
     for part in parts
-        part.id in display_order || push!(display_order, part.id)
+        if !(part.id in display_ids)
+            push!(display_order, part.id)
+            push!(display_ids, part.id)
+        end
     end
 
     cells = Cell[
@@ -391,23 +401,27 @@ Write a `SheetFile` as canonical Pluto-format sheet text. Disabled cells are
 wrapped in a block comment. The footer records display order and folded state.
 """
 function format_sheet(sheet::SheetFile)
-    cell_ids = UUID[cell.id for cell in sheet.cells]
-    length(unique(cell_ids)) == length(cell_ids) || throw(ArgumentError(
-        "$(sheet.name): duplicate cell id",
-    ))
-    length(unique(sheet.display_order)) == length(sheet.display_order) || throw(ArgumentError(
+    cells_by_id = Dict{UUID,Cell}()
+    for cell in sheet.cells
+        haskey(cells_by_id, cell.id) && throw(ArgumentError(
+            "$(sheet.name): duplicate cell id",
+        ))
+        cells_by_id[cell.id] = cell
+    end
+
+    display_ids = Set(sheet.display_order)
+    length(display_ids) == length(sheet.display_order) || throw(ArgumentError(
         "$(sheet.name): duplicate cell in display order",
     ))
 
-    cells_by_id = Dict(cell.id => cell for cell in sheet.cells)
     for id in sheet.display_order
         haskey(cells_by_id, id) || throw(ArgumentError(
             "$(sheet.name): display order names unknown cell $id",
         ))
     end
-    for id in cell_ids
-        id in sheet.display_order || throw(ArgumentError(
-            "$(sheet.name): display order omits cell $id",
+    for cell in sheet.cells
+        cell.id in display_ids || throw(ArgumentError(
+            "$(sheet.name): display order omits cell $(cell.id)",
         ))
     end
 

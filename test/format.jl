@@ -43,6 +43,8 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
 
         @test Cell("x = 2"; id="10000000-0000-4000-8000-000000000002").id == id
         @test_throws ArgumentError Cell("x = 2"; layer=:unknown)
+        @test_throws ArgumentError Cell("x = 2"; metadata=Dict("layer" => "define"))
+        @test_throws ArgumentError Cell("x = 2"; metadata=Dict("disabled" => true))
     end
 
     @testset "equal values hash alike" begin
@@ -202,6 +204,40 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
         @test cell.code == "x = 1"
     end
 
+    @testset "commented cells unwrap with blank lines and padded markers" begin
+        text = """
+        ### A Pluto.jl notebook ###
+        # v0.20.0
+
+        # ╔═╡ 41000000-0000-4000-8000-000000000002
+        # ╠═╡ disabled = true
+
+          #=╠═╡  
+        x = 1   
+        ╠═╡ =#  
+
+        # ╔═╡ Cell order:
+        # ╠═41000000-0000-4000-8000-000000000002
+        """
+
+        sheet = Sourcebooks.parse_sheet(text; name="spaced.jl")
+        cell = only(sheet.cells)
+
+        @test cell.disabled
+        @test cell.code == "x = 1   "
+        @test Sourcebooks.parse_sheet(Sourcebooks.format_sheet(sheet); name="spaced.jl") == sheet
+    end
+
+    @testset "project files round-trip sheet names with spaces" begin
+        project = Sourcebooks.ProjectFile("SpacedProject";
+            includes=["my inputs.jl", "nested/cash flow.jl"],
+            sheet_order=["nested/cash flow.jl", "my inputs.jl"],
+        )
+
+        text = Sourcebooks.format_project(project)
+        @test Sourcebooks.parse_project(text) == project
+    end
+
     @testset "nested metadata round-trips" begin
         id = UUID("42000000-0000-4000-8000-000000000001")
         cell = Cell("x = 1";
@@ -265,6 +301,24 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
         # ╔═╡ Cell order:
         # ╠═not-a-uuid
         """)
+
+        err = try
+            Sourcebooks.parse_sheet("""
+            ### A Pluto.jl notebook ###
+            # v0.20.0
+
+            # ╔═╡ 44000000-0000-4000-8000-000000000001
+            x = 1
+
+            # ╔═╡ Cell order:
+            # ╠═000000000000000000000000000000000000
+            """; name="bad_uuid.jl")
+            nothing
+        catch error
+            error
+        end
+        @test err isa ArgumentError
+        @test occursin("bad_uuid.jl", sprint(showerror, err))
     end
 
     @testset "writers create files that parse back" begin
