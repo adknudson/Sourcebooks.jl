@@ -217,11 +217,13 @@ end
     @testset "static topology errors survive the open" begin
         summary_id = UUID("72000000-0000-4000-8000-000000000001")
         bad_id = UUID("72000000-0000-4000-8000-000000000002")
-        sheet = Sourcebooks.SheetFile("layers.jl"; cells=[
-            Cell("summary_total = 41 + 1"; id=summary_id, sheet="layers.jl", layer=:summary),
+        summary_sheet = Sourcebooks.SheetFile("summary.jl"; kind=:summary, cells=[
+            Cell("summary_total = 41 + 1"; id=summary_id, sheet="summary.jl", layer=:summary),
+        ])
+        calc_sheet = Sourcebooks.SheetFile("layers.jl"; cells=[
             Cell("define_total = summary_total"; id=bad_id, sheet="layers.jl", layer=:define),
         ])
-        s = open_project(write_temp_project([sheet]))
+        s = open_project(write_temp_project([summary_sheet, calc_sheet]))
         report = inspect(s)
 
         @test report.status == :partial
@@ -230,6 +232,29 @@ end
         @test s.diagnostics[bad_id] isa LayerError
         @test inspect(s, bad_id).output === nothing
         @test_throws ValueUnavailableError value(s, :define_total)
+    end
+
+    @testset "hand-edited sheet layer mismatches open as partial with SheetLayerError" begin
+        bad_id = UUID("72100000-0000-4000-8000-000000000001")
+        good_id = UUID("72100000-0000-4000-8000-000000000002")
+        sheet = Sourcebooks.SheetFile("summary.jl"; kind=:summary, cells=[
+            Cell("bad_calc = 1"; id=bad_id, sheet="summary.jl", layer=:define),
+            Cell("good_summary = 2"; id=good_id, sheet="summary.jl", layer=:summary),
+        ])
+        root = write_temp_project([sheet])
+        s = open_project(root)
+
+        @test inspect(s).status === :partial
+        @test inspect(s, bad_id).status === :error
+        @test inspect(s, bad_id).error isa SheetLayerError
+        @test inspect(s, good_id).status === :ok
+        @test value(s, :good_summary) == 2
+        @test_throws ValueUnavailableError value(s, :bad_calc)
+
+        save_project(s)
+        plain = Base.include(Module(:PlainSheetLayer), joinpath(root, "src", "TempProject.jl"))
+        @test Base.invokelatest(getproperty, plain, :good_summary) == 2
+        @test !isdefined(plain, :bad_calc)
     end
 
     @testset "a project with no successful cell is invalid" begin
@@ -308,8 +333,9 @@ end
         summary = Cell("summary_value = 7"; layer=:summary)
         forbidden = Cell("forbidden_value = summary_value"; layer=:define)
         blocked = Cell("blocked_value = forbidden_value")
-        sheet = Sourcebooks.SheetFile("main.jl"; cells=[invalid, summary, forbidden, blocked])
-        s = new_project(root; name="PartialProject", sheets=[sheet])
+        calc_sheet = Sourcebooks.SheetFile("main.jl"; cells=[invalid, forbidden, blocked])
+        summary_sheet = Sourcebooks.SheetFile("summary.jl"; kind=:summary, cells=[summary])
+        s = new_project(root; name="PartialProject", sheets=[calc_sheet, summary_sheet])
 
         @test inspect(s, invalid.id).status === :error
         @test inspect(s, forbidden.id).status === :error
