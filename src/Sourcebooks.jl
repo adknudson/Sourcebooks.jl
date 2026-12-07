@@ -5,6 +5,9 @@ using TOML
 using ExpressionExplorer
 using PlutoDependencyExplorer
 
+include_dependency("../Project.toml")
+const SOURCEBOOKS_VERSION = pkgversion(@__MODULE__)
+
 include("cells.jl")
 include("format.jl")
 include("topology.jl")

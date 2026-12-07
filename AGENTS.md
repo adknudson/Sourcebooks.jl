@@ -33,7 +33,7 @@ history.
 
 `examples/reactive_project/` holds the target multi-sheet package layout. The
 work queue in `PLAN.md` starts at T01. T01 replaces the earlier declaration and
-loader scaffold in `src/` with Pluto-format sheet and cell I/O built on
+loader scaffold in `src/` with Sourcebooks sheet and cell I/O built on
 `ExpressionExplorer.jl` and `PlutoDependencyExplorer.jl`. Use Julia 1.13.4 for
 the reference run.
 
@@ -99,7 +99,7 @@ in the pull request.
   code it covers in the same commit when they form one change. Do not bundle
   unrelated edits.
 - Write imperative commit messages that name the change, for example
-  `Add Pluto-format sheet and cell serializer`.
+  `Add Sourcebooks sheet and cell serializer`.
 - Push the branch when the work is ready for review.
 
 ### Pull requests

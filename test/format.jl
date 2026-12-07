@@ -108,7 +108,7 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
               ["inputs.jl", "calculations.jl", "summary.jl"]
 
         inputs = source.sheets[1]
-        @test inputs.version == "0.20.0"
+        @test inputs.version == "0.1.0"
         @test [cell.code for cell in inputs.cells] == [
             "left = TOML.parsefile(joinpath(@__DIR__, \"..\", \"data\", \"left.toml\"))[\"values\"]",
             "right = [5, 7]",
@@ -167,8 +167,8 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
 
     @testset "disabled, folded, and extra metadata round-trip" begin
         text = """
-        ### A Pluto.jl notebook ###
-        # v0.20.0
+        ### A Sourcebooks.jl sheet ###
+        # v0.1.0
 
         # ╔═╡ 40000000-0000-4000-8000-000000000001
         # ╠═╡ layer = "present"
@@ -206,8 +206,8 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
 
     @testset "a commented cell without disabled metadata stays enabled" begin
         text = """
-        ### A Pluto.jl notebook ###
-        # v0.20.0
+        ### A Sourcebooks.jl sheet ###
+        # v0.1.0
 
         # ╔═╡ 41000000-0000-4000-8000-000000000001
         #=╠═╡
@@ -227,8 +227,8 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
 
     @testset "commented cells unwrap with blank lines and padded markers" begin
         text = """
-        ### A Pluto.jl notebook ###
-        # v0.20.0
+        ### A Sourcebooks.jl sheet ###
+        # v0.1.0
 
         # ╔═╡ 41000000-0000-4000-8000-000000000002
         # ╠═╡ disabled = true
@@ -279,8 +279,8 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
 
     @testset "the sheet version comes from the header" begin
         text = """
-        ### A Pluto.jl notebook ###
-        # v0.20.0
+        ### A Sourcebooks.jl sheet ###
+        # v0.1.0
 
         # ╔═╡ 43000000-0000-4000-8000-000000000001
         # v2
@@ -290,7 +290,7 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
         # ╠═43000000-0000-4000-8000-000000000001
         """
 
-        @test Sourcebooks.parse_sheet(text; name="version.jl").version == "0.20.0"
+        @test Sourcebooks.parse_sheet(text; name="version.jl").version == "0.1.0"
     end
 
     @testset "order validation rejects incomplete or unknown entries" begin
@@ -313,8 +313,8 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
         """)
 
         @test_throws ArgumentError Sourcebooks.parse_sheet("""
-        ### A Pluto.jl notebook ###
-        # v0.20.0
+        ### A Sourcebooks.jl sheet ###
+        # v0.1.0
 
         # ╔═╡ 44000000-0000-4000-8000-000000000001
         x = 1
@@ -325,8 +325,8 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
 
         err = try
             Sourcebooks.parse_sheet("""
-            ### A Pluto.jl notebook ###
-            # v0.20.0
+            ### A Sourcebooks.jl sheet ###
+            # v0.1.0
 
             # ╔═╡ 44000000-0000-4000-8000-000000000001
             x = 1
@@ -359,12 +359,32 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
         @test_throws ArgumentError Sourcebooks.parse_project("# v0.1.0\n")
         @test_throws ArgumentError Sourcebooks.parse_sheet("function broken(\n")
         @test_throws ArgumentError Sourcebooks.parse_sheet("""
-        ### A Pluto.jl notebook ###
-        # v0.20.0
+        ### A Sourcebooks.jl sheet ###
+        # v0.1.0
 
         # ╔═╡ 50000000-0000-4000-8000-000000000001
         # ╠═╡ layer = "wrong"
         x = 1
         """)
+    end
+
+    @testset "sheet files use the Sourcebooks header" begin
+        sheet = Sourcebooks.SheetFile("header.jl";
+            cells=[Cell("x = 1"; sheet="header.jl")])
+        text = Sourcebooks.format_sheet(sheet)
+
+        header = "### A Sourcebooks.jl sheet ###\n# v$(Sourcebooks.SOURCEBOOKS_VERSION)\n"
+        @test startswith(text, header)
+
+        old_header = replace(text,
+            "### A Sourcebooks.jl sheet ###" => "### A Pluto.jl notebook ###")
+        err = try
+            Sourcebooks.parse_sheet(old_header; name="old.jl")
+            nothing
+        catch caught
+            caught
+        end
+        @test err isa ArgumentError
+        @test occursin("not a Sourcebooks.jl sheet", sprint(showerror, err))
     end
 end

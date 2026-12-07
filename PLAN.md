@@ -34,7 +34,7 @@ A Sourcebooks project is an ordinary Julia package directory with `Project.toml`
 | --- | --- |
 | `src/<Name>.jl` | Starts with `### A Sourcebooks.jl project ###` and a version comment, wraps shared `using`/`import` statements and `include("<sheet>.jl")` calls inside `module <Name> ... end`, and ends with `# ╔═╡ Sheet order:` listing `# ╠═<sheet>.jl` in UI tab order. |
 | Sheet `include` order | `src/<Name>.jl` writes `include("<sheet>.jl")` in sheet dependency order so `using <Name>` loads cleanly in standard Julia even when a summary tab appears first in `# ╔═╡ Sheet order:`. |
-| Sheet `.jl` header | Starts with `### A Pluto.jl notebook ###` and a version comment line. |
+| Sheet `.jl` header | Starts with `### A Sourcebooks.jl sheet ###` and the Sourcebooks version comment line. |
 | Cell header | `# ╔═╡ <uuid>` marks the start of each cell inside a sheet file. |
 | Cell metadata | Optional `# ╠═╡ <toml>` lines below the cell header store non-default metadata such as `layer = "define" \| "transform" \| "present"` and `disabled = true`. Omitted `layer` defaults to `"transform"`. |
 | Commented cells | Disabled cells and static-error cells wrap their code in `#=╠═╡ ... ╠═╡ =#` so plain Julia skips them. |
@@ -91,7 +91,7 @@ Enforce these invariants across every run:
 
 **Files:** `Project.toml`, `src/Sourcebooks.jl`, `src/cells.jl`, `src/format.jl`, `test/runtests.jl`, `test/format.jl` (remove `src/declarations.jl`, `src/graph.jl`, `src/loader.jl`, and their old test files).
 
-Add `UUIDs`, `TOML`, `ExpressionExplorer`, and `PlutoDependencyExplorer` to `Project.toml`. Define `Cell <: PlutoDependencyExplorer.AbstractCell` and sheet/project file representations. Implement parsers and writers for `src/<Name>.jl` (`module` imports, `include` lines, `# ╔═╡ Sheet order:`) and Pluto-format sheet files (`# ╔═╡`, `# ╠═╡`, `#=╠═╡ ... ╠═╡ =#`, `# ╔═╡ Cell order:`).
+Add `UUIDs`, `TOML`, `ExpressionExplorer`, and `PlutoDependencyExplorer` to `Project.toml`. Define `Cell <: PlutoDependencyExplorer.AbstractCell` and sheet/project file representations. Implement parsers and writers for `src/<Name>.jl` (`module` imports, `include` lines, `# ╔═╡ Sheet order:`) and Sourcebooks sheet files (`# ╔═╡`, `# ╠═╡`, `#=╠═╡ ... ╠═╡ =#`, `# ╔═╡ Cell order:`).
 
 **Pass when:** Loading and saving `examples/reactive_project/` round-trips module imports, sheet order, cell UUIDs, code, layer metadata, folded state, disabled blocks, and display order without executing user code.
 

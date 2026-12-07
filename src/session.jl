@@ -1250,7 +1250,7 @@ end
 
 function add_sheet!(s::Session, name::AbstractString;
     cells=Cell[],
-    version::AbstractString="0.20.0",
+    version::AbstractString=string(SOURCEBOOKS_VERSION),
     index::Union{Nothing,Integer}=nothing,
 )
     return add_sheet!(s, SheetFile(name; version=version, cells=cells); index=index)
