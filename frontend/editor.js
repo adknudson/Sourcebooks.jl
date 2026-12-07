@@ -1,0 +1,691 @@
+import { h, render } from "preact";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import htm from "htm";
+import { createSessionConnection } from "./common/Connection.js";
+import { prettytime } from "./common/TimeFormat.js";
+import { SheetTabs } from "./components/SheetTabs.js";
+import { Cell } from "./components/Cell.js";
+import { ImportsDrawer } from "./components/ImportsDrawer.js";
+
+const html = htm.bind(h);
+
+// Remove the one-time token parameter while keeping the session id in the URL.
+if (new URLSearchParams(location.search).has("token")) {
+  const clean = new URL(location.href);
+  clean.searchParams.delete("token");
+  history.replaceState(null, "", clean.pathname + clean.search + clean.hash);
+}
+
+const initialSessionId = new URLSearchParams(location.search).get("id") || "";
+
+function formatActionError(err) {
+  if (err && err.code === "sheet_cycle" && Array.isArray(err.sheets)) {
+    const cyclePath =
+      err.sheets.length > 0 ? [...err.sheets, err.sheets[0]].join(" → ") : "";
+    const symbols = Array.isArray(err.symbols) && err.symbols.length
+      ? `Shared values: ${err.symbols.join(", ")}.`
+      : "";
+    return {
+      kind: "cycle",
+      title: "Sheet dependency cycle rejected",
+      message: `Your last valid session state was kept. Cycle: ${cyclePath}. ${symbols}`.trim(),
+    };
+  }
+  return {
+    kind: "error",
+    title: "Action failed",
+    message: err?.message || "Could not complete the request.",
+  };
+}
+
+function EditorApp() {
+  const [session, setSession] = useState(/** @type {any} */ (null));
+  const [activeSheet, setActiveSheet] = useState(/** @type {string | null} */ (null));
+  const [localCodes, setLocalCodes] = useState(/** @type {Record<string, string>} */ ({}));
+  const [runningIds, setRunningIds] = useState(/** @type {Record<string, boolean>} */ ({}));
+  const [saveState, setSaveState] = useState(/** @type {"saved" | "saving" | "error"} */ ("saved"));
+  const [connected, setConnected] = useState(false);
+  const [closed, setClosed] = useState(false);
+  const [fatalError, setFatalError] = useState("");
+  const [banner, setBanner] = useState(/** @type {{ kind: string, title?: string, message: string } | null} */ (null));
+  const [importsOpen, setImportsOpen] = useState(false);
+  const [importsSaving, setImportsSaving] = useState(false);
+  const [focusCellId, setFocusCellId] = useState(/** @type {string | null} */ (null));
+  const [dragCellId, setDragCellId] = useState(/** @type {string | null} */ (null));
+  const [dropSlot, setDropSlot] = useState(/** @type {number | null} */ (null));
+
+  const connectionRef = useRef(/** @type {ReturnType<typeof createSessionConnection> | null} */ (null));
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const localCodesRef = useRef(localCodes);
+  localCodesRef.current = localCodes;
+
+  const applySessionSnapshot = useCallback((nextSession) => {
+    setSession(nextSession);
+    setFatalError("");
+    setClosed(false);
+    document.title = `${nextSession.name} — Sourcebooks`;
+
+    // Drop local overrides for cells that were deleted or now match the saved code.
+    setLocalCodes((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const [id, draft] of Object.entries(prev)) {
+        const cell = nextSession.cells?.[id];
+        if (!cell || cell.code === draft) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+
+    setActiveSheet((current) => {
+      const order = nextSession.sheet_order || [];
+      if (current && order.includes(current)) return current;
+      return order[0] || null;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!initialSessionId) {
+      setFatalError("Missing session id in the URL.");
+      return;
+    }
+
+    const conn = createSessionConnection({
+      sessionId: initialSessionId,
+      onSession: applySessionSnapshot,
+      onSessionClosed: () => {
+        setClosed(true);
+      },
+      onError: (err) => {
+        if (!sessionRef.current) {
+          setFatalError(err.message || "Could not open this session.");
+        } else {
+          setBanner(formatActionError(err));
+        }
+      },
+      onConnectionChange: setConnected,
+    });
+    connectionRef.current = conn;
+    return () => {
+      conn.close();
+      connectionRef.current = null;
+    };
+  }, [applySessionSnapshot]);
+
+  const sendAction = useCallback(async (type, payload = {}) => {
+    const conn = connectionRef.current;
+    if (!conn) throw new Error("Not connected to the server.");
+    setSaveState("saving");
+    try {
+      const reply = await conn.send(type, payload);
+      setSaveState("saved");
+      setBanner(null);
+      return reply;
+    } catch (err) {
+      setSaveState("error");
+      setBanner(formatActionError(err));
+      throw err;
+    }
+  }, []);
+
+  const currentSheet = useMemo(() => {
+    if (!session || !activeSheet) return null;
+    return (session.sheets || []).find((sheet) => sheet.name === activeSheet) || null;
+  }, [session, activeSheet]);
+
+  const activeCells = useMemo(() => {
+    if (!session || !currentSheet) return [];
+    return (currentSheet.display_order || [])
+      .map((id) => session.cells?.[id])
+      .filter(Boolean);
+  }, [session, currentSheet]);
+
+  const compatibleSheets = useMemo(() => {
+    if (!session || !currentSheet) return [];
+    return (session.sheets || []).filter((sheet) => sheet.kind === currentSheet.kind);
+  }, [session, currentSheet]);
+
+  const dirtyCellIds = useMemo(() => {
+    if (!session) return [];
+    return Object.entries(localCodes)
+      .filter(([id, draft]) => session.cells?.[id] && session.cells[id].code !== draft)
+      .map(([id]) => id);
+  }, [session, localCodes]);
+
+  const handleChangeCode = useCallback((cellId, code) => {
+    const remote = sessionRef.current?.cells?.[cellId]?.code ?? "";
+    setLocalCodes((prev) => {
+      if (code === remote) {
+        if (!(cellId in prev)) return prev;
+        const next = { ...prev };
+        delete next[cellId];
+        return next;
+      }
+      return { ...prev, [cellId]: code };
+    });
+  }, []);
+
+  const handleRunCell = useCallback(
+    async (cellId) => {
+      const cell = sessionRef.current?.cells?.[cellId];
+      if (!cell) return;
+      const code = localCodesRef.current[cellId] ?? cell.code;
+      setRunningIds((prev) => ({ ...prev, [cellId]: true }));
+      try {
+        await sendAction("update_cell", { cell_id: cellId, code, force_run: true });
+      } finally {
+        setRunningIds((prev) => {
+          const next = { ...prev };
+          delete next[cellId];
+          return next;
+        });
+      }
+    },
+    [sendAction],
+  );
+
+  const handleRunAllDirty = useCallback(async () => {
+    const current = sessionRef.current;
+    if (!current) return;
+    const updates = Object.entries(localCodesRef.current)
+      .filter(([id, draft]) => current.cells?.[id] && current.cells[id].code !== draft)
+      .map(([cell_id, code]) => ({ cell_id, code }));
+    if (updates.length === 0) return;
+
+    const mark = Object.fromEntries(updates.map((u) => [u.cell_id, true]));
+    setRunningIds((prev) => ({ ...prev, ...mark }));
+    try {
+      await sendAction("run_multiple_cells", { updates });
+    } finally {
+      setRunningIds((prev) => {
+        const next = { ...prev };
+        for (const u of updates) delete next[u.cell_id];
+        return next;
+      });
+    }
+  }, [sendAction]);
+
+  // Ctrl+S / Cmd+S runs all modified cells and saves, matching Pluto.jl.
+  useEffect(() => {
+    const onKeyDown = (/** @type {KeyboardEvent} */ event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        handleRunAllDirty();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleRunAllDirty]);
+
+  const handleAddCell = useCallback(
+    async (sheetName, { layer, index } = {}) => {
+      const payload = { sheet: sheetName, code: "", folded: false };
+      if (layer) payload.layer = layer;
+      if (index != null) payload.index = index;
+      const reply = await sendAction("add_cell", payload);
+      if (reply?.cell_id) {
+        setFocusCellId(reply.cell_id);
+      }
+      return reply;
+    },
+    [sendAction],
+  );
+
+  const handleRunAndAdd = useCallback(
+    async (cellId) => {
+      const current = sessionRef.current;
+      const cell = current?.cells?.[cellId];
+      if (!cell || !cell.sheet) return;
+      const sheet = (current.sheets || []).find((s) => s.name === cell.sheet);
+      if (!sheet) return;
+
+      const draft = localCodesRef.current[cellId];
+      if (draft !== undefined && draft !== cell.code) {
+        try {
+          await handleRunCell(cellId);
+        } catch {
+          return;
+        }
+      }
+      const latestSheet = (sessionRef.current?.sheets || []).find((s) => s.name === cell.sheet);
+      const pos = latestSheet ? latestSheet.display_order.indexOf(cellId) : -1;
+      const insertIndex = pos >= 0 ? pos + 2 : undefined;
+      const defaultLayer = sheet.kind === "summary" ? "summary" : "transform";
+      await handleAddCell(cell.sheet, { layer: defaultLayer, index: insertIndex });
+    },
+    [handleRunCell, handleAddCell],
+  );
+
+  const handleAddRelative = useCallback(
+    (cellId, offset) => {
+      if (!currentSheet) return;
+      const pos = currentSheet.display_order.indexOf(cellId);
+      if (pos === -1) return;
+      const index = offset < 0 ? pos + 1 : pos + 2;
+      const layer = currentSheet.kind === "summary" ? "summary" : "transform";
+      handleAddCell(currentSheet.name, { layer, index });
+    },
+    [currentSheet, handleAddCell],
+  );
+
+  const handleDeleteCell = useCallback(
+    async (cellId) => {
+      await sendAction("delete_cell", { cell_id: cellId });
+      setLocalCodes((prev) => {
+        if (!(cellId in prev)) return prev;
+        const next = { ...prev };
+        delete next[cellId];
+        return next;
+      });
+    },
+    [sendAction],
+  );
+
+  const handleToggleFold = useCallback(
+    async (cellId, folded) => {
+      await sendAction("set_folded", { cell_id: cellId, folded });
+    },
+    [sendAction],
+  );
+
+  const handleToggleDisabled = useCallback(
+    async (cellId, disabled) => {
+      await sendAction("set_disabled", { cell_id: cellId, disabled });
+    },
+    [sendAction],
+  );
+
+  const handleChangeLayer = useCallback(
+    async (cellId, layer) => {
+      await sendAction("update_cell", { cell_id: cellId, layer });
+    },
+    [sendAction],
+  );
+
+  const handleMoveCellToSheet = useCallback(
+    async (cellId, targetSheetName) => {
+      const target = (sessionRef.current?.sheets || []).find((s) => s.name === targetSheetName);
+      const index = target ? target.display_order.length + 1 : 1;
+      await sendAction("move_cell", { cell_id: cellId, sheet: targetSheetName, index });
+      setActiveSheet(targetSheetName);
+      setFocusCellId(cellId);
+    },
+    [sendAction],
+  );
+
+  const handleMoveCellDelta = useCallback(
+    async (cellId, delta) => {
+      if (!currentSheet) return;
+      const pos = currentSheet.display_order.indexOf(cellId);
+      if (pos === -1) return;
+      const nextZeroBased = pos + delta;
+      if (nextZeroBased < 0 || nextZeroBased >= currentSheet.display_order.length) return;
+      await sendAction("move_cell", { cell_id: cellId, index: nextZeroBased + 1 });
+    },
+    [currentSheet, sendAction],
+  );
+
+  const handleFocusNeighbor = useCallback(
+    (cellId, delta, atEnd = false) => {
+      if (!currentSheet) return;
+      const order = currentSheet.display_order || [];
+      const pos = order.indexOf(cellId);
+      if (pos === -1) return;
+      const neighborId = order[pos + delta];
+      if (!neighborId) return;
+      window.dispatchEvent(
+        new CustomEvent("sb-focus-cell", { detail: { cellId: neighborId, atEnd } }),
+      );
+    },
+    [currentSheet],
+  );
+
+  const handleCellDragStart = useCallback((cellId, event) => {
+    setDragCellId(cellId);
+    event.dataTransfer?.setData("text/x-sb-cell", cellId);
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+  }, []);
+
+  const handleCellDrop = useCallback(
+    async (slotIndex, event) => {
+      event.preventDefault();
+      const sourceId = dragCellId || event.dataTransfer?.getData("text/x-sb-cell");
+      setDragCellId(null);
+      setDropSlot(null);
+      if (!sourceId || !currentSheet) return;
+      const order = currentSheet.display_order || [];
+      const oldPos = order.indexOf(sourceId);
+      if (oldPos === -1) return;
+      let targetPos = slotIndex;
+      if (oldPos < targetPos) targetPos -= 1;
+      if (targetPos === oldPos) return;
+      await sendAction("move_cell", { cell_id: sourceId, index: targetPos + 1 });
+    },
+    [dragCellId, currentSheet, sendAction],
+  );
+
+  const handleAddSheet = useCallback(
+    async (name, kind) => {
+      const reply = await sendAction("add_sheet", { name, kind });
+      if (reply?.sheet) {
+        setActiveSheet(reply.sheet);
+      }
+    },
+    [sendAction],
+  );
+
+  const handleDeleteSheet = useCallback(
+    async (name) => {
+      await sendAction("delete_sheet", { name });
+    },
+    [sendAction],
+  );
+
+  const handleMoveSheet = useCallback(
+    async (name, index) => {
+      await sendAction("move_sheet", { name, index });
+    },
+    [sendAction],
+  );
+
+  const handleApplyImports = useCallback(
+    async (lines) => {
+      setImportsSaving(true);
+      try {
+        await sendAction("set_imports", { imports: lines });
+      } finally {
+        setImportsSaving(false);
+      }
+    },
+    [sendAction],
+  );
+
+  if (fatalError) {
+    return html`
+      <div class="sb-fatal">
+        <h1>Could not open project</h1>
+        <p>${fatalError}</p>
+        <a class="sb-home-link-btn" href="/">Back to Home</a>
+      </div>
+    `;
+  }
+
+  if (!session) {
+    return html`
+      <div class="sb-fatal">
+        <p class="loading">Connecting to session…</p>
+      </div>
+    `;
+  }
+
+  const totalNs =
+    ((session.stats?.topology_time || 0) + (session.stats?.evaluation_time || 0)) * 1e9;
+  const evaluatedCount = session.stats?.cells_evaluated ?? 0;
+
+  return html`
+    <div class="sb-editor-shell">
+      <div class="sb-chrome">
+        <header class="sb-topbar">
+          <div class="sb-topbar-left">
+            <a class="sb-home-btn" href="/" title="Back to Home">← Home</a>
+            <span class="sb-divider" aria-hidden="true"></span>
+            <h1 class="sb-project-title" title=${session.root}>${session.name}</h1>
+            <span class="sb-status-pill ${session.status}">
+              <span class="status-dot ${session.status}"></span>
+              ${session.status}
+            </span>
+          </div>
+
+          <div class="sb-topbar-right">
+            ${dirtyCellIds.length > 0
+              ? html`
+                  <button
+                    type="button"
+                    class="sb-run-dirty-btn"
+                    title="Run all modified cells (Ctrl+S)"
+                    onClick=${handleRunAllDirty}
+                  >
+                    Run ${dirtyCellIds.length} changed
+                  </button>
+                `
+              : null}
+
+            <button
+              type="button"
+              class="secondary sb-topbar-btn ${session.import_error ? "has-error" : ""}"
+              onClick=${() => setImportsOpen(true)}
+              title="Manage module-level using and import lines"
+            >
+              Imports
+              ${session.imports?.length
+                ? html`<span class="badge">${session.imports.length}</span>`
+                : null}
+              ${session.import_error
+                ? html`<span class="sb-tab-dot error" title="Module import error"></span>`
+                : null}
+            </button>
+
+            <span class="sb-save-indicator ${saveState}" title=${`Last saved ${session.last_saved || ""}`}>
+              ${saveState === "saving" ? "Saving…" : saveState === "error" ? "Save failed" : "Saved"}
+            </span>
+
+            <span
+              class="sb-stats"
+              title=${`Last pass: ${evaluatedCount} cell(s) evaluated in ${prettytime(totalNs)}`}
+            >
+              ${evaluatedCount} ${evaluatedCount === 1 ? "cell" : "cells"} · ${prettytime(totalNs)}
+            </span>
+
+            <span class="live ${connected ? "on" : "off"}">
+              ${connected ? "Live" : "Reconnecting"}
+            </span>
+          </div>
+        </header>
+
+        <${SheetTabs}
+          sheets=${session.sheets || []}
+          activeSheet=${activeSheet}
+          onSelectSheet=${(name) => {
+            setFocusCellId(null);
+            setActiveSheet(name);
+          }}
+          onAddSheet=${handleAddSheet}
+          onDeleteSheet=${handleDeleteSheet}
+          onMoveSheet=${handleMoveSheet}
+        />
+      </div>
+
+      ${closed
+        ? html`
+            <div class="sb-banner error">
+              <div>
+                <strong>Session shut down.</strong> This project is no longer running in Julia.
+              </div>
+              <a class="sb-home-link-btn" href="/">Return to Home</a>
+            </div>
+          `
+        : null}
+
+      ${session.import_error
+        ? html`
+            <div class="sb-banner error">
+              <div>
+                <strong>Module import error:</strong> ${session.import_error}
+              </div>
+              <button type="button" class="secondary" onClick=${() => setImportsOpen(true)}>
+                Edit imports
+              </button>
+            </div>
+          `
+        : null}
+
+      ${banner
+        ? html`
+            <div class="sb-banner ${banner.kind === "notice" ? "notice" : "error"}">
+              <div>
+                ${banner.title ? html`<strong>${banner.title}: </strong>` : null}
+                ${banner.message}
+              </div>
+              <button
+                type="button"
+                class="secondary sb-dismiss-btn"
+                onClick=${() => setBanner(null)}
+                aria-label="Dismiss"
+              >
+                ✕
+              </button>
+            </div>
+          `
+        : null}
+
+      <main class="sb-canvas-scroll">
+        <div class="sb-canvas ${currentSheet?.kind === "summary" ? "sheet-summary" : "sheet-calculation"}">
+          ${!currentSheet
+            ? html`
+                <div class="sb-empty-sheet">
+                  <p>This project has no sheets yet.</p>
+                  <div class="sb-add-bar">
+                    <button type="button" onClick=${() => handleAddSheet("main.jl", "calculation")}>
+                      + Add Calculation Sheet
+                    </button>
+                    <button
+                      type="button"
+                      class="secondary"
+                      onClick=${() => handleAddSheet("summary.jl", "summary")}
+                    >
+                      + Add Summary Sheet
+                    </button>
+                  </div>
+                </div>
+              `
+            : html`
+                <div class="sb-sheet-header">
+                  <div class="sb-sheet-heading">
+                    <span class="sb-sheet-kind-badge ${currentSheet.kind}">
+                      ${currentSheet.kind === "summary" ? "Summary Sheet" : "Calculation Sheet"}
+                    </span>
+                    <span class="muted">
+                      ${currentSheet.kind === "summary"
+                        ? "Summary cells only. Summary code never feeds calculations."
+                        : "Define inputs and Transform calculations. Press Shift+Enter to run, Ctrl+Enter to run and add below."}
+                    </span>
+                  </div>
+                </div>
+
+                ${activeCells.length === 0
+                  ? html`
+                      <div class="sb-empty-sheet">
+                        <p>No cells in <code>${currentSheet.name}</code> yet.</p>
+                      </div>
+                    `
+                  : html`
+                      <div class="sb-cell-list">
+                        ${activeCells.map(
+                          (cell, index) => html`
+                            <div key=${cell.id} class="sb-cell-slot">
+                              <div
+                                class="sb-drop-zone ${dragCellId ? "dragging" : ""} ${dropSlot === index ? "active" : ""}"
+                                onDragOver=${(event) => {
+                                  if (!dragCellId) return;
+                                  event.preventDefault();
+                                  setDropSlot(index);
+                                }}
+                                onDragLeave=${() => {
+                                  if (dropSlot === index) setDropSlot(null);
+                                }}
+                                onDrop=${(event) => handleCellDrop(index, event)}
+                              ></div>
+
+                              <${Cell}
+                                cell=${cell}
+                                sheetKind=${currentSheet.kind}
+                                compatibleSheets=${compatibleSheets}
+                                localCode=${localCodes[cell.id] ?? cell.code}
+                                running=${Boolean(runningIds[cell.id])}
+                                focusAfterCreation=${focusCellId === cell.id}
+                                isFirst=${index === 0}
+                                onChangeCode=${handleChangeCode}
+                                onRunCell=${handleRunCell}
+                                onRunAndAdd=${handleRunAndAdd}
+                                onAddBefore=${(id) => handleAddRelative(id, -1)}
+                                onAddAfter=${(id) => handleAddRelative(id, +1)}
+                                onDelete=${handleDeleteCell}
+                                onToggleFold=${handleToggleFold}
+                                onToggleDisabled=${handleToggleDisabled}
+                                onChangeLayer=${handleChangeLayer}
+                                onMoveSheet=${handleMoveCellToSheet}
+                                onMoveDelta=${handleMoveCellDelta}
+                                onFocusNeighbor=${handleFocusNeighbor}
+                                onDragStart=${handleCellDragStart}
+                                onDragEnd=${() => {
+                                  setDragCellId(null);
+                                  setDropSlot(null);
+                                }}
+                              />
+                            </div>
+                          `,
+                        )}
+
+                        <div
+                          class="sb-drop-zone tail ${dragCellId ? "dragging" : ""} ${dropSlot === activeCells.length ? "active" : ""}"
+                          onDragOver=${(event) => {
+                            if (!dragCellId) return;
+                            event.preventDefault();
+                            setDropSlot(activeCells.length);
+                          }}
+                          onDragLeave=${() => {
+                            if (dropSlot === activeCells.length) setDropSlot(null);
+                          }}
+                          onDrop=${(event) => handleCellDrop(activeCells.length, event)}
+                        ></div>
+                      </div>
+                    `}
+
+                <div class="sb-add-bar">
+                  ${currentSheet.kind === "calculation"
+                    ? html`
+                        <button
+                          type="button"
+                          class="secondary"
+                          onClick=${() => handleAddCell(currentSheet.name, { layer: "define" })}
+                        >
+                          + Add Define cell
+                        </button>
+                        <button
+                          type="button"
+                          class="secondary"
+                          onClick=${() => handleAddCell(currentSheet.name, { layer: "transform" })}
+                        >
+                          + Add Transform cell
+                        </button>
+                      `
+                    : html`
+                        <button
+                          type="button"
+                          class="secondary"
+                          onClick=${() => handleAddCell(currentSheet.name, { layer: "summary" })}
+                        >
+                          + Add Summary cell
+                        </button>
+                      `}
+                </div>
+              `}
+        </div>
+      </main>
+
+      <${ImportsDrawer}
+        open=${importsOpen}
+        imports=${session.imports || []}
+        importError=${session.import_error}
+        saving=${importsSaving}
+        onApply=${handleApplyImports}
+        onClose=${() => setImportsOpen(false)}
+      />
+    </div>
+  `;
+}
+
+render(html`<${EditorApp} />`, document.getElementById("app"));

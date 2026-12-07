@@ -187,14 +187,17 @@ function asset_file(state::ServerState, name::AbstractString)
     return resolved
 end
 
-function serve_index(state::ServerState)
-    path = joinpath(state.frontend_dir, "index.html")
-    isfile(path) || return text_response(404, "Frontend index not found.")
+function serve_html_file(state::ServerState, filename::AbstractString, missing_message::AbstractString)
+    path = joinpath(state.frontend_dir, filename)
+    isfile(path) || return text_response(404, missing_message)
     return text_response(200, read(path, String);
         content_type="text/html; charset=utf-8",
         cache_control="no-store",
     )
 end
+
+serve_index(state::ServerState) = serve_html_file(state, "index.html", "Frontend index not found.")
+serve_editor(state::ServerState) = serve_html_file(state, "editor.html", "Frontend editor not found.")
 
 function serve_asset(state::ServerState, name::AbstractString)
     path = asset_file(state, name)
@@ -242,12 +245,31 @@ function api_new(state::ServerState, req::HTTP.Request)
     ))
 end
 
+function api_session(state::ServerState, id::UUID)
+    running = get_running_session(state, id)
+    running === nothing && return error_response(404, "Session not found.")
+    return msgpack_response(200, session_state_payload(id, running))
+end
+
 function api_close(state::ServerState, id::UUID)
     close_session!(state, id) || return error_response(404, "Session not found.")
     return msgpack_response(200, Dict(
         "closed" => string(id),
         "home" => home_payload(state),
     ))
+end
+
+function parse_route_uuid(raw_id::AbstractString)
+    id_text = try
+        HTTP.unescapeuri(raw_id)
+    catch
+        return nothing
+    end
+    try
+        return UUID(id_text)
+    catch
+        return nothing
+    end
 end
 
 function default_404_response(req::HTTP.Request)
@@ -267,6 +289,7 @@ function http_router(state::ServerState)
     router = HTTP.Router(default_404_response, default_405_response)
     HTTP.register!(router, "GET", "/ping", _ -> text_response(200, "OK!"))
     HTTP.register!(router, "GET", "/", _ -> serve_index(state))
+    HTTP.register!(router, "GET", "/edit", _ -> serve_editor(state))
     HTTP.register!(router, "GET", "/favicon.ico", _ -> HTTP.Response(204))
     HTTP.register!(router, "GET", "/assets/**", function (req::HTTP.Request)
         path = String(HTTP.URI(req.target).path)
@@ -276,18 +299,14 @@ function http_router(state::ServerState)
     HTTP.register!(router, "GET", "/api/paths", req -> api_paths(req))
     HTTP.register!(router, "POST", "/api/open", req -> api_open(state, req))
     HTTP.register!(router, "POST", "/api/new", req -> api_new(state, req))
+    HTTP.register!(router, "GET", "/api/sessions/{id}", function (req::HTTP.Request)
+        id = parse_route_uuid(HTTP.getparams(req)["id"])
+        id === nothing && return error_response(400, "Invalid session id.")
+        return api_session(state, id)
+    end)
     HTTP.register!(router, "POST", "/api/sessions/{id}/close", function (req::HTTP.Request)
-        raw_id = HTTP.getparams(req)["id"]
-        id_text = try
-            HTTP.unescapeuri(raw_id)
-        catch
-            return error_response(400, "Invalid session id.")
-        end
-        id = try
-            UUID(id_text)
-        catch
-            return error_response(400, "Invalid session id.")
-        end
+        id = parse_route_uuid(HTTP.getparams(req)["id"])
+        id === nothing && return error_response(400, "Invalid session id.")
         return api_close(state, id)
     end)
     return router
@@ -356,11 +375,23 @@ function write_stream_error(stream, status::Integer, message::AbstractString)
     return nothing
 end
 
+function request_query_param(req::HTTP.Request, key::AbstractString)
+    return try
+        uri = HTTP.URI(req.target)
+        value = get(HTTP.queryparams(uri), key, nothing)
+        value === nothing ? nothing : String(value)
+    catch
+        nothing
+    end
+end
+
 function handle_websocket(state::ServerState, stream)
     req = stream.message
     if !authorized(state, req)
         return write_stream_error(stream, 403, "Invalid or missing session token.")
     end
+
+    requested_session = request_query_param(req, "session_id")
 
     upgraded = Ref(false)
     try
@@ -374,6 +405,24 @@ function handle_websocket(state::ServerState, stream)
                     "version" => string(SOURCEBOOKS_VERSION),
                     "sessions" => sessions_payload(state),
                 )) || return
+
+                if requested_session !== nothing && !isempty(requested_session)
+                    initial_reply = try
+                        session_id = parse_uuid_value(requested_session, "session id")
+                        running = get_running_session(state, session_id)
+                        running === nothing && throw(KeyError(session_id))
+                        set_client_session!(state, client, session_id)
+                        Dict{String,Any}(
+                            "type" => "session",
+                            "session" => session_state_payload(session_id, running),
+                        )
+                    catch err
+                        err isa InterruptException && rethrow()
+                        editor_error_message(err, nothing)
+                    end
+                    send_ws_msgpack(client, initial_reply) || return
+                end
+
                 for message in ws
                     data = try
                         unpack_msgpack(message)
@@ -396,10 +445,15 @@ function handle_websocket(state::ServerState, stream)
                             "home" => home_payload(state),
                         )) || break
                     else
-                        send_ws_msgpack(client, Dict(
-                            "type" => "error",
-                            "message" => "Unknown message type.",
-                        )) || break
+                        handled, ok = handle_editor_message!(state, client, data)
+                        if handled
+                            ok || break
+                        else
+                            send_ws_msgpack(client, Dict(
+                                "type" => "error",
+                                "message" => "Unknown message type.",
+                            )) || break
+                        end
                     end
                 end
             catch err

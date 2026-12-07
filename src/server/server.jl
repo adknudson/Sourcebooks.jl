@@ -1,5 +1,6 @@
 include("msgpack.jl")
 include("recent.jl")
 include("state.jl")
+include("editor.jl")
 include("routes.jl")
 include("run.jl")
