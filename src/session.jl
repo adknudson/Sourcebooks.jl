@@ -804,7 +804,7 @@ function apply_change!(s::Session;
     new_cells = index_project_cells(sheets)
     source = ProjectSource(s.root, project, sheets)
     topology_started = time_ns()
-    new_topology = analyze(source)
+    new_topology = analyze(source; previous=old_topology)
     topology_time = (time_ns() - topology_started) / 1e9
     final_project = project_with(project; includes=new_topology.include_order)
     validate_project_order(final_project, "<session>")
