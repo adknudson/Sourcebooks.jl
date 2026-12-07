@@ -43,7 +43,7 @@ struct SheetFile
 end
 
 function SheetFile(name::AbstractString;
-    version::AbstractString="0.20.0",
+    version::AbstractString=string(SOURCEBOOKS_VERSION),
     cells=Cell[],
     display_order=[cell.id for cell in cells],
 )
@@ -117,6 +117,7 @@ end
 const UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 const CELL_HEADER_RE = Regex("^#\\s*╔═╡\\s*($UUID_PATTERN)\\s*\$")
 const CELL_ORDER_ENTRY_RE = Regex("^#\\s*(╠═|╟─)\\s*($UUID_PATTERN)\\s*\$")
+const SHEET_HEADER = "### A Sourcebooks.jl sheet ###"
 const CELL_ORDER_HEADER = "# ╔═╡ Cell order:"
 const SHEET_ORDER_HEADER = "# ╔═╡ Sheet order:"
 const INCLUDED_SHEET_RE = r"^\s*include\(\"([^\"]+)\"\)\s*$"
@@ -235,7 +236,7 @@ end
 """
     parse_sheet(text; name="sheet.jl", filename=name)
 
-Parse the text of one Pluto-format sheet file. The parser reads cell UUIDs,
+Parse the text of one Sourcebooks sheet file. The parser reads cell UUIDs,
 code, layer metadata, disabled blocks, extra metadata, and display order. It
 does not parse or run the cell code. Leading and trailing blank lines in cell
 code may be trimmed.
@@ -243,8 +244,8 @@ code may be trimmed.
 function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
     filename::AbstractString=name)
     lines = source_lines(text)
-    (!isempty(lines) && lines[1] == "### A Pluto.jl notebook ###") || throw(ArgumentError(
-        "$filename: not a Pluto.jl notebook",
+    (!isempty(lines) && lines[1] == SHEET_HEADER) || throw(ArgumentError(
+        "$filename: not a Sourcebooks.jl sheet",
     ))
 
     order_index = findlast(line -> strip(line) == CELL_ORDER_HEADER, lines)
@@ -257,7 +258,7 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
     end
 
     version_stop = isempty(header_indices) ? footer_index - 1 : header_indices[1] - 1
-    version = something(source_version(lines, version_stop), "0.20.0")
+    version = something(source_version(lines, version_stop), string(SOURCEBOOKS_VERSION))
 
     parts = NamedTuple[]
     seen_ids = Set{UUID}()
@@ -405,7 +406,7 @@ end
 """
     format_sheet(sheet; commented=())
 
-Write a `SheetFile` as canonical Pluto-format sheet text. Wrap disabled cells
+Write a `SheetFile` as canonical Sourcebooks sheet text. Wrap disabled cells
 and cell IDs in `commented` in block comments. Escape code if Julia cannot skip
 it inside a block comment. The footer records display order and folded state.
 """
@@ -434,7 +435,7 @@ function format_sheet(sheet::SheetFile; commented=())
         ))
     end
 
-    lines = String["### A Pluto.jl notebook ###", "# v$(sheet.version)", ""]
+    lines = String[SHEET_HEADER, "# v$(sheet.version)", ""]
 
     for cell in sheet.cells
         push!(lines, "# ╔═╡ $(cell.id)")
