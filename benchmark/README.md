@@ -45,17 +45,17 @@ julia --startup-file=no --project=. benchmark/reactivity.jl
 
 | Action | Samples | p50 | p95 | Allocations | Topology | Evaluate | Analyzed | Evaluated |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Cold open | 5 | 606.1 ms | 678.5 ms | 172.4 MiB | 430.7 ms | 171.3 ms | 997 | 997 |
-| `move_cell!` | 20 | 0.9 us | 4.9 us | 5.5 KiB | 0.0 us | 0.0 us | 0 | 0 |
-| `move_sheet!` | 20 | 0.7 us | 0.9 us | 0.8 KiB | 0.0 us | 0.0 us | 0 | 0 |
-| No-op code update | 20 | 18.1 ms | 19.7 ms | 21.9 MiB | 17.0 ms | 11.5 us | 997 | 0 |
-| Warm branch edit | 120 | 20.2 ms | 23.0 ms | 22.9 MiB | 16.9 ms | 934.3 us | 997 | 3 |
-| Wide helper edit | 10 | 561.6 ms | 609.5 ms | 167.3 MiB | 17.6 ms | 170.9 ms | 997 | 985 |
+| Cold open | 5 | 621.3 ms | 659.4 ms | 172.4 MiB | 441.1 ms | 175.9 ms | 997 | 997 |
+| `move_cell!` | 20 | 0.9 us | 5.1 us | 5.5 KiB | 0.0 us | 0.0 us | 0 | 0 |
+| `move_sheet!` | 20 | 0.5 us | 1.9 us | 0.8 KiB | 0.0 us | 0.0 us | 0 | 0 |
+| No-op code update | 20 | 20.6 ms | 27.6 ms | 24.1 MiB | 19.4 ms | 11.4 us | 997 | 0 |
+| Warm branch edit | 120 | 23.3 ms | 26.0 ms | 25.1 MiB | 19.9 ms | 915.4 us | 997 | 3 |
+| Wide helper edit | 10 | 573.7 ms | 603.3 ms | 169.5 MiB | 19.6 ms | 171.8 ms | 997 | 985 |
 
 The warm branch edit meets the initial target of 50 ms p95. The topology pass
-is now the main fixed cost of an edit. A code change with the same inputs and
-outputs keeps the previous dependency order, so the full graph sort runs only
-when the dependency shape changes.
+is the main fixed cost of an edit. The engine can reuse the cell execution
+order when the cell graph stays the same. It recalculates the sheet include
+order because an edit can change which references run at load time.
 
 ## Reading the numbers
 

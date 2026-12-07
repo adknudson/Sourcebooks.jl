@@ -368,6 +368,20 @@ end
         @test value(s, :observed) == 1
     end
 
+    @testset "edits that move a function read to load time reject sheet cycles" begin
+        seed = Cell("seed = 7")
+        helper = Cell("read_input() = input\nsnapshot = 0")
+        sheets = [
+            Sourcebooks.SheetFile("calculations.jl"; cells=[seed, helper]),
+            Sourcebooks.SheetFile("inputs.jl"; cells=[Cell("input = seed")]),
+        ]
+        s = new_project(mktempdir(); name="EditSheetCycle", sheets)
+
+        @test_throws SheetCycleError update_cell!(s, helper.id, "read_input() = 0\nsnapshot = input")
+        @test inspect(s, helper.id).code == helper.code
+        @test value(s, :snapshot) == 0
+    end
+
     @testset "set_imports reruns cells and clears stale import bindings" begin
         cell = Cell("toml_value = nameof(TOML)";
             id=UUID("84000000-0000-4000-8000-000000000001"), sheet="main.jl")

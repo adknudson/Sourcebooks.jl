@@ -128,6 +128,26 @@ const SUMMARY_HEADLINE_ID = UUID("30000000-0000-4000-8000-000000000002")
         @test isempty(topo.execution_order)
     end
 
+    @testset "previous analysis respects the new include hint" begin
+        cells = [Cell("a = 1"; sheet="a.jl"), Cell("b = 2"; sheet="b.jl")]
+        previous = analyze(cells)
+        @test previous.include_order == ["a.jl", "b.jl"]
+        @test analyze(cells; include_hint=["b.jl", "a.jl"], previous).include_order ==
+            ["b.jl", "a.jl"]
+    end
+
+    @testset "previous analysis respects sheet membership after an in-place edit" begin
+        provider = Cell("input = 1"; sheet="a.jl")
+        consumer = Cell("result = input"; sheet="b.jl")
+        cells = [provider, consumer]
+        sheet_order = ["a.jl", "b.jl", "c.jl"]
+        previous = analyze(cells; sheet_order)
+        @test previous.include_order == ["a.jl", "b.jl", "c.jl"]
+
+        provider.sheet = "c.jl"
+        @test analyze(cells; sheet_order, previous).include_order == ["a.jl", "c.jl", "b.jl"]
+    end
+
     @testset "mutual top-level values across sheets fail as a sheet cycle" begin
         left_start = Cell("left_start = 1"; id=UUID("63000000-0000-4000-8000-000000000001"), sheet="left.jl")
         left_end = Cell("left_end = right_mid + 1"; id=UUID("63000000-0000-4000-8000-000000000002"), sheet="left.jl")

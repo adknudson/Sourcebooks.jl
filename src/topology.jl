@@ -481,15 +481,7 @@ function same_usings_imports(old::ExpressionExplorer.UsingsImports,
            old.imports_isglobal == new.imports_isglobal
 end
 
-"""
-    same_topology_shape(previous, topology, statuses, active, sheets)
-
-Return true when the new analysis has the same dependency graph as the
-previous one. A cell body can change and keep its inputs and outputs, so the
-previous execution order stays valid. This check lets a small edit skip the
-expensive full graph sort.
-"""
-function same_topology_shape(previous::ProjectTopology,
+function can_reuse_execution_order(previous::ProjectTopology,
     topology::PlutoDependencyExplorer.NotebookTopology,
     statuses::Dict{UUID,Symbol}, active::Vector{Cell}, sheets::Vector{String})
     isempty(previous.diagnostics) || return false
@@ -513,6 +505,43 @@ function same_topology_shape(previous::ProjectTopology,
     return true
 end
 
+function schedule_cells!(topology, active, layer_errors, statuses, diagnostics)
+    order_topology = PlutoDependencyExplorer.exclude_roots(topology, layer_errors)
+    order = PlutoDependencyExplorer.topological_order(order_topology)
+
+    # Turn Pluto's per-cell reactivity errors into reported diagnostics.
+    for (cell, err) in order.errable
+        statuses[cell.id] = :error
+    end
+    for (cell, err) in order.errable
+        if err isa PlutoDependencyExplorer.CyclicReferenceError
+            group = Cell[
+                other for (other, other_err) in order.errable
+                if other_err isa PlutoDependencyExplorer.CyclicReferenceError && other_err.syms == err.syms
+            ]
+            diagnostics[cell.id] = CyclicReferenceError(sorted_cells(group), sorted_symbols(err.syms))
+        else
+            assigners = PlutoDependencyExplorer.where_assigned(order_topology, cell)
+            syms = PlutoDependencyExplorer.MultipleDefinitionsError(order_topology, cell, assigners).syms
+            diagnostics[cell.id] = MultipleDefinitionsError(sorted_cells(assigners), sorted_symbols(syms))
+        end
+    end
+
+    # Mark transitive dependents of failing cells as blocked across the full graph.
+    queue = Cell[cell for cell in active if statuses[cell.id] === :error]
+    while !isempty(queue)
+        cell = pop!(queue)
+        for dependent in PlutoDependencyExplorer.where_referenced(topology, cell)
+            if get(statuses, dependent.id, :ok) === :ok
+                statuses[dependent.id] = :blocked
+                push!(queue, dependent)
+            end
+        end
+    end
+
+    return Cell[cell for cell in order.runnable if statuses[cell.id] === :ok]
+end
+
 """
     analyze(cells; sheet_order=nothing, include_hint=nothing, previous=nothing)
 
@@ -528,8 +557,8 @@ throws `SheetCycleError`.
 
 `sheet_order` records the UI tab order; by default it follows first appearance.
 `include_hint` orders independent sheets; by default it follows `sheet_order`.
-When `previous` holds the last result and the dependency graph has not changed,
-the analysis reuses its execution and include order.
+When `previous` holds the last result, the analysis can reuse its cell execution
+order if the cell dependency graph has not changed.
 """
 function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vector{String}}=nothing, include_hint::Union{Nothing,Vector{String}}=nothing, previous::Union{Nothing,ProjectTopology}=nothing)
     seen = Set{String}()
@@ -601,57 +630,15 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
         end
     end
 
-    if previous !== nothing && isempty(layer_errors) &&
-       same_topology_shape(previous, topology, statuses, active, sheets)
+    execution_order = if previous !== nothing && isempty(layer_errors) &&
+                         can_reuse_execution_order(previous, topology, statuses, active, sheets)
         new_by_id = Dict{UUID,Cell}(cell.id => cell for cell in active)
-        execution_order = Cell[new_by_id[cell.id] for cell in previous.execution_order]
-        return ProjectTopology(
-            topology,
-            execution_order,
-            copy(previous.statuses),
-            Dict{UUID,Exception}(),
-            copy(previous.include_order),
-            sheets,
-        )
+        Cell[new_by_id[cell.id] for cell in previous.execution_order]
+    else
+        schedule_cells!(topology, active, layer_errors, statuses, diagnostics)
     end
 
-    order_topology = PlutoDependencyExplorer.exclude_roots(topology, layer_errors)
-    order = PlutoDependencyExplorer.topological_order(order_topology)
-
-    # Turn Pluto's per-cell reactivity errors into reported diagnostics.
-    for (cell, err) in order.errable
-        statuses[cell.id] = :error
-    end
-    for (cell, err) in order.errable
-        if err isa PlutoDependencyExplorer.CyclicReferenceError
-            group = Cell[
-                other for (other, other_err) in order.errable
-                if other_err isa PlutoDependencyExplorer.CyclicReferenceError && other_err.syms == err.syms
-            ]
-            diagnostics[cell.id] = CyclicReferenceError(sorted_cells(group), sorted_symbols(err.syms))
-        else
-            assigners = PlutoDependencyExplorer.where_assigned(order_topology, cell)
-            syms = PlutoDependencyExplorer.MultipleDefinitionsError(order_topology, cell, assigners).syms
-            diagnostics[cell.id] = MultipleDefinitionsError(sorted_cells(assigners), sorted_symbols(syms))
-        end
-    end
-
-    # Mark transitive dependents of failing cells as blocked across the full graph.
-    queue = Cell[cell for cell in active if statuses[cell.id] === :error]
-    while !isempty(queue)
-        cell = pop!(queue)
-        for dependent in PlutoDependencyExplorer.where_referenced(topology, cell)
-            if get(statuses, dependent.id, :ok) === :ok
-                statuses[dependent.id] = :blocked
-                push!(queue, dependent)
-            end
-        end
-    end
-
-    execution_order = Cell[cell for cell in order.runnable if statuses[cell.id] === :ok]
-
-    # Sheets need an include order from runnable cells only. Static-error cells
-    # stay commented out on disk and do not run in plain Julia.
+    # A reference can move from a function body to load time without changing the cell graph.
     edge_symbols, edge_cells_map = sheet_edges(execution_order, parsed, symstates, known_sheets)
     adjacency = Dict{String,Vector{String}}()
     for (from_sheet, to_sheet) in keys(edge_symbols)
