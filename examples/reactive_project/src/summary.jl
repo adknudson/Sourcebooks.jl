@@ -2,7 +2,7 @@
 # v0.1.0
 
 # ╔═╡ 30000000-0000-4000-8000-000000000001
-# ╠═╡ layer = "present"
+# ╠═╡ layer = "summary"
 summary_table = (
     rows = [
         (branch = :left, subtotal = left_sum),
@@ -12,7 +12,7 @@ summary_table = (
 )
 
 # ╔═╡ 30000000-0000-4000-8000-000000000002
-# ╠═╡ layer = "present"
+# ╠═╡ layer = "summary"
 headline = "Total across branches: $(total)"
 
 # ╔═╡ Cell order:

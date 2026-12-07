@@ -10,7 +10,7 @@ The tabs work as follows:
   `right = [5, 7]`, and `weight = 1`.
 - `calculations.jl` holds the Transform layer: `weighted_sum`, `left_sum`,
   `right_sum`, and `total`.
-- `summary.jl` holds the Present layer: `summary_table` and `headline`.
+- `summary.jl` holds the Summary layer: `summary_table` and `headline`.
 
 `src/ReactiveProject.jl` includes the sheets in dependency order and lists
 `summary.jl` first in the tab order. Sourcebooks rewrites the include lines and

@@ -118,12 +118,12 @@ end
 
         good = Cell("good_value = 7"; layer=:define)
         hidden = Cell("hidden_value = 1"; disabled=true)
-        present = Cell("present_value = 3"; layer=:present)
-        forbidden = Cell("forbidden_value = present_value"; layer=:define)
+        summary = Cell("summary_value = 3"; layer=:summary)
+        forbidden = Cell("forbidden_value = summary_value"; layer=:define)
         blocked = Cell("blocked_value = forbidden_value")
         add_cell!(s, "main.jl", good)
         add_cell!(s, "main.jl", hidden)
-        add_cell!(s, "main.jl", present)
+        add_cell!(s, "main.jl", summary)
         add_cell!(s, "main.jl", forbidden)
         add_cell!(s, "main.jl", blocked)
         @test inspect(s, forbidden.id).status === :error
@@ -137,7 +137,7 @@ end
         entry = joinpath(root, "src", "ParityPartial.jl")
         plain = Base.include(Module(:PlainPartial), entry)
         @test plain_value(plain, :good_value) == 7
-        @test plain_value(plain, :present_value) == 3
+        @test plain_value(plain, :summary_value) == 3
         @test !isdefined(plain, :hidden_value)
         @test !isdefined(plain, :forbidden_value)
         @test !isdefined(plain, :blocked_value)

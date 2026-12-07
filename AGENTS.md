@@ -11,8 +11,8 @@ run in plain Julia without Sourcebooks installed. When a cell changes in a live
 session, the engine reruns only that cell and its dependents.
 
 The design is a domain-agnostic reactive workbook kernel with three layers:
-Define (typed data), Transform (pure functions and calculations), and Present
-(layout and reporting only). Presentation never feeds calculation. A browser UI
+Define (typed data), Transform (pure functions and calculations), and Summary
+(layout and reporting only). Summary code never feeds calculation. A browser UI
 or standalone desktop app will sit on top of this backend later, and the first
 domain plugin will cover casino and slot math. See `ref/` for the design
 history.
@@ -43,7 +43,7 @@ the reference run.
 
 | Function | Purpose |
 | --- | --- |
-| `Cell(code; id, sheet, layer, folded, disabled, metadata)` | Construct one reactive cell (`:define`, `:transform`, or `:present`). |
+| `Cell(code; id, sheet, layer, folded, disabled, metadata)` | Construct one reactive cell (`:define`, `:transform`, or `:summary`). |
 | `open_project(root)` and `new_project(root; name, imports, sheets)` | Load or create a multi-sheet package and evaluate runnable cells once. |
 | `save_project(s, root=s.root)` | Save `src/<Name>.jl` and sheet `.jl` files in topological execution order with display-order footers. |
 | `add_sheet!`, `delete_sheet!`, `move_sheet!`, `set_imports!` | Manage sheet tabs and module-level `using`/`import` statements. |
@@ -160,6 +160,6 @@ that only restate the code.
   dependents rerun.
 - Transforms treat their arguments as read-only, and callers must not mutate
   values returned by the engine.
-- Presentation code never feeds calculation.
+- Summary code never feeds calculation.
 - Loading a saved project in plain Julia and evaluating it in a Sourcebooks
   session must agree on values and errors.

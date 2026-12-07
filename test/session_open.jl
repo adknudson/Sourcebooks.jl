@@ -215,17 +215,17 @@ end
     end
 
     @testset "static topology errors survive the open" begin
-        present_id = UUID("72000000-0000-4000-8000-000000000001")
+        summary_id = UUID("72000000-0000-4000-8000-000000000001")
         bad_id = UUID("72000000-0000-4000-8000-000000000002")
         sheet = Sourcebooks.SheetFile("layers.jl"; cells=[
-            Cell("present_total = 41 + 1"; id=present_id, sheet="layers.jl", layer=:present),
-            Cell("define_total = present_total"; id=bad_id, sheet="layers.jl", layer=:define),
+            Cell("summary_total = 41 + 1"; id=summary_id, sheet="layers.jl", layer=:summary),
+            Cell("define_total = summary_total"; id=bad_id, sheet="layers.jl", layer=:define),
         ])
         s = open_project(write_temp_project([sheet]))
         report = inspect(s)
 
         @test report.status == :partial
-        @test s.statuses[present_id] === :ok
+        @test s.statuses[summary_id] === :ok
         @test s.statuses[bad_id] === :error
         @test s.diagnostics[bad_id] isa LayerError
         @test inspect(s, bad_id).output === nothing
@@ -305,10 +305,10 @@ end
     @testset "new_project comments out cells that cannot run" begin
         root = mktempdir()
         invalid = Cell("invalid_value =")
-        present = Cell("present_value = 7"; layer=:present)
-        forbidden = Cell("forbidden_value = present_value"; layer=:define)
+        summary = Cell("summary_value = 7"; layer=:summary)
+        forbidden = Cell("forbidden_value = summary_value"; layer=:define)
         blocked = Cell("blocked_value = forbidden_value")
-        sheet = Sourcebooks.SheetFile("main.jl"; cells=[invalid, present, forbidden, blocked])
+        sheet = Sourcebooks.SheetFile("main.jl"; cells=[invalid, summary, forbidden, blocked])
         s = new_project(root; name="PartialProject", sheets=[sheet])
 
         @test inspect(s, invalid.id).status === :error
@@ -316,7 +316,7 @@ end
         @test inspect(s, blocked.id).status === :blocked
         entry = joinpath(root, "src", "PartialProject.jl")
         plain = Base.include(Module(:Plain), entry)
-        @test Base.invokelatest(getproperty, plain, :present_value) == value(s, :present_value)
+        @test Base.invokelatest(getproperty, plain, :summary_value) == value(s, :summary_value)
         @test !isdefined(plain, :blocked_value)
     end
 

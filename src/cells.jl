@@ -3,14 +3,14 @@
 
 The three allowed Sourcebooks cell layers. The default layer is `:transform`.
 """
-const CELL_LAYERS = (:define, :transform, :present)
+const CELL_LAYERS = (:define, :transform, :summary)
 
 """
     Cell(code; id=uuid4(), sheet=nothing, layer=:transform, folded=false, disabled=false, metadata=Dict())
 
 One reactive cell loaded from a sheet file. `code` holds the exact cell source.
 `id` is the cell UUID, and `sheet` is the sheet file name when the cell belongs
-to a parsed sheet. `layer` is `:define`, `:transform`, or `:present`. `folded`
+to a parsed sheet. `layer` is `:define`, `:transform`, or `:summary`. `folded`
 and `disabled` store the UI state, while `metadata` holds any extra TOML keys.
 
 The constructor validates the layer and copies the metadata. It does not parse

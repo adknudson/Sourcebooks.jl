@@ -68,13 +68,13 @@ const SUMMARY_HEADLINE_ID = UUID("30000000-0000-4000-8000-000000000002")
         ]
     end
 
-    @testset "a define cell cannot read a present value" begin
-        present = Cell("headline_value = total_value"; id=UUID("60000000-0000-4000-8000-000000000001"), sheet="layers.jl", layer=:present)
+    @testset "a define cell cannot read a summary value" begin
+        summary = Cell("headline_value = total_value"; id=UUID("60000000-0000-4000-8000-000000000001"), sheet="layers.jl", layer=:summary)
         shared = Cell("total_value = 41 + 1"; id=UUID("60000000-0000-4000-8000-000000000002"), sheet="layers.jl", layer=:transform)
         bad = Cell("flag_value = headline_value"; id=UUID("60000000-0000-4000-8000-000000000003"), sheet="layers.jl", layer=:define)
         dependent = Cell("count_value = flag_value + 1"; id=UUID("60000000-0000-4000-8000-000000000004"), sheet="layers.jl", layer=:transform)
 
-        topo = analyze([bad, dependent, present, shared])
+        topo = analyze([bad, dependent, summary, shared])
 
         @test topo.statuses[bad.id] == :error
         diagnosis = topo.diagnostics[bad.id]
@@ -83,11 +83,11 @@ const SUMMARY_HEADLINE_ID = UUID("30000000-0000-4000-8000-000000000002")
         @test diagnosis.symbols == [:headline_value]
 
         @test topo.statuses[dependent.id] == :blocked
-        @test topo.statuses[present.id] == :ok
+        @test topo.statuses[summary.id] == :ok
         @test topo.statuses[shared.id] == :ok
 
         executed = [cell.id for cell in topo.execution_order]
-        @test sort(executed; by=string) == sort([present.id, shared.id]; by=string)
+        @test sort(executed; by=string) == sort([summary.id, shared.id]; by=string)
     end
 
     @testset "variable cycles mark both cells as errors" begin
@@ -217,13 +217,13 @@ const SUMMARY_HEADLINE_ID = UUID("30000000-0000-4000-8000-000000000002")
         @test right_sum_id in (cell.id for cell in topo.execution_order)
     end
 
-    @testset "present method extensions do not trigger false LayerError" begin
-        present_show = Cell("Base.show(io::IO, x::Int) = print(io, x)"; id=UUID("63200000-0000-4000-8000-000000000001"), sheet="summary.jl", layer=:present)
+    @testset "summary layer method extensions do not trigger false LayerError" begin
+        summary_show = Cell("Base.show(io::IO, x::Int) = print(io, x)"; id=UUID("63200000-0000-4000-8000-000000000001"), sheet="summary.jl", layer=:summary)
         calc_cell = Cell("formatted = sprint(show, 42)"; id=UUID("63200000-0000-4000-8000-000000000002"), sheet="calc.jl", layer=:transform)
 
-        topo = analyze([present_show, calc_cell])
+        topo = analyze([summary_show, calc_cell])
 
-        @test topo.statuses[present_show.id] == :ok
+        @test topo.statuses[summary_show.id] == :ok
         @test topo.statuses[calc_cell.id] == :ok
         @test isempty(topo.diagnostics)
     end

@@ -143,7 +143,7 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
         ]
 
         summary = source.sheets[3]
-        @test [cell.layer for cell in summary.cells] == [:present, :present]
+        @test [cell.layer for cell in summary.cells] == [:summary, :summary]
         @test summary.display_order == [
             UUID("30000000-0000-4000-8000-000000000002"),
             UUID("30000000-0000-4000-8000-000000000001"),
@@ -171,7 +171,7 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
         # v0.1.0
 
         # ╔═╡ 40000000-0000-4000-8000-000000000001
-        # ╠═╡ layer = "present"
+        # ╠═╡ layer = "summary"
         # ╠═╡ disabled = true
         #=╠═╡
         error("this code must not run")
@@ -190,7 +190,7 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
 
         @test length(sheet.cells) == 2
         first_cell, second_cell = sheet.cells
-        @test first_cell.layer === :present
+        @test first_cell.layer === :summary
         @test first_cell.disabled
         @test first_cell.folded
         @test first_cell.code == "error(\"this code must not run\")"

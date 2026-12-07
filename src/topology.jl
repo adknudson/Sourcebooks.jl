@@ -23,9 +23,9 @@ end
 """
     LayerError
 
-A `:define` or `:transform` cell reads a value that a `:present` cell defines.
-Presentation never feeds calculation, so this cell cannot run. `cell` is the
-offending cell and `symbols` are the present values it reads.
+A `:define` or `:transform` cell reads a value that a `:summary` cell defines.
+The summary layer never feeds calculation, so this cell cannot run. `cell` is
+the offending cell and `symbols` are the summary values it reads.
 """
 struct LayerError <: Exception
     cell::Cell
@@ -69,7 +69,7 @@ function Base.showerror(io::IO, err::MultipleDefinitionsError)
 end
 
 function Base.showerror(io::IO, err::LayerError)
-    print(io, "Layer error. $(describe_cell(err.cell)) reads present values ")
+    print(io, "Layer error. $(describe_cell(err.cell)) reads summary values ")
     print(io, "$(join(err.symbols, ", "))")
 end
 
@@ -611,18 +611,18 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
     )
     topology = build_notebook_topology(active, parsed, nodes)
 
-    # Check layer rules before cycle detection so a present-to-calculation loop
+    # Check layer rules before cycle detection so a summary-to-calculation loop
     # reports `LayerError` on the calculation cell instead of a variable cycle.
-    present_values = Set{Symbol}()
+    summary_values = Set{Symbol}()
     for cell in active
-        cell.layer === :present || continue
+        cell.layer === :summary || continue
         node = nodes[cell]
-        union!(present_values, node.definitions, node.funcdefs_without_signatures)
+        union!(summary_values, node.definitions, node.funcdefs_without_signatures)
     end
     layer_errors = Cell[]
     for cell in active
         !(cell.layer in (:define, :transform)) && continue
-        bad = nodes[cell].references ∩ present_values
+        bad = nodes[cell].references ∩ summary_values
         if !isempty(bad)
             statuses[cell.id] = :error
             diagnostics[cell.id] = LayerError(cell, sorted_symbols(bad))

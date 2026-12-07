@@ -53,7 +53,7 @@ function synthetic_sheets()
     branch_cells = Cell[
         Cell("branch_input = 1"; sheet="branch.jl", layer=:define),
         Cell("branch_mid = branch_input + 1"; sheet="branch.jl"),
-        Cell("branch_leaf = branch_mid * 2"; sheet="branch.jl", layer=:present),
+        Cell("branch_leaf = branch_mid * 2"; sheet="branch.jl", layer=:summary),
     ]
     push!(sheets, Sourcebooks.SheetFile("branch.jl"; cells=branch_cells))
     return sheets

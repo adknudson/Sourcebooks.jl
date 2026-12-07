@@ -70,7 +70,7 @@ end
         @test index[:left_sum].layer === :transform
         @test index[:left_sum].value_type === Int
         @test index[:headline].sheet == "summary.jl"
-        @test index[:headline].layer === :present
+        @test index[:headline].layer === :summary
         @test index[:headline].value_type === String
         @test index[:weighted_sum].value_type <: Function
         @test index[:headline].cell != index[:left_sum].cell

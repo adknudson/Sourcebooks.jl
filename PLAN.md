@@ -10,7 +10,7 @@ The backend exposes every operation that the future interface needs:
 
 - Open, create, and save multi-sheet Sourcebooks package projects.
 - Manage UI tabs as sheet `.jl` files (`add_sheet!`, `move_sheet!`, `delete_sheet!`) and manage cells by UUID (`add_cell!`, `update_cell!`, `move_cell!`, `set_folded!`, `set_disabled!`, `delete_cell!`).
-- Enforce the three Sourcebooks layers from `ref/`: Define, Transform, and Present.
+- Enforce the three Sourcebooks layers from `ref/`: Define, Transform, and Summary.
 - Expose a live symbol catalog and opt-in visual-editor traits so UI packages can attach type editors through Julia package extensions without putting UI code on the calculation path.
 
 Cells can read external data with any Julia package (`TOML`, `CSV`, `JSON3`, `Arrow`, and other JuliaIO readers). A separate file-watching input layer is out of scope for this MVP.
@@ -36,7 +36,7 @@ A Sourcebooks project is an ordinary Julia package directory with `Project.toml`
 | Sheet `include` order | `src/<Name>.jl` writes `include("<sheet>.jl")` in sheet dependency order so `using <Name>` loads cleanly in standard Julia even when a summary tab appears first in `# ╔═╡ Sheet order:`. |
 | Sheet `.jl` header | Starts with `### A Sourcebooks.jl sheet ###` and the Sourcebooks version comment line. |
 | Cell header | `# ╔═╡ <uuid>` marks the start of each cell inside a sheet file. |
-| Cell metadata | Optional `# ╠═╡ <toml>` lines below the cell header store non-default metadata such as `layer = "define" \| "transform" \| "present"` and `disabled = true`. Omitted `layer` defaults to `"transform"`. |
+| Cell metadata | Optional `# ╠═╡ <toml>` lines below the cell header store non-default metadata such as `layer = "define" \| "transform" \| "summary"` and `disabled = true`. Omitted `layer` defaults to `"transform"`. |
 | Commented cells | Disabled cells and static-error cells wrap their code in `#=╠═╡ ... ╠═╡ =#` so plain Julia skips them. |
 | Sheet body order | Runnable cells in each sheet save in topological order. |
 | Cell display order | `# ╔═╡ Cell order:` at the bottom of each sheet lists `# ╠═<uuid>` (unfolded) or `# ╟─<uuid>` (folded) in display order. |
@@ -47,7 +47,7 @@ Use `ExpressionExplorer.jl` for per-cell scope and symbol analysis and `PlutoDep
 
 | Interface | Required behavior |
 | --- | --- |
-| `Cell(code; id, sheet, layer, folded, disabled, metadata)` | Represent one reactive cell (`Cell <: PlutoDependencyExplorer.AbstractCell`). `layer` is `:define`, `:transform`, or `:present`. |
+| `Cell(code; id, sheet, layer, folded, disabled, metadata)` | Represent one reactive cell (`Cell <: PlutoDependencyExplorer.AbstractCell`). `layer` is `:define`, `:transform`, or `:summary`. |
 | `open_project(root)` and `new_project(root; name, imports, sheets)` | Load or initialize a Sourcebooks package, analyze topology across all sheets, evaluate module imports and runnable cells once in a fresh workspace `Module`, and return a `Session`. |
 | `save_project(s, root=s.root)` | Write `src/<Name>.jl` with topological `include` lines and `# ╔═╡ Sheet order:`, and write each sheet file with topological cell code and `# ╔═╡ Cell order:`. |
 | `add_sheet!`, `delete_sheet!`, `move_sheet!`, `set_imports!` | Add, delete, or reorder UI sheet tabs, or update module-level `using`/`import` lines. `move_sheet!` reorders tabs without rerunning any cell. |
@@ -59,7 +59,7 @@ Use `ExpressionExplorer.jl` for per-cell scope and symbol analysis and `PlutoDep
 
 Enforce these invariants across every run:
 
-- Presentation never feeds calculation. Any `:define` or `:transform` cell that references a global defined in a `:present` cell fails static validation with a `LayerError` and does not run.
+- Summary cells never feed calculation. Any `:define` or `:transform` cell that references a global defined in a `:summary` cell fails static validation with a `LayerError` and does not run.
 - Top-level value dependencies across sheets must form a directed acyclic graph. If two sheets depend on each other's top-level values, validation fails with `SheetCycleError` because plain Julia cannot load each sheet with one `include` call. Mutual function calls across sheets remain valid.
 - Two active cells cannot define the same global variable or conflicting method signatures (`MultipleDefinitionsError`).
 - Cyclic variable dependencies fail with `CyclicReferenceError`.
@@ -74,7 +74,7 @@ Enforce these invariants across every run:
 - `src/ReactiveProject.jl` imports `TOML`, includes `inputs.jl`, `calculations.jl`, and `summary.jl` in dependency order, and lists `summary.jl` first in `# ╔═╡ Sheet order:`.
 - `src/inputs.jl` (`:define` cells): `left` (from `data/left.toml`), `right = [5, 7]`, and `weight = 1`.
 - `src/calculations.jl` (`:transform` cells): `weighted_sum(xs, w) = w * sum(xs)`, `left_sum = weighted_sum(left, weight)`, `right_sum = sum(right)`, and `total = left_sum + right_sum` (placed first in `# ╔═╡ Cell order:`).
-- `src/summary.jl` (`:present` cells): `summary_table` and `headline = "Total across branches: $(total)"`.
+- `src/summary.jl` (`:summary` cells): `summary_table` and `headline = "Total across branches: $(total)"`.
 - `test/runtests.jl`: ordinary `Test` assertions against `ReactiveProject` without importing `Sourcebooks`.
 
 | Action starting from a copy of `examples/reactive_project` | Expected `(left_sum, right_sum, total)` | Cells evaluated by that action |
@@ -83,7 +83,7 @@ Enforce these invariants across every run:
 | `move_sheet!` or `move_cell!` within a sheet | `(5, 12, 17)` | None |
 | Update `weight` cell to `weight = 2` | `(10, 12, 22)` | `weight`, `left_sum`, `total`, `summary_table`, `headline` |
 | Update `weighted_sum(xs, w) = 3 * w * sum(xs)` | `(15, 12, 27)` | `weighted_sum`, `left_sum`, `total`, `summary_table`, `headline` |
-| Edit `left_sum` to reference `headline` (`:present`) | `:left_sum` errors (`LayerError`), `:total` and `:present` dependents blocked, `:right_sum` stays `12` | None of the invalid branch |
+| Edit `left_sum` to reference `headline` (`:summary`) | `:left_sum` errors (`LayerError`), `:total` and `:summary` dependents blocked, `:right_sum` stays `12` | None of the invalid branch |
 
 ## Implementation queue
 
@@ -99,7 +99,7 @@ Add `UUIDs`, `TOML`, `ExpressionExplorer`, and `PlutoDependencyExplorer` to `Pro
 
 **Files:** `src/topology.jl`, `test/topology.jl`.
 
-Build `ProjectTopology` around `PlutoDependencyExplorer.NotebookTopology` across all sheets. Parse cells with `Meta.parseall` and compute cell execution order and topological sheet `include` order. Detect syntax errors, `CyclicReferenceError`, `MultipleDefinitionsError`, `LayerError` (`:present` feeding `:define` or `:transform`), and `SheetCycleError` (mutual top-level value dependencies between sheets, while allowing mutual function calls across sheets).
+Build `ProjectTopology` around `PlutoDependencyExplorer.NotebookTopology` across all sheets. Parse cells with `Meta.parseall` and compute cell execution order and topological sheet `include` order. Detect syntax errors, `CyclicReferenceError`, `MultipleDefinitionsError`, `LayerError` (`:summary` feeding `:define` or `:transform`), and `SheetCycleError` (mutual top-level value dependencies between sheets, while allowing mutual function calls across sheets).
 
 **Pass when:** Out-of-order cells and tabs sort into valid execution and `include` order without running user code. Every static error names the offending sheets, cells, and symbols.
 
