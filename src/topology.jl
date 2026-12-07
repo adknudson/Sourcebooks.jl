@@ -463,8 +463,58 @@ struct ProjectTopology
     sheet_order::Vector{String}
 end
 
+function same_reactive_node(old::ExpressionExplorer.ReactiveNode,
+    new::ExpressionExplorer.ReactiveNode)
+    return old.references == new.references &&
+           old.definitions == new.definitions &&
+           old.soft_definitions == new.soft_definitions &&
+           old.funcdefs_with_signatures == new.funcdefs_with_signatures &&
+           old.funcdefs_without_signatures == new.funcdefs_without_signatures &&
+           old.macrocalls == new.macrocalls
+end
+
+function same_usings_imports(old::ExpressionExplorer.UsingsImports,
+    new::ExpressionExplorer.UsingsImports)
+    return old.usings == new.usings &&
+           old.usings_isglobal == new.usings_isglobal &&
+           old.imports == new.imports &&
+           old.imports_isglobal == new.imports_isglobal
+end
+
 """
-    analyze(cells; sheet_order=nothing, include_hint=nothing)
+    same_topology_shape(previous, topology, statuses, active, sheets)
+
+Return true when the new analysis has the same dependency graph as the
+previous one. A cell body can change and keep its inputs and outputs, so the
+previous execution order stays valid. This check lets a small edit skip the
+expensive full graph sort.
+"""
+function same_topology_shape(previous::ProjectTopology,
+    topology::PlutoDependencyExplorer.NotebookTopology,
+    statuses::Dict{UUID,Symbol}, active::Vector{Cell}, sheets::Vector{String})
+    isempty(previous.diagnostics) || return false
+    previous.sheet_order == sheets || return false
+    keys(previous.statuses) == keys(statuses) || return false
+    all(id -> previous.statuses[id] == statuses[id], keys(statuses)) || return false
+    old_cells = PlutoDependencyExplorer.all_cells(previous.topology)
+    length(old_cells) == length(active) || return false
+
+    for (old_cell, new_cell) in zip(old_cells, active)
+        old_cell.id == new_cell.id || return false
+        old_cell.sheet == new_cell.sheet || return false
+        old_cell.layer == new_cell.layer || return false
+        old_node = previous.topology.nodes[old_cell]
+        new_node = topology.nodes[new_cell]
+        same_reactive_node(old_node, new_node) || return false
+        old_usings = previous.topology.codes[old_cell].module_usings_imports
+        new_usings = topology.codes[new_cell].module_usings_imports
+        same_usings_imports(old_usings, new_usings) || return false
+    end
+    return true
+end
+
+"""
+    analyze(cells; sheet_order=nothing, include_hint=nothing, previous=nothing)
 
 Analyze cells without running them. The answer holds the execution order, the
 per-cell status (`:ok`, `:error`, `:blocked`, `:disabled`), one diagnostic per
@@ -478,8 +528,10 @@ throws `SheetCycleError`.
 
 `sheet_order` records the UI tab order; by default it follows first appearance.
 `include_hint` orders independent sheets; by default it follows `sheet_order`.
+When `previous` holds the last result and the dependency graph has not changed,
+the analysis reuses its execution and include order.
 """
-function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vector{String}}=nothing, include_hint::Union{Nothing,Vector{String}}=nothing)
+function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vector{String}}=nothing, include_hint::Union{Nothing,Vector{String}}=nothing, previous::Union{Nothing,ProjectTopology}=nothing)
     seen = Set{String}()
     appearance = String[]
     for cell in cells
@@ -547,6 +599,20 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
             diagnostics[cell.id] = LayerError(cell, sorted_symbols(bad))
             push!(layer_errors, cell)
         end
+    end
+
+    if previous !== nothing && isempty(layer_errors) &&
+       same_topology_shape(previous, topology, statuses, active, sheets)
+        new_by_id = Dict{UUID,Cell}(cell.id => cell for cell in active)
+        execution_order = Cell[new_by_id[cell.id] for cell in previous.execution_order]
+        return ProjectTopology(
+            topology,
+            execution_order,
+            copy(previous.statuses),
+            Dict{UUID,Exception}(),
+            copy(previous.include_order),
+            sheets,
+        )
     end
 
     order_topology = PlutoDependencyExplorer.exclude_roots(topology, layer_errors)
@@ -622,8 +688,11 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
     )
 end
 
-analyze(source::ProjectSource) = analyze(
-    reduce(vcat, (sheet.cells for sheet in source.sheets); init=Cell[]);
-    sheet_order=source.project.sheet_order,
-    include_hint=source.project.includes,
-)
+function analyze(source::ProjectSource; previous::Union{Nothing,ProjectTopology}=nothing)
+    return analyze(
+        reduce(vcat, (sheet.cells for sheet in source.sheets); init=Cell[]);
+        sheet_order=source.project.sheet_order,
+        include_hint=source.project.includes,
+        previous=previous,
+    )
+end
