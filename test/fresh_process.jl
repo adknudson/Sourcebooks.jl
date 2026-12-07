@@ -1,0 +1,61 @@
+using Test
+using Sourcebooks
+
+const FRESH_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+
+function fresh_example_copy()
+    root = mktempdir()
+    for entry in readdir(FRESH_EXAMPLE_ROOT)
+        cp(joinpath(FRESH_EXAMPLE_ROOT, entry), joinpath(root, entry); force=true)
+    end
+    return root
+end
+
+function run_julia_process(root, code)
+    command = `$(Base.julia_cmd()) --startup-file=no --project=$(root) -e $code`
+    # Pkg.test narrows JULIA_LOAD_PATH for the test process. Drop it so the
+    # child process finds stdlib packages such as Pkg again.
+    command = addenv(command, "JULIA_LOAD_PATH" => nothing)
+    output = IOBuffer()
+    ok = success(pipeline(command; stdout=output, stderr=output))
+    return ok, String(take!(output))
+end
+
+@testset "fresh process parity" begin
+    root = fresh_example_copy()
+    s = open_project(root)
+
+    grand_total = Cell("grand_total = total * 2")
+    forbidden = Cell("forbidden = headline"; layer=:define)
+    blocked = Cell("blocked = forbidden + 1")
+    add_cell!(s, "calculations.jl", grand_total)
+    add_cell!(s, "calculations.jl", forbidden)
+    add_cell!(s, "calculations.jl", blocked)
+
+    @test inspect(s, grand_total.id).status === :ok
+    @test value(s, :grand_total) == 34
+    @test inspect(s, forbidden.id).status === :error
+    @test inspect(s, forbidden.id).error isa LayerError
+    @test inspect(s, blocked.id).status === :blocked
+    @test save_project(s) === s
+
+    # Static-error and blocked cells save as comments. A plain Julia process
+    # must load the module, define the valid cells, and skip the broken ones.
+    script = """
+        using ReactiveProject
+        @assert ReactiveProject.left_sum == 5
+        @assert ReactiveProject.right_sum == 12
+        @assert ReactiveProject.total == 17
+        @assert ReactiveProject.grand_total == 34
+        @assert ReactiveProject.headline == "Total across branches: 17"
+        @assert !isdefined(ReactiveProject, :forbidden)
+        @assert !isdefined(ReactiveProject, :blocked)
+        println("fresh process agrees")
+        """
+    ok, output = run_julia_process(root, script)
+    @test ok
+    @test occursin("fresh process agrees", output)
+
+    ok, _ = run_julia_process(root, "using Pkg; Pkg.test()")
+    @test ok
+end

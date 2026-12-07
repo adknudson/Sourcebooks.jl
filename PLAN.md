@@ -147,7 +147,7 @@ Record per-action counts and timings in `inspect(s).stats`: cells analyzed, cell
 
 **Files:** `.github/workflows/ci.yml`, `examples/reactive_project/README.md`, `test/fresh_process.jl`.
 
-Add GitHub Actions CI on Julia 1.13.4 to run `Pkg.test()` on both the root package and `examples/reactive_project`. In `test/fresh_process.jl`, mutate a copy of `examples/reactive_project` through `Sourcebooks`, call `save_project`, and check in a separate Julia process that `using ReactiveProject` and `Pkg.test()` agree with the live session.
+Add GitHub Actions CI on the latest Julia 1.x release on Linux, for pull requests and pushes to `main`, to run `Pkg.test()` on both the root package and `examples/reactive_project`. In `test/fresh_process.jl`, mutate a copy of `examples/reactive_project` through `Sourcebooks`, call `save_project`, and check in a separate Julia process that `using ReactiveProject` and `Pkg.test()` agree with the live session.
 
 **Pass when:** Both commands below pass from a clean checkout, and live sessions agree with fresh Julia processes on values and error states.
 
