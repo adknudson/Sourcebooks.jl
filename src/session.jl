@@ -109,6 +109,7 @@ mutable struct Session
     outputs::Dict{UUID,Any}
     diagnostics::Dict{UUID,Exception}
     definitions::Dict{UUID,Set{Symbol}}
+    methods_by_cell::Dict{UUID,Set{Method}}
     runtimes::Dict{UUID,Float64}
     symbol_links::Dict{Symbol,UUID}
     import_error::Union{Nothing,Exception}
@@ -193,28 +194,40 @@ function project_status(s::Session)
 end
 
 """
-    record_definitions!(s)
+    collect_definitions(sheets, topology)
 
-Record the globals that each active cell can define. Skip qualified methods
-because they do not create bindings in the workspace. When multiple cells
-define methods of one function, prefer a cell that ran successfully.
+Return the globals that each cell can define, keyed by cell UUID. Skip
+qualified methods because they do not create bindings in the workspace.
 """
-function record_definitions!(s::Session)
-    empty!(s.definitions)
-    empty!(s.symbol_links)
-    for cell in all_cells(s)
+function collect_definitions(sheets::Vector{SheetFile}, topology::ProjectTopology)
+    definitions = Dict{UUID,Set{Symbol}}()
+    for sheet in sheets, cell in sheet.cells
         names = Set{Symbol}()
-        if haskey(s.topology.topology.nodes, cell)
-            node = s.topology.topology.nodes[cell]
+        if haskey(topology.topology.nodes, cell)
+            node = topology.topology.nodes[cell]
             union!(names, node.definitions)
             for method in node.funcdefs_with_signatures
                 length(method.name.parts) == 1 && push!(names, method.name.joined)
             end
         end
-        s.definitions[cell.id] = names
-        for name in names
+        definitions[cell.id] = names
+    end
+    return definitions
+end
+
+"""
+    record_definitions!(s)
+
+Record the globals that each active cell can define. When multiple cells
+define methods of one function, prefer a cell that ran successfully.
+"""
+function record_definitions!(s::Session)
+    s.definitions = collect_definitions(s.sheets, s.topology)
+    empty!(s.symbol_links)
+    for sheet in s.sheets, cell in sheet.cells
+        for name in s.definitions[cell.id]
             linked = get!(s.symbol_links, name, cell.id)
-            if s.statuses[linked] !== :ok && s.statuses[cell.id] === :ok
+            if get(s.statuses, linked, :error) !== :ok && get(s.statuses, cell.id, :error) === :ok
                 s.symbol_links[name] = cell.id
             end
         end
@@ -240,6 +253,42 @@ function evaluate_source(workspace::Module, code::String, path::String)
     end
 end
 
+function cell_methods(workspace::Module, node::ExpressionExplorer.ReactiveNode, start_world::UInt)
+    found = Set{Method}()
+    paths = Set(signature.name.parts for signature in node.funcdefs_with_signatures)
+    for path in paths
+        binding = workspace
+        for name in path
+            binding = binding isa Module && isdefined(binding, name) ? getfield(binding, name) : nothing
+        end
+        (binding isa Function || binding isa Type) || continue
+
+        # Julia stores keyword dispatch in a separate method table.
+        callee = binding isa Type ? Type{binding} : typeof(binding)
+        keyword_methods = methods(Core.kwcall, Tuple{NamedTuple,callee,Vararg{Any}}, workspace)
+        for method in Iterators.flatten((methods(binding, workspace), keyword_methods))
+            method.primary_world > start_world && push!(found, method)
+        end
+    end
+    return found
+end
+
+function evaluate_cell!(methods_by_cell::Dict{UUID,Set{Method}}, workspace::Module,
+    topology::ProjectTopology, cell::Cell, path::String)
+    start_world = Base.get_world_counter()
+    try
+        return evaluate_source(workspace, cell.code, path), nothing
+    catch err
+        return nothing, err isa Exception ? err : ErrorException(sprint(showerror, err))
+    finally
+        node = topology.topology.nodes[cell]
+        if !isempty(node.funcdefs_with_signatures)
+            found = Base.invokelatest(cell_methods, workspace, node, start_world)
+            isempty(found) || (methods_by_cell[cell.id] = found)
+        end
+    end
+end
+
 """
     block_downstream!(s, cell, blocked)
 
@@ -260,21 +309,30 @@ function block_downstream!(s::Session, cell::Cell, blocked::Set{UUID})
 end
 
 """
-    evaluate_imports!(s)
+    evaluate_import_lines(workspace, imports, path)
 
-Run the module-level `using` and `import` lines in the fresh workspace module.
-Return `nothing` on success, or the exception that stopped the imports.
+Run module-level `using` and `import` lines in `workspace`. Return `nothing`
+on success, or the exception that stopped the imports.
 """
-function evaluate_imports!(s::Session)
-    for line in s.project.imports
+function evaluate_import_lines(workspace::Module, imports::Vector{String}, path::String)
+    for line in imports
         try
-            evaluate_source(s.workspace, line, project_path(s))
+            evaluate_source(workspace, line, path)
         catch err
             err isa InterruptException && rethrow()
             return err isa Exception ? err : ErrorException(sprint(showerror, err))
         end
     end
     return nothing
+end
+
+"""
+    evaluate_imports!(s)
+
+Run the module-level `using` and `import` lines in the session workspace.
+"""
+function evaluate_imports!(s::Session)
+    return evaluate_import_lines(s.workspace, s.project.imports, project_path(s))
 end
 
 """
@@ -294,14 +352,9 @@ function evaluate_cells!(s::Session)
 
         s.stats.cells_evaluated += 1
         started = time_ns()
-        failure = nothing
-        output = nothing
-        try
-            output = evaluate_source(s.workspace, cell.code, cell_path(s, cell))
-        catch err
-            err isa InterruptException && rethrow()
-            failure = err isa Exception ? err : ErrorException(sprint(showerror, err))
-        end
+        output, failure = evaluate_cell!(s.methods_by_cell, s.workspace, s.topology,
+            cell, cell_path(s, cell))
+        failure isa InterruptException && throw(failure)
         s.runtimes[cell.id] = (time_ns() - started) / 1e9
 
         if failure === nothing
@@ -360,6 +413,7 @@ function evaluate_project(source::ProjectSource, cells::Dict{UUID,Cell},
         Dict{UUID,Any}(),
         copy(topology.diagnostics),
         Dict{UUID,Set{Symbol}}(),
+        Dict{UUID,Set{Method}}(),
         Dict{UUID,Float64}(),
         Dict{Symbol,UUID}(),
         nothing,
@@ -502,19 +556,10 @@ function new_project(root::AbstractString; name::AbstractString, imports=String[
         end
     end
 
-    import_lines = String[]
+    import_lines = normalize_import_lines(imports)
     dependencies = Dict{String,String}()
-    for line in imports
-        line isa AbstractString || throw(ArgumentError("imports must hold strings"))
-        text = replace(strip(line), r"^(using|import)[ \t]+" => s"\1 ")
-        expr = Meta.parseall(text)
-        if any(c -> c in ('\n', '\r'), text) ||
-           !(startswith(text, "using ") || startswith(text, "import ")) ||
-           !is_import_expression(expr)
-            throw(ArgumentError("Expected one line of using or import statements. Got $(repr(line))."))
-        end
-        push!(import_lines, text)
-        imports_found = ExpressionExplorer.compute_usings_imports(expr)
+    for line in import_lines
+        imports_found = ExpressionExplorer.compute_usings_imports(Meta.parseall(line))
         for package in ExpressionExplorer.external_package_names(imports_found)
             dependency = Base.identify_package(String(package))
             dependency === nothing && continue
@@ -561,6 +606,702 @@ function new_project(root::AbstractString; name::AbstractString, imports=String[
 
     create_project_files(files, root)
     return evaluate_project(saved_source, cells, topology, topology_time)
+end
+
+"""
+    normalize_import_lines(imports)
+
+Validate and normalize module-level `using` and `import` lines.
+"""
+function normalize_import_lines(imports)
+    import_lines = String[]
+    for line in imports
+        line isa AbstractString || throw(ArgumentError("imports must hold strings"))
+        text = replace(strip(line), r"^(using|import)[ \t]+" => s"\1 ")
+        expr = Meta.parseall(text)
+        if any(c -> c in ('\n', '\r'), text) ||
+           !(startswith(text, "using ") || startswith(text, "import ")) ||
+           !is_import_expression(expr)
+            throw(ArgumentError("Expected one line of using or import statements. Got $(repr(line))."))
+        end
+        push!(import_lines, text)
+    end
+    return import_lines
+end
+
+"""
+    copy_cell(cell; kwargs...)
+
+Copy one cell, replacing only the fields named in the keyword arguments.
+"""
+function copy_cell(cell::Cell;
+    code::AbstractString=cell.code,
+    sheet::Union{Nothing,AbstractString}=cell.sheet,
+    layer::Union{Symbol,AbstractString}=cell.layer,
+    folded::Bool=cell.folded,
+    disabled::Bool=cell.disabled,
+    metadata::AbstractDict=cell.metadata,
+)
+    return Cell(code; id=cell.id, sheet=sheet, layer=layer, folded=folded,
+        disabled=disabled, metadata=metadata)
+end
+
+function project_with(project::ProjectFile; imports=project.imports,
+    includes=project.includes, sheet_order=project.sheet_order)
+    return ProjectFile(project.name; version=project.version, imports=imports,
+        includes=includes, sheet_order=sheet_order)
+end
+
+"""
+    sheet_index(s, name)
+
+The position of one sheet file name in the session sheet list.
+"""
+function sheet_index(s::Session, name::AbstractString)
+    index = findfirst(sheet -> sheet.name == name, s.sheets)
+    index === nothing && throw(ArgumentError("Unknown sheet $(repr(name))."))
+    return index
+end
+
+function same_sheet_cells(sheets::Vector{SheetFile}, name::AbstractString)
+    index = findfirst(sheet -> sheet.name == name, sheets)
+    index === nothing && throw(ArgumentError("Unknown sheet $(repr(name))."))
+    return sheets[index]
+end
+
+function replace_sheet(sheets::Vector{SheetFile}, replacement::SheetFile)
+    return SheetFile[
+        sheet.name == replacement.name ? replacement : sheet
+        for sheet in sheets
+    ]
+end
+
+function changed_cell_ids(old_cells::Dict{UUID,Cell}, new_cells::Dict{UUID,Cell})
+    changed = Set{UUID}()
+    for (id, new_cell) in new_cells
+        old_cell = get(old_cells, id, nothing)
+        if old_cell === nothing ||
+           old_cell.code != new_cell.code ||
+           old_cell.layer != new_cell.layer ||
+           old_cell.disabled != new_cell.disabled ||
+           old_cell.sheet != new_cell.sheet
+            push!(changed, id)
+        end
+    end
+    for id in keys(old_cells)
+        haskey(new_cells, id) || push!(changed, id)
+    end
+    return changed
+end
+
+function definers_by_symbol(definitions::Dict{UUID,Set{Symbol}})
+    definers = Dict{Symbol,Set{UUID}}()
+    for (id, names) in definitions, name in names
+        push!(get!(definers, name, Set{UUID}()), id)
+    end
+    return definers
+end
+
+function clear_cell_methods!(methods_by_cell::Dict{UUID,Set{Method}}, affected::Set{UUID})
+    for id in affected
+        for method in pop!(methods_by_cell, id, ())
+            # Julia sets the dispatch status to zero if another method replaces it.
+            method.dispatch_status != 0 && Base.delete_method(method)
+        end
+    end
+end
+
+function clear_cell_bindings!(workspace::Module, definitions::Dict{UUID,Set{Symbol}},
+    affected::Set{UUID})
+    # The caller can predate the bindings installed by earlier cell evaluations.
+    Base.invokelatest() do
+        for (name, definers) in definers_by_symbol(definitions)
+            if issubset(definers, affected) && isdefined(workspace, name) &&
+               Base.binding_module(workspace, name) === workspace
+                Base.delete_binding(workspace, name)
+            end
+        end
+    end
+end
+
+"""
+    dependent_closure(topology, cells, seeds)
+
+Add every cell that reads a value created by a seed cell, directly or through
+another dependent cell.
+"""
+function dependent_closure(topology::ProjectTopology, cells::Dict{UUID,Cell},
+    seeds::AbstractSet{UUID})
+    affected = Set{UUID}(seeds)
+    queue = UUID[id for id in seeds if haskey(cells, id)]
+    while !isempty(queue)
+        cell = cells[pop!(queue)]
+        haskey(topology.topology.nodes, cell) || continue
+        for dependent in PlutoDependencyExplorer.where_referenced(topology.topology, cell)
+            dependent.id in affected && continue
+            push!(affected, dependent.id)
+            push!(queue, dependent.id)
+        end
+    end
+    return affected
+end
+
+function has_global_import(topology::ProjectTopology, cell::Union{Cell,Nothing})
+    cell === nothing && return false
+    codes = topology.topology.codes
+    haskey(codes, cell) || return false
+    imports = codes[cell].module_usings_imports
+    return any(imports.usings_isglobal) || any(imports.imports_isglobal)
+end
+
+"""
+    block_downstream!(topology, statuses, cell)
+
+Mark every transitive dependent of a failed cell as `:blocked`. The caller
+already reran or skipped those cells in this action.
+"""
+function block_downstream!(topology::ProjectTopology, statuses::Dict{UUID,Symbol},
+    cell::Cell)
+    queue = Cell[cell]
+    seen = Set{UUID}((cell.id,))
+    while !isempty(queue)
+        current = pop!(queue)
+        haskey(topology.topology.nodes, current) || continue
+        for dependent in PlutoDependencyExplorer.where_referenced(topology.topology, current)
+            dependent.id in seen && continue
+            push!(seen, dependent.id)
+            get(statuses, dependent.id, :error) === :ok && (statuses[dependent.id] = :blocked)
+            push!(queue, dependent)
+        end
+    end
+    return statuses
+end
+
+function symbol_links_for(sheets::Vector{SheetFile},
+    definitions::Dict{UUID,Set{Symbol}}, statuses::Dict{UUID,Symbol})
+    links = Dict{Symbol,UUID}()
+    for sheet in sheets, cell in sheet.cells
+        for name in get(definitions, cell.id, Set{Symbol}())
+            linked = get!(links, name, cell.id)
+            if get(statuses, linked, :error) !== :ok &&
+               get(statuses, cell.id, :error) === :ok
+                links[name] = cell.id
+            end
+        end
+    end
+    return links
+end
+
+"""
+    apply_change!(s; project, sheets, seeds, reimport)
+
+Analyze a candidate copy of the project, clear bindings that no longer exist,
+and rerun only the edited cells and their dependents. The session keeps its old
+shape when the analysis throws.
+"""
+function apply_change!(s::Session;
+    project::ProjectFile=s.project,
+    sheets::Vector{SheetFile}=s.sheets,
+    seeds::AbstractSet{UUID}=Set{UUID}(),
+    reimport::Bool=false,
+)
+    old_cells = s.cells
+    old_topology = s.topology
+    old_statuses = copy(s.statuses)
+    old_outputs = copy(s.outputs)
+    old_diagnostics = copy(s.diagnostics)
+    old_runtimes = copy(s.runtimes)
+    new_cells = index_project_cells(sheets)
+    source = ProjectSource(s.root, project, sheets)
+    topology_started = time_ns()
+    new_topology = analyze(source)
+    topology_time = (time_ns() - topology_started) / 1e9
+    final_project = project_with(project; includes=new_topology.include_order)
+    validate_project_order(final_project, "<session>")
+    sheets_by_name = sheet_by_name_from(sheets)
+    ordered = SheetFile[sheets_by_name[name] for name in new_topology.include_order]
+
+    new_definitions = collect_definitions(ordered, new_topology)
+    changed = changed_cell_ids(old_cells, new_cells)
+    affected_seeds = Set{UUID}(seeds)
+    union!(affected_seeds, changed)
+
+    # A cell that becomes runnable or blocked by a static rule needs a visit,
+    # even when its own code did not change.
+    for id in union(keys(old_topology.statuses), keys(new_topology.statuses))
+        get(old_topology.statuses, id, nothing) == get(new_topology.statuses, id, nothing) ||
+            push!(affected_seeds, id)
+    end
+    if !isempty(affected_seeds) && any(err -> err isa InterruptException, values(old_diagnostics))
+        # An interrupt can skip runnable cells outside the failed cell's branch.
+        for (id, status) in old_statuses
+            if status === :blocked && old_topology.statuses[id] === :ok
+                push!(affected_seeds, id)
+            end
+        end
+    end
+
+    affected = dependent_closure(old_topology, old_cells, affected_seeds)
+    union!(affected, dependent_closure(new_topology, new_cells, affected_seeds))
+    # A cell's imports can change names anywhere in the workspace.
+    rebuild_workspace = reimport || any(affected) do id
+        has_global_import(old_topology, get(old_cells, id, nothing)) ||
+            has_global_import(new_topology, get(new_cells, id, nothing))
+    end
+    if rebuild_workspace
+        union!(affected, keys(old_cells), keys(new_cells))
+    end
+
+    statuses = Dict{UUID,Symbol}()
+    outputs = Dict{UUID,Any}()
+    diagnostics = Dict{UUID,Exception}()
+    runtimes = Dict{UUID,Float64}()
+    for id in keys(new_cells)
+        if haskey(new_topology.diagnostics, id)
+            statuses[id] = :error
+            diagnostics[id] = new_topology.diagnostics[id]
+        elseif id in affected
+            statuses[id] = new_topology.statuses[id]
+        else
+            statuses[id] = old_statuses[id]
+            haskey(old_outputs, id) && (outputs[id] = old_outputs[id])
+            haskey(old_diagnostics, id) && (diagnostics[id] = old_diagnostics[id])
+            haskey(old_runtimes, id) && (runtimes[id] = old_runtimes[id])
+        end
+    end
+
+    stats = SessionStats(length(new_cells), 0, topology_time, 0.0)
+    evaluation_started = time_ns()
+    import_error = s.import_error
+    workspace = s.workspace
+    if rebuild_workspace
+        workspace = new_workspace(final_project.name)
+        import_error = evaluate_import_lines(workspace, final_project.imports,
+            joinpath(s.root, "src", final_project.name * ".jl"))
+    elseif !isempty(affected)
+        clear_cell_bindings!(workspace, s.definitions, affected)
+    end
+    methods_by_cell = copy(s.methods_by_cell)
+    clear_cell_methods!(methods_by_cell, affected)
+
+    interrupted = nothing
+    if import_error !== nothing
+        for id in keys(new_cells)
+            if get(statuses, id, :error) in (:ok, :blocked)
+                statuses[id] = :blocked
+                delete!(outputs, id)
+                delete!(runtimes, id)
+            end
+        end
+    else
+        existing_failures = Set(id for (id, status) in statuses if status === :error && !(id in affected))
+        blocked = dependent_closure(new_topology, new_cells, existing_failures)
+        failed_runs = Set{UUID}()
+        for cell in new_topology.execution_order
+            id = cell.id
+            id in affected || continue
+            get(statuses, id, :error) === :ok || continue
+            if id in blocked || interrupted !== nothing
+                statuses[id] = :blocked
+                continue
+            end
+
+            stats.cells_evaluated += 1
+            started = time_ns()
+            output, failure = evaluate_cell!(methods_by_cell, workspace, new_topology,
+                cell, cell_path(s, cell))
+            runtimes[id] = (time_ns() - started) / 1e9
+
+            if failure === nothing
+                statuses[id] = :ok
+                outputs[id] = output
+            else
+                statuses[id] = :error
+                diagnostics[id] = failure
+                push!(failed_runs, id)
+                block_downstream!(new_topology, statuses, cell)
+                failure isa InterruptException && (interrupted = failure)
+            end
+        end
+        for id in affected
+            if get(statuses, id, :error) === :blocked && haskey(outputs, id)
+                delete!(outputs, id)
+                delete!(runtimes, id)
+                push!(failed_runs, id)
+            end
+        end
+        if !isempty(failed_runs)
+            # A failed assignment can expose the old value after Julia restores the binding.
+            clear_cell_bindings!(workspace, new_definitions, failed_runs)
+            clear_cell_methods!(methods_by_cell, failed_runs)
+        end
+    end
+    stats.evaluation_time = (time_ns() - evaluation_started) / 1e9
+
+    s.project = final_project
+    s.sheets = ordered
+    s.topology = new_topology
+    s.workspace = workspace
+    s.cells = new_cells
+    s.statuses = statuses
+    s.outputs = outputs
+    s.diagnostics = diagnostics
+    s.definitions = new_definitions
+    s.methods_by_cell = methods_by_cell
+    s.runtimes = runtimes
+    s.symbol_links = symbol_links_for(ordered, new_definitions, statuses)
+    s.import_error = import_error
+    s.stats = stats
+
+    interrupted === nothing || throw(interrupted)
+    return s
+end
+
+sheet_by_name_from(sheets::Vector{SheetFile}) =
+    Dict{String,SheetFile}(sheet.name => sheet for sheet in sheets)
+
+"""
+    add_cell!(s, cell; sheet=cell.sheet, index=nothing)
+
+Add one cell to a sheet. `index` places the cell in display order; the default
+appends it. The new cell and its dependents run in topological order.
+"""
+function add_cell!(s::Session, cell::Cell;
+    sheet::Union{Nothing,AbstractString}=cell.sheet,
+    index::Union{Nothing,Integer}=nothing,
+)
+    target = if sheet === nothing
+        isempty(s.project.sheet_order) ? nothing : first(s.project.sheet_order)
+    else
+        String(sheet)
+    end
+    target === nothing && throw(ArgumentError(
+        "Choose a sheet for the new cell.",
+    ))
+    sheet_file = same_sheet_cells(s.sheets, target)
+    haskey(s.cells, cell.id) && throw(ArgumentError(
+        "Cell UUID $(cell.id) already exists.",
+    ))
+
+    new_cell = copy_cell(cell; sheet=target)
+    cells = vcat(sheet_file.cells, Cell[new_cell])
+    display_order = copy(sheet_file.display_order)
+    position = index === nothing ? length(display_order) + 1 : Int(index)
+    (1 <= position <= length(display_order) + 1) || throw(ArgumentError(
+        "Cell index $position is outside the sheet display order.",
+    ))
+    insert!(display_order, position, new_cell.id)
+    replacement = SheetFile(sheet_file.name; version=sheet_file.version,
+        cells=cells, display_order=display_order)
+    return apply_change!(s; sheets=replace_sheet(s.sheets, replacement),
+        seeds=Set{UUID}((new_cell.id,)))
+end
+
+add_cell!(s::Session, sheet::AbstractString, cell::Cell; index=nothing) =
+    add_cell!(s, cell; sheet=sheet, index=index)
+
+add_cell!(s::Session, cell::Cell, sheet::AbstractString; index=nothing) =
+    add_cell!(s, cell; sheet=sheet, index=index)
+
+function add_cell!(s::Session, sheet::AbstractString, code::AbstractString;
+    id::Union{UUID,AbstractString}=uuid4(),
+    layer::Union{Symbol,AbstractString}=:transform,
+    folded::Bool=false,
+    disabled::Bool=false,
+    metadata::AbstractDict=Dict{String,Any}(),
+    index::Union{Nothing,Integer}=nothing,
+)
+    return add_cell!(s, Cell(code; id=id, sheet=sheet, layer=layer,
+        folded=folded, disabled=disabled, metadata=metadata); index=index)
+end
+
+"""
+    update_cell!(s, id; code, layer, folded, disabled, metadata, sheet)
+
+Replace the named fields of one cell and rerun it with its dependents. Fields
+left as `nothing` keep their current value. A folded or metadata-only change
+runs no cells. Changing `sheet` appends the cell to that sheet's display order.
+"""
+function update_cell!(s::Session, id::UUID;
+    code::Union{Nothing,AbstractString}=nothing,
+    layer::Union{Nothing,Symbol,AbstractString}=nothing,
+    folded::Union{Nothing,Bool}=nothing,
+    disabled::Union{Nothing,Bool}=nothing,
+    metadata::Union{Nothing,AbstractDict}=nothing,
+    sheet::Union{Nothing,AbstractString}=nothing,
+)
+    cell = get_cell(s, id)
+    new_cell = copy_cell(cell;
+        code=something(code, cell.code),
+        sheet=sheet === nothing ? cell.sheet : sheet,
+        layer=something(layer, cell.layer),
+        folded=something(folded, cell.folded),
+        disabled=something(disabled, cell.disabled),
+        metadata=something(metadata, cell.metadata),
+    )
+
+    sheets = if new_cell.sheet == cell.sheet || new_cell.sheet == containing_sheet(s, id).name
+        replace_session_cell(s, new_cell)
+    else
+        target = same_sheet_cells(s.sheets, new_cell.sheet)
+        moved_cell_sheets(s, new_cell, target, length(target.display_order) + 1)
+    end
+    retry = code !== nothing && get(s.diagnostics, id, nothing) isa InterruptException
+    seeds = retry ? Set([id]) : Set{UUID}()
+    return apply_change!(s; sheets, seeds)
+end
+
+function replace_session_cell(s::Session, cell::Cell)
+    return SheetFile[
+        SheetFile(file.name; version=file.version,
+            cells=Cell[other.id == cell.id ? cell : other for other in file.cells],
+            display_order=copy(file.display_order))
+        for file in s.sheets
+    ]
+end
+
+update_cell!(s::Session, id::UUID, code::AbstractString; kwargs...) =
+    update_cell!(s, id; code=code, kwargs...)
+
+function update_cell!(s::Session, cell::Cell; kwargs...)
+    return update_cell!(s, cell.id;
+        code=cell.code,
+        layer=cell.layer,
+        folded=cell.folded,
+        disabled=cell.disabled,
+        metadata=cell.metadata,
+        sheet=cell.sheet,
+        kwargs...,
+    )
+end
+
+function update_cell!(s::Session, id::UUID, cell::Cell; kwargs...)
+    return update_cell!(s, id;
+        code=cell.code,
+        layer=cell.layer,
+        folded=cell.folded,
+        disabled=cell.disabled,
+        metadata=cell.metadata,
+        sheet=cell.sheet,
+        kwargs...,
+    )
+end
+
+"""
+    delete_cell!(s, id)
+
+Remove one cell from its sheet. The session clears bindings it no longer
+defines, then reruns former dependents so a missing global fails cleanly.
+"""
+function delete_cell!(s::Session, id::UUID)
+    get_cell(s, id)
+    sheets = SheetFile[
+        SheetFile(file.name; version=file.version,
+            cells=Cell[cell for cell in file.cells if cell.id != id],
+            display_order=UUID[other for other in file.display_order if other != id])
+        for file in s.sheets
+    ]
+    return apply_change!(s; sheets=sheets, seeds=Set{UUID}((id,)))
+end
+
+delete_cell!(s::Session, cell::Cell) = delete_cell!(s, cell.id)
+
+"""
+    move_cell!(s, id, index; sheet=nothing)
+
+Move one cell to a new display position. A move within the same sheet runs no
+cells. A move to another sheet validates the new include order, then reruns
+the moved cell and its dependents with the new sheet path.
+"""
+function move_cell!(s::Session, id::UUID, index::Integer;
+    sheet::Union{Nothing,AbstractString}=nothing,
+)
+    cell = get_cell(s, id)
+    current_sheet = containing_sheet(s, id).name
+    target = sheet === nothing ? current_sheet : String(sheet)
+    file = same_sheet_cells(s.sheets, target)
+    position = Int(index)
+    (1 <= position <= length(file.display_order) + 1) || throw(ArgumentError(
+        "Cell index $position is outside the sheet display order.",
+    ))
+
+    if target == current_sheet
+        order = copy(file.display_order)
+        old_position = findfirst(==(id), order)
+        old_position === nothing && throw(ArgumentError("Cell $(id) is not in sheet $(current_sheet)."))
+        deleteat!(order, old_position)
+        insert!(order, min(position, length(order) + 1), id)
+        replacement = SheetFile(file.name; version=file.version,
+            cells=file.cells, display_order=order)
+        s.sheets = replace_sheet(s.sheets, replacement)
+        s.stats = SessionStats()
+        return s
+    end
+
+    moved = copy_cell(cell; sheet=target)
+    return apply_change!(s; sheets=moved_cell_sheets(s, moved, file, position))
+end
+
+move_cell!(s::Session, cell::Cell, index::Integer; sheet=nothing) =
+    move_cell!(s, cell.id, index; sheet=sheet)
+
+function containing_sheet(s::Session, id::UUID)
+    index = findfirst(file -> any(cell -> cell.id == id, file.cells), s.sheets)
+    index === nothing && throw(ArgumentError("Cell $(id) has no sheet."))
+    return s.sheets[index]
+end
+
+function moved_cell_sheets(s::Session, moved::Cell, target::SheetFile, position::Int)
+    id = moved.id
+    old_file = containing_sheet(s, id)
+    old_replacement = SheetFile(old_file.name; version=old_file.version,
+        cells=Cell[other for other in old_file.cells if other.id != id],
+        display_order=UUID[other for other in old_file.display_order if other != id])
+    order = copy(target.display_order)
+    insert!(order, position, id)
+    replacement = SheetFile(target.name; version=target.version,
+        cells=vcat(target.cells, Cell[moved]), display_order=order)
+    return replace_sheet(replace_sheet(s.sheets, old_replacement), replacement)
+end
+
+"""
+    set_disabled!(s, id, disabled=true)
+
+Disable or enable one cell. Disabling clears the bindings that the cell no
+longer defines and reruns former dependents. Enabling runs the cell again.
+"""
+function set_disabled!(s::Session, id::UUID, disabled::Bool=true)
+    cell = get_cell(s, id)
+    cell.disabled == disabled && return s
+    new_cell = copy_cell(cell; disabled=disabled)
+    return apply_change!(s; sheets=replace_session_cell(s, new_cell))
+end
+
+set_disabled!(s::Session, cell::Cell, disabled::Bool=true) =
+    set_disabled!(s, cell.id, disabled)
+
+"""
+    set_folded!(s, id, folded=true)
+
+Set the folded display state of one cell. This runs no user code.
+"""
+function set_folded!(s::Session, id::UUID, folded::Bool=true)
+    cell = get_cell(s, id)
+    cell.folded = folded
+    s.stats = SessionStats()
+    return s
+end
+
+set_folded!(s::Session, cell::Cell, folded::Bool=true) =
+    set_folded!(s, cell.id, folded)
+
+"""
+    add_sheet!(s, sheet; index=nothing)
+
+Add one sheet file to the project. `index` places the tab in the UI sheet order;
+the default appends it. Cells in the new sheet run once.
+"""
+function add_sheet!(s::Session, sheet::SheetFile;
+    index::Union{Nothing,Integer}=nothing,
+)
+    name = normalize_sheet_name(sheet.name)
+    validate_new_sheet_name(name)
+    for path in [s.project.name * ".jl"; s.project.includes]
+        existing = normpath(path)
+        if name == existing || startswith(name, existing * "/") || startswith(existing, name * "/")
+            throw(ArgumentError("Sheet $(repr(name)) conflicts with source file $(repr(path))."))
+        end
+    end
+
+    cells = Cell[copy_cell(cell; sheet=name) for cell in sheet.cells]
+    ids = Set{UUID}(cell.id for cell in cells)
+    length(ids) == length(cells) || throw(ArgumentError("Sheet $(name) has duplicate cell UUIDs."))
+    display_order = UUID[]
+    for id in sheet.display_order
+        id in ids && !(id in display_order) && push!(display_order, id)
+    end
+    for cell in cells
+        cell.id in display_order || push!(display_order, cell.id)
+    end
+    new_sheet = SheetFile(name; version=sheet.version, cells=cells,
+        display_order=display_order)
+
+    order = copy(s.project.sheet_order)
+    position = index === nothing ? length(order) + 1 : Int(index)
+    (1 <= position <= length(order) + 1) || throw(ArgumentError(
+        "Sheet index $position is outside the tab order.",
+    ))
+    insert!(order, position, name)
+    project = project_with(s.project; includes=vcat(s.project.includes, String[name]),
+        sheet_order=order)
+    return apply_change!(s; project=project, sheets=vcat(s.sheets, SheetFile[new_sheet]),
+        seeds=Set{UUID}(ids))
+end
+
+function add_sheet!(s::Session, name::AbstractString;
+    cells=Cell[],
+    version::AbstractString="0.20.0",
+    index::Union{Nothing,Integer}=nothing,
+)
+    return add_sheet!(s, SheetFile(name; version=version, cells=cells); index=index)
+end
+
+add_sheet!(s::Session, name::AbstractString, cells::Vector{Cell}; kwargs...) =
+    add_sheet!(s, name; cells=cells, kwargs...)
+
+"""
+    delete_sheet!(s, name)
+
+Remove one sheet and its cells. Bindings that only those cells defined are
+cleared, and cells in other sheets that read them fail cleanly.
+"""
+function delete_sheet!(s::Session, name::AbstractString)
+    index = sheet_index(s, name)
+    removed = s.sheets[index]
+    sheets = SheetFile[file for file in s.sheets if file.name != name]
+    order = String[file for file in s.project.sheet_order if file != name]
+    project = project_with(s.project;
+        includes=String[file for file in s.project.includes if file != name],
+        sheet_order=order,
+    )
+    seeds = Set{UUID}(cell.id for cell in removed.cells)
+    return apply_change!(s; project=project, sheets=sheets, seeds=seeds)
+end
+
+"""
+    move_sheet!(s, name, index)
+
+Move one sheet tab to a new position. This runs no user code.
+"""
+function move_sheet!(s::Session, name::AbstractString, index::Integer)
+    order = copy(s.project.sheet_order)
+    current = findfirst(==(name), order)
+    current === nothing && throw(ArgumentError("Unknown sheet $(repr(name))."))
+    position = Int(index)
+    (1 <= position <= length(order) + 1) || throw(ArgumentError(
+        "Sheet index $position is outside the tab order.",
+    ))
+    deleteat!(order, current)
+    insert!(order, min(position, length(order) + 1), name)
+    s.project = project_with(s.project; sheet_order=order)
+    s.stats = SessionStats()
+    return s
+end
+
+set_imports!(s::Session, imports::AbstractString) = set_imports!(s, [imports])
+
+"""
+    set_imports!(s, imports)
+
+Replace the module-level `using` and `import` lines. The session runs the new
+imports and all runnable cells in a fresh workspace, so no old imports remain.
+"""
+function set_imports!(s::Session, imports)
+    lines = normalize_import_lines(imports)
+    lines == s.project.imports && return s
+
+    project = project_with(s.project; imports=lines)
+    return apply_change!(s; project, reimport=true)
 end
 
 """

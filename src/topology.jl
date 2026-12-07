@@ -288,17 +288,27 @@ function collect_load_time_type_refs!(found::Set{Symbol}, expr)
 end
 
 """
-    top_level_references(symstate, expr)
+    top_level_references(symstate, expr, method_bodies)
 
 The symbols the cell reads while its code loads: top-level variable reads,
 top-level function calls, macro calls at any depth, type declaration headers
-and field types, and method signature type annotations. Function body reads
-and calls wait until call time and stay out.
+and field types, and method signature type annotations. Include the reads and
+calls in function bodies that a top-level call can reach.
 """
-function top_level_references(symstate::ExpressionExplorer.SymbolsState, expr::Expr)::Set{Symbol}
+function top_level_references(symstate::ExpressionExplorer.SymbolsState, expr::Expr,
+    method_bodies::Dict{Symbol,Vector{ExpressionExplorer.SymbolsState}})::Set{Symbol}
     found = Set{Symbol}(symstate.references)
-    for call in symstate.funccalls
-        push!(found, call.joined)
+    calls = Symbol[call.joined for call in symstate.funccalls]
+    visited = Set{Symbol}()
+    while !isempty(calls)
+        name = pop!(calls)
+        name in visited && continue
+        push!(visited, name)
+        push!(found, name)
+        for body in get(method_bodies, name, ())
+            union!(found, body.references)
+            append!(calls, (call.joined for call in body.funccalls))
+        end
     end
     collect_macro_references!(found, symstate)
     collect_load_time_type_refs!(found, expr)
@@ -336,13 +346,17 @@ include order, so they are skipped.
 function sheet_edges(runnable::Vector{Cell}, parsed::Dict{Cell,Expr}, symstates::Dict{Cell,ExpressionExplorer.SymbolsState}, known_sheets::Set{String})
     definers = Dict{Symbol,Dict{String,Vector{Cell}}}()
     referencers = Dict{Symbol,Dict{String,Vector{Cell}}}()
+    method_bodies = Dict{Symbol,Vector{ExpressionExplorer.SymbolsState}}()
+    for cell in runnable, (signature, body) in symstates[cell].funcdefs
+        push!(get!(method_bodies, signature.name.joined, ExpressionExplorer.SymbolsState[]), body)
+    end
     for cell in runnable
         cell.sheet === nothing && continue
         for sym in top_level_definitions(symstates[cell])
             per_sym = get!(definers, sym, Dict{String,Vector{Cell}}())
             push!(get!(per_sym, cell.sheet, Cell[]), cell)
         end
-        for sym in top_level_references(symstates[cell], parsed[cell])
+        for sym in top_level_references(symstates[cell], parsed[cell], method_bodies)
             per_sym = get!(referencers, sym, Dict{String,Vector{Cell}}())
             push!(get!(per_sym, cell.sheet, Cell[]), cell)
         end
