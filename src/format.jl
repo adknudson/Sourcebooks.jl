@@ -395,12 +395,13 @@ function cell_metadata_lines(cell::Cell)
 end
 
 """
-    format_sheet(sheet)
+    format_sheet(sheet; commented=())
 
-Write a `SheetFile` as canonical Pluto-format sheet text. Disabled cells are
-wrapped in a block comment. The footer records display order and folded state.
+Write a `SheetFile` as canonical Pluto-format sheet text. Wrap disabled cells
+and cell IDs in `commented` in block comments. The footer records display order
+and folded state.
 """
-function format_sheet(sheet::SheetFile)
+function format_sheet(sheet::SheetFile; commented=())
     cells_by_id = Dict{UUID,Cell}()
     for cell in sheet.cells
         haskey(cells_by_id, cell.id) && throw(ArgumentError(
@@ -431,10 +432,14 @@ function format_sheet(sheet::SheetFile)
         push!(lines, "# ╔═╡ $(cell.id)")
         append!(lines, cell_metadata_lines(cell))
 
-        if cell.disabled
-            push!(lines, "#=╠═╡")
-            append!(lines, isempty(cell.code) ? String[] : split(cell.code, '\n'))
-            push!(lines, "╠═╡ =#")
+        if cell.disabled || cell.id in commented
+            body = isempty(cell.code) ? "" : cell.code * "\n"
+            wrapped = "#=╠═╡\n$(body)╠═╡ =#"
+            # Julia recognizes nested comment delimiters even inside quoted text.
+            all(arg -> arg isa LineNumberNode, Meta.parseall(wrapped).args) || throw(ArgumentError(
+                "Cannot comment out cell $(cell.id) in $(sheet.name). Check its block comment delimiters.",
+            ))
+            push!(lines, wrapped)
         else
             append!(lines, isempty(cell.code) ? String[] : split(cell.code, '\n'))
         end
