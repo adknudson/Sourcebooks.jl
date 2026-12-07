@@ -1,0 +1,227 @@
+using Test
+using UUIDs
+using TOML
+using Sourcebooks
+
+module CatalogFixtures
+struct Editable
+    value::Int
+end
+struct Plain
+    value::Int
+end
+struct LateEditable end
+function editable_label end
+end
+
+Sourcebooks.has_visual_editor(::Type{CatalogFixtures.Editable}) = true
+
+const CATALOG_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+
+const CATALOG_INPUT_WEIGHT_ID = UUID("10000000-0000-4000-8000-000000000003")
+const CATALOG_LEFT_SUM_ID = UUID("20000000-0000-4000-8000-000000000002")
+const CATALOG_TOTAL_ID = UUID("20000000-0000-4000-8000-000000000004")
+
+"""
+    write_catalog_project(sheets; imports, name)
+
+Write a throwaway project under a fresh temporary directory and return its root.
+"""
+function write_catalog_project(sheets::Vector{Sourcebooks.SheetFile};
+    imports=String[], name="CatalogTemp")
+    root = mktempdir()
+    project = Sourcebooks.ProjectFile(name;
+        imports=imports,
+        includes=[sheet.name for sheet in sheets],
+        sheet_order=[sheet.name for sheet in sheets],
+    )
+    Sourcebooks.write_project_files(Sourcebooks.ProjectSource(root, project, sheets))
+    write(joinpath(root, "Project.toml"), sprint(io -> TOML.print(io, Dict(
+        "name" => name,
+        "uuid" => string(uuid4()),
+        "version" => "0.1.0",
+    ))))
+    return root
+end
+
+function catalog_by_name(s::Session)
+    return Dict(entry.name => entry for entry in catalog(s))
+end
+
+@testset "catalog" begin
+    @testset "example catalog follows UI order and metadata" begin
+        s = open_project(CATALOG_EXAMPLE_ROOT)
+        entries = catalog(s)
+
+        @test [entry.name for entry in entries] == [
+            :headline, :summary_table,
+            :left, :right, :weight,
+            :total, :left_sum, :right_sum, :weighted_sum,
+        ]
+        @test all(entry -> entry.status === :ok, entries)
+        @test all(entry -> !entry.has_visual_editor, entries)
+        @test inspect(s).stats.cells_evaluated == 9
+
+        index = catalog_by_name(s)
+        @test index[:left].sheet == "inputs.jl"
+        @test index[:left].layer === :define
+        @test index[:left].value_type === typeof(value(s, :left))
+        @test index[:left_sum].sheet == "calculations.jl"
+        @test index[:left_sum].layer === :transform
+        @test index[:left_sum].value_type === Int
+        @test index[:headline].sheet == "summary.jl"
+        @test index[:headline].layer === :present
+        @test index[:headline].value_type === String
+        @test index[:weighted_sum].value_type <: Function
+        @test index[:headline].cell != index[:left_sum].cell
+        @test first(entries).cell isa UUID
+    end
+
+    @testset "edits refresh types and statuses" begin
+        s = open_project(CATALOG_EXAMPLE_ROOT)
+        update_cell!(s, CATALOG_INPUT_WEIGHT_ID, "weight = 2.5")
+
+        index = catalog_by_name(s)
+        @test index[:weight].value_type === Float64
+        @test index[:weight].status === :ok
+        @test index[:left_sum].value_type === Float64
+        @test value(s, :left_sum) == 12.5
+
+        update_cell!(s, CATALOG_INPUT_WEIGHT_ID, "weight = \"two\"")
+
+        index = catalog_by_name(s)
+        @test index[:weight].value_type === String
+        @test index[:weight].status === :ok
+        @test index[:left_sum].status === :error
+        @test index[:left_sum].value_type === nothing
+        @test index[:total].status === :blocked
+        @test index[:total].value_type === nothing
+    end
+
+    @testset "successful cells list only bound names" begin
+        mktempdir() do root
+            s = new_project(root; name="ConditionalCatalog")
+            cell = Cell("if true; optional_value = 1; pi = 3; end\nempty_value = nothing")
+            add_cell!(s, cell)
+            add_cell!(s, Cell("if false; sqrt = 1; end"))
+            @test catalog_by_name(s)[:optional_value].value_type === Int
+            @test catalog_by_name(s)[:pi].value_type === Int
+            @test !haskey(catalog_by_name(s), :sqrt)
+
+            update_cell!(s, cell.id, "if false; optional_value = 1; pi = 3; end\nempty_value = nothing")
+
+            @test inspect(s, cell.id).status === :ok
+            index = catalog_by_name(s)
+            @test !haskey(index, :optional_value)
+            @test !haskey(index, :pi)
+            @test index[:empty_value].value_type === Nothing
+        end
+    end
+
+    @testset "imports and methods added by cells still appear" begin
+        mktempdir() do root
+            s = new_project(root; name="ImportedCatalog", imports=[
+                "import Main.CatalogFixtures: Editable, editable_label as label",
+            ])
+            imported = Cell("using TOML: parsefile\nif false; sqrt = 1; end")
+            extension = Cell("label(x::Editable) = string(x.value)")
+            add_cell!(s, imported)
+            add_cell!(s, extension)
+
+            index = catalog_by_name(s)
+            @test index[:parsefile].cell == imported.id
+            @test index[:label].cell == extension.id
+            @test !haskey(index, :sqrt)
+        end
+    end
+
+    @testset "static layer errors appear with their status" begin
+        s = open_project(CATALOG_EXAMPLE_ROOT)
+        update_cell!(s, CATALOG_LEFT_SUM_ID, "left_sum = headline")
+
+        index = catalog_by_name(s)
+        @test index[:left_sum].sheet == "calculations.jl"
+        @test index[:left_sum].layer === :transform
+        @test index[:left_sum].status === :error
+        @test index[:left_sum].value_type === nothing
+        @test index[:total].cell == CATALOG_TOTAL_ID
+        @test index[:total].status === :blocked
+        @test index[:total].value_type === nothing
+        @test index[:right_sum].status === :ok
+        @test index[:right_sum].value_type === Int
+        @test index[:summary_table].status === :blocked
+        @test index[:headline].status === :blocked
+    end
+
+    @testset "sheet and cell edits update the catalog" begin
+        s = open_project(CATALOG_EXAMPLE_ROOT)
+        notes_id = UUID("91000000-0000-4000-8000-000000000001")
+        notes = Cell("notes_value = 42"; id=notes_id, layer=:define)
+
+        add_sheet!(s, "notes.jl"; cells=[notes])
+
+        index = catalog_by_name(s)
+        @test index[:notes_value].sheet == "notes.jl"
+        @test index[:notes_value].layer === :define
+        @test index[:notes_value].status === :ok
+        @test index[:notes_value].value_type === Int
+        @test value(s, :notes_value) == 42
+
+        update_cell!(s, notes_id, "renamed_value = 42")
+
+        index = catalog_by_name(s)
+        @test !haskey(index, :notes_value)
+        @test index[:renamed_value].sheet == "notes.jl"
+
+        delete_sheet!(s, "notes.jl")
+
+        @test !haskey(catalog_by_name(s), :renamed_value)
+        @test length(catalog(s)) == 9
+    end
+
+    @testset "disabled cells stay out of the catalog" begin
+        s = open_project(CATALOG_EXAMPLE_ROOT)
+        set_disabled!(s, CATALOG_INPUT_WEIGHT_ID)
+
+        index = catalog_by_name(s)
+        @test !haskey(index, :weight)
+        @test index[:left_sum].status === :error
+        @test index[:left_sum].value_type === nothing
+        @test index[:total].status === :blocked
+
+        set_disabled!(s, CATALOG_INPUT_WEIGHT_ID, false)
+
+        index = catalog_by_name(s)
+        @test index[:weight].status === :ok
+        @test index[:left_sum].status === :ok
+        @test value(s, :total) == 17
+    end
+
+    @testset "custom types opt in to visual editors" begin
+        editable = Cell("editable_value = CatalogFixtures.Editable(3)")
+        plain = Cell("plain_value = CatalogFixtures.Plain(4)")
+        sheet = Sourcebooks.SheetFile("main.jl"; cells=[editable, plain])
+        s = open_project(write_catalog_project([sheet];
+            imports=["import Main.CatalogFixtures"]))
+
+        index = catalog_by_name(s)
+        @test index[:editable_value].value_type === CatalogFixtures.Editable
+        @test index[:editable_value].has_visual_editor
+        @test index[:plain_value].value_type === CatalogFixtures.Plain
+        @test !index[:plain_value].has_visual_editor
+        @test Sourcebooks.has_visual_editor(CatalogFixtures.Plain) == false
+    end
+
+    @testset "a running caller sees newly registered editors" begin
+        mktempdir() do root
+            s = new_project(root; name="LateEditorCatalog",
+                imports=["import Main.CatalogFixtures"])
+            add_cell!(s, Cell("late_value = CatalogFixtures.LateEditable()"))
+            @test !only(catalog(s)).has_visual_editor
+
+            @eval Sourcebooks.has_visual_editor(::Type{CatalogFixtures.LateEditable}) = true
+
+            @test only(catalog(s)).has_visual_editor
+        end
+    end
+end
