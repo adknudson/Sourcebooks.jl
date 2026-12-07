@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1"
+
+      - name: Install package dependencies
+        run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
+
+      - name: Test the package
+        run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+
+      - name: Test the example project
+        run: julia --startup-file=no --project=examples/reactive_project -e 'using Pkg; Pkg.test()'
