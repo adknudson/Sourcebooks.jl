@@ -60,8 +60,9 @@ when the dependency shape changes.
 ## Reading the numbers
 
 `analyzed` counts the cells that the topology pass inspected. A session still
-parses every cell on each edit, so this number stays at the project size.
-`evaluated` counts the cells that the action actually ran.
+parses every active cell on each code edit. `evaluated` counts the cells that the
+action ran, including any that failed. The benchmark checks the project status
+and evaluation count before reporting a result for each action.
 
 `topology` and `evaluate` are the two timing fields in `inspect(s).stats`.
 `topology` covers analysis and scheduling. `evaluate` covers imports and cell

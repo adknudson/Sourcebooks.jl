@@ -84,7 +84,12 @@ function sample_action(action; warmups::Int=3, samples::Int=10)
     for _ in 1:samples
         GC.gc(false)
         result = @timed action()
-        stats = inspect(result.value).stats
+        project = inspect(result.value)
+        project.status === :ready || error(
+            "Benchmark sample returned project status $(project.status). ",
+            join(sprint.(showerror, project.diagnostics), "\n"),
+        )
+        stats = project.stats
         push!(rows, (
             time=result.time,
             bytes=result.bytes,
