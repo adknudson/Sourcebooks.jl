@@ -12,6 +12,7 @@ This document is the UI implementation plan. All initial design decisions are se
 4. Save behavior: Pluto-style auto-save calls `save_project(s)` after every cell, sheet, layout, or import mutation so disk and memory stay in sync.
 5. Packaging: follow Pluto.jl and ship the local server and `frontend/` assets inside `Sourcebooks.jl` so `using Sourcebooks; Sourcebooks.run()` works from one package. Saved user projects never depend on `Sourcebooks.jl`.
 6. Frontend stack: follow Pluto.jl with buildless ES modules in `frontend/` using Preact, `htm`, CodeMirror 6, and vanilla CSS, served by `HTTP.jl` over HTTP and WebSockets (with an optional offline release bundle).
+7. Dependencies: follow the review in `ref/Pluto - Dependencies.md` and add a package only when a named task uses it. The engine never installs packages, so `Pkg`, `GracefulPkg`, and `RegistryInstances` stay out.
 
 ## Layer and sheet semantics
 
@@ -117,11 +118,48 @@ The collapsible right sidebar reads from `catalog(s)` and `inspect(s)`:
 - A trace action highlights upstream inputs and downstream dependents using `CellInspection.definitions` and `CellInspection.references`.
 - Symbols where `has_visual_editor` is `true` show an Edit button that opens the visual editor for that cell.
 
+## Package dependencies
+
+`ref/Pluto - Dependencies.md` reviews Pluto's `[deps]` and names the packages that fit Sourcebooks. Add each package in the commit of the task that uses it. The tables below record the use and the files it touches.
+
+### Add before U03 (task U02.1)
+
+| Package | Use | Files |
+| --- | --- | --- |
+| `REPL` (stdlib) | Suppress the output of code that ends in `;`. `Meta.parseall` drops the semicolon, so the renderer cannot detect it today. `REPL.ends_with_semicolon` reads the raw source. The same stdlib provides `REPLCompletions` when autocomplete grows past `catalog(s)` names. | `src/server/editor.jl`, `test/server.jl` |
+| `RelocatableFolders` | Wrap `frontend/` with `@path` in `default_frontend_dir()` so assets resolve after a sysimage build or a depot move. | `src/server/state.jl`, `test/server.jl` |
+| `PrecompileTools` | Run `@compile_workload` over `analyze`, `read_project_files` on `examples/reactive_project`, and `pack_msgpack` to cut time to first cell. Keep it only if the measured time to first action drops. | `src/Sourcebooks.jl` |
+
+`REPL` is a standard library and needs no compat entry. The `PrecompileTools` workload must not start a server during precompilation. Measured on Julia 1.13.4, the first `analyze` call drops from about 6.2 s to under 1 ms, the first `read_project_files` call from about 58 ms to about 14 ms, and the first `pack_msgpack` call from about 250 ms to about 68 ms. Package load grows by about 40 ms.
+
+### Add with U03
+
+U03 needs these packages. Add them in the U03 commit, not before.
+
+| Package | Use |
+| --- | --- |
+| `Tables` | Paginated table previews through `Tables.rows` and `Tables.schema`, without a hard dependency on a user table type. The U06 table editor uses the same path. |
+| `Base64` (stdlib) | Encode `image/png` output as `data:` URLs. Cap the encoded size with the same limit as the text preview. |
+| `Markdown` (stdlib) | Render `md"..."` notes and docstrings, and escape HTML with `Markdown.htmlesc`. |
+| `HypertextLiteral` | Build escaped HTML for custom output renderers and, in U05, standalone Summary Sheet exports. |
+| `MIMEs` | Optional. Use it only when the server serves project assets or file outputs. `frontend/` holds `.js`, `.css`, and `.html` files, so `ASSET_TYPES` in `src/server/routes.jl` is enough until then. |
+
+### Deferred
+
+| Package | Why it waits |
+| --- | --- |
+| `Malt` | Worker isolation reverses the single-process design, where `ServerState` owns the live sessions and WebSocket clients. It needs its own design task. |
+| `FileWatching` | Auto-save writes a sheet on every edit, so a watcher must ignore the engine's own writes and debounce external ones. |
+| `Configurations` | `run` takes four keywords and `recent.jl` already reads TOML. Revisit when the option list grows. |
+| `LoggingExtras` | Per-cell `@info` capture needs a log buffer in `Session` and a new payload field. It can join U03 if cell logs are in scope. |
+| `LRUCache` | No measured bottleneck yet. Measure with `benchmark/reactivity.jl` before caching topology or rendered payloads. |
+| `PrecompileSignatures` | It precompiles every method signature and adds a lot of precompile time. Most of the load cost sits in `HTTP` and `MsgPack`, which it does not touch. |
+
 ## Technical architecture
 
 - Single-package layout (matching Pluto.jl): `Sourcebooks.jl` contains both the reactive backend and the local web server (`src/server/` plus `frontend/`). Running `using Sourcebooks; Sourcebooks.run()` needs no extra UI package, and saved user packages still run in plain Julia with zero Sourcebooks dependencies.
 - Julia server: `HTTP.jl` serves static frontend assets and manages one WebSocket connection per open `Session`. State updates flow over WebSockets using structured messages (`MsgPack.jl`), secured with a random session token in the URL. Every mutating action auto-saves through `save_project(s)`.
-- Output serializer: a Julia renderer converts cell outputs using `Base.invokelatest` and standard `showable`/`show` priority (`text/html`, `image/svg+xml`, `image/png`, `text/markdown`, `text/plain`). Large collections truncate on the server so big arrays or tables do not stall the browser.
+- Output serializer: a Julia renderer converts cell outputs using `Base.invokelatest` and standard `showable`/`show` priority (`text/html`, `image/svg+xml`, `image/png`, `text/markdown`, `text/plain`). Large collections truncate on the server so big arrays or tables do not stall the browser. Code that ends in `;` produces no output. The renderer uses `Tables` for paginated tables, `Base64` for images, `Markdown` for `md"..."` cells, and `HypertextLiteral` for escaped HTML.
 - Frontend (matching Pluto.jl): buildless JavaScript ES modules in `frontend/` (with JSDoc types), built with Preact, `htm` (no JSX transpiler needed in development), CodeMirror 6 for cell editors, and vanilla CSS with JuliaMono. Editing `frontend/` files and refreshing the browser works without a build step, while releases can ship a prebundled `frontend-dist/` directory for offline use without CDNs.
 - Visual editors: built-in editors for scalars, vectors, dicts, and Tables.jl tables persist edits as valid Julia source through `update_cell!`. Domain packages (such as `CasinoSlots.jl`) opt in through `has_visual_editor(T)` and an editor payload protocol.
 
@@ -130,10 +168,11 @@ The collapsible right sidebar reads from `catalog(s)` and `inspect(s)`:
 1. U00. Backend sheet types: add `kind::Symbol` (`:calculation` or `:summary`) to `SheetFile` in `src/format.jl`, accept `kind` in `add_sheet!`, persist sheet kind in sheet headers, and enforce allowed cell layers per sheet type in `src/topology.jl` and `src/session.jl`.
 2. U01. Local HTTP/WebSocket server, token auth, recent projects store, and `Sourcebooks.run()` launcher screen.
 3. U02. Editor shell, sheet tabs with `Add Calculation Sheet` and `Add Summary Sheet`, CodeMirror 6 cells, `Shift+Enter` execution, auto-save, and module imports drawer.
-4. U03. Rich MIME output renderer, truncated previews, and cross-sheet error and cycle diagnostics.
-5. U04. Variable explorer sidebar backed by `catalog(s)` with search, filters, jump-to-cell, and dependency highlighting.
-6. U05. Distinct Calculation Sheet and Summary Sheet styling, output-first vertical summary cards with optional width metadata, and print-friendly summary sheet output.
-7. U06. Built-in visual editors for core data types on `:define` cells and the extension hook for `has_visual_editor(T)`.
+4. U02.1. Dependency prep: add `REPL` output suppression for code that ends in `;`, wrap `frontend/` with `RelocatableFolders`, and add the `PrecompileTools` workload.
+5. U03. Rich MIME output renderer built on `Tables`, `Base64`, `Markdown`, and `HypertextLiteral`, truncated previews, and cross-sheet error and cycle diagnostics.
+6. U04. Variable explorer sidebar backed by `catalog(s)` with search, filters, jump-to-cell, and dependency highlighting.
+7. U05. Distinct Calculation Sheet and Summary Sheet styling, output-first vertical summary cards with optional width metadata, and print-friendly summary sheet output.
+8. U06. Built-in visual editors for core data types on `:define` cells and the extension hook for `has_visual_editor(T)`.
 
 ## Future milestones
 

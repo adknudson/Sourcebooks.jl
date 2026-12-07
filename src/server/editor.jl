@@ -21,6 +21,14 @@ function truncate_text(text::AbstractString, limit::Int=MAX_PLAIN_OUTPUT_CHARS)
 end
 
 """
+    suppresses_output(code)
+
+Report whether a cell keeps its value but shows no output. Julia's parser drops
+the trailing semicolon, so read the raw source instead of the parsed expression.
+"""
+suppresses_output(code::AbstractString) = REPL.ends_with_semicolon(code)
+
+"""
     render_plain_output(value)
 
 Format one cell result as plain text for U02. Returns `nothing` for `nothing`
@@ -100,7 +108,7 @@ function cell_state_payload(session::Session, cell::Cell)
     else
         Symbol[]
     end
-    output = if status === :ok && haskey(session.outputs, cell.id)
+    output = if status === :ok && haskey(session.outputs, cell.id) && !suppresses_output(cell.code)
         render_plain_output(session.outputs[cell.id])
     else
         nothing
