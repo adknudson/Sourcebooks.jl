@@ -1,0 +1,372 @@
+"""
+    RunningSession
+
+A live `Session` and the time the launcher opened it.
+"""
+struct RunningSession
+    session::Session
+    opened_at::String
+end
+
+"""
+    ClientConnection
+
+One connected WebSocket client. `send_lock` serializes writes so concurrent
+updates never interleave frames on the same socket.
+"""
+struct ClientConnection
+    id::UUID
+    ws::Any
+    send_lock::ReentrantLock
+end
+
+"""
+    ServerState
+
+Everything one local server owns: the bound address, the session token, the
+recent projects file, live sessions, and connected WebSocket clients. `lock`
+protects `sessions` and `clients`. `load_lock` serializes project opens and
+creates without blocking status reads.
+"""
+mutable struct ServerState
+    host::String
+    port::Int
+    token::String
+    config_path::String
+    frontend_dir::String
+    sessions::Dict{UUID,RunningSession}
+    clients::Dict{UUID,ClientConnection}
+    lock::ReentrantLock
+    load_lock::ReentrantLock
+    http::Union{Nothing,HTTP.Server}
+end
+
+random_token() = Random.randstring(32)
+
+timestamp(now::Dates.DateTime=Dates.now()) = Dates.format(now, TIMESTAMP_FORMAT)
+
+"""
+    default_frontend_dir()
+
+The `frontend/` directory shipped next to the package source.
+"""
+default_frontend_dir() = normpath(joinpath(@__DIR__, "..", "..", "frontend"))
+
+function is_disconnection_exception(err)
+    return err isa Base.IOError ||
+        err isa Base.SystemError ||
+        err isa EOFError ||
+        err isa HTTP.WebSockets.WebSocketError ||
+        (err isa ArgumentError && occursin("closed", err.msg))
+end
+
+function listen_server(handler, host::String, port::Union{Nothing,Integer}, port_hint::Integer)
+    if port !== nothing
+        return HTTP.listen!(handler, host, Int(port))
+    end
+
+    candidate = Int(port_hint)
+    while true
+        try
+            return HTTP.listen!(handler, host, candidate)
+        catch err
+            (err isa HTTP.AddressInUseError && candidate < typemax(UInt16)) || rethrow()
+            candidate += 1
+        end
+    end
+end
+
+"""
+    start_server(; host="127.0.0.1", port=nothing, port_hint=1234,
+        token=random_token(), config_path=default_config_path(),
+        frontend_dir=default_frontend_dir())
+
+Bind the local HTTP and WebSocket server in the background and return its
+state. When `port` is `nothing`, the server scans upward from `port_hint` until
+it finds a free port. A port of `0` asks the operating system for a free port.
+"""
+function start_server(;
+    host::AbstractString="127.0.0.1",
+    port::Union{Nothing,Integer}=nothing,
+    port_hint::Integer=1234,
+    token::AbstractString=random_token(),
+    config_path::AbstractString=default_config_path(),
+    frontend_dir::AbstractString=default_frontend_dir(),
+)
+    root = abspath(String(frontend_dir))
+    isdir(root) || throw(ArgumentError("Frontend directory not found at $root."))
+    isempty(token) && throw(ArgumentError("The session token cannot be empty."))
+
+    state = ServerState(
+        String(host),
+        port === nothing ? Int(port_hint) : Int(port),
+        String(token),
+        abspath(String(config_path)),
+        root,
+        Dict{UUID,RunningSession}(),
+        Dict{UUID,ClientConnection}(),
+        ReentrantLock(),
+        ReentrantLock(),
+        nothing,
+    )
+    streamed_app = build_http_handler(state)
+    # Keep the server handle so `stop_server!` can close it.
+    state.http = listen_server(
+        stream -> handle_stream(state, streamed_app, stream),
+        state.host,
+        port,
+        port_hint,
+    )
+    state.port = state.http.bound_port
+    return state
+end
+
+"""
+    stop_server!(state)
+
+Close connected WebSocket clients, stop the HTTP server, and forget the running
+sessions.
+"""
+function stop_server!(state::ServerState)
+    clients = lock(state.lock) do
+        snapshot = collect(values(state.clients))
+        empty!(state.clients)
+        return snapshot
+    end
+    for client in clients
+        try
+            close(client.ws)
+        catch err
+            is_disconnection_exception(err) || @debug "Failed to close WebSocket client" exception=err
+        end
+    end
+
+    server = state.http
+    state.http = nothing
+    server === nothing || HTTP.forceclose(server)
+    lock(state.lock) do
+        empty!(state.sessions)
+    end
+    return state
+end
+
+function register_client!(state::ServerState, ws)
+    client = ClientConnection(uuid4(), ws, ReentrantLock())
+    lock(state.lock) do
+        state.clients[client.id] = client
+    end
+    return client
+end
+
+function unregister_client!(state::ServerState, id::UUID)
+    lock(state.lock) do
+        delete!(state.clients, id)
+    end
+    return nothing
+end
+
+function send_ws_msgpack(client::ClientConnection, payload)
+    bytes = pack_msgpack(payload)
+    return lock(client.send_lock) do
+        try
+            HTTP.WebSockets.isclosed(client.ws) && return false
+            HTTP.WebSockets.send(client.ws, bytes)
+            return true
+        catch err
+            is_disconnection_exception(err) || @warn "Failed to write to WebSocket client." client_id=client.id exception=(err, catch_backtrace())
+            return false
+        end
+    end
+end
+
+function broadcast_home!(state::ServerState)
+    clients = lock(state.lock) do
+        collect(values(state.clients))
+    end
+    isempty(clients) && return nothing
+
+    message = Dict("type" => "home", "home" => home_payload(state))
+    disconnected = UUID[]
+    for client in clients
+        send_ws_msgpack(client, message) || push!(disconnected, client.id)
+    end
+    if !isempty(disconnected)
+        lock(state.lock) do
+            for id in disconnected
+                delete!(state.clients, id)
+            end
+        end
+    end
+    return nothing
+end
+
+"""
+    server_url(state; token=true)
+
+The launcher URL, with the session token by default.
+"""
+function server_url(state::ServerState; token::Bool=true)
+    host = state.host in ("0.0.0.0", "::", "[::]") ? "127.0.0.1" : state.host
+    host = occursin(':', host) && !startswith(host, "[") ? "[$host]" : host
+    url = "http://$host:$(state.port)/"
+    token && return url * "?token=" * state.token
+    return url
+end
+
+function session_payload(id::UUID, running::RunningSession)
+    session = running.session
+    return Dict(
+        "id" => string(id),
+        "name" => session.project.name,
+        "root" => session.root,
+        "status" => string(project_status(session)),
+        "opened_at" => running.opened_at,
+        "cells" => length(session.cells),
+        "sheets" => length(session.sheets),
+    )
+end
+
+function sorted_sessions(state::ServerState)
+    entries = [(id, running) for (id, running) in state.sessions]
+    sort!(entries; by=entry -> entry[2].opened_at, rev=true)
+    return entries
+end
+
+function sessions_payload(state::ServerState)
+    return lock(state.lock) do
+        [session_payload(id, running) for (id, running) in sorted_sessions(state)]
+    end
+end
+
+"""
+    home_payload(state)
+
+The launcher state: recent projects, running sessions, and server details.
+"""
+function home_payload(state::ServerState)
+    recent = read_recent(state.config_path)
+    return Dict(
+        "version" => string(SOURCEBOOKS_VERSION),
+        "recent" => [recent_payload(entry) for entry in recent],
+        "sessions" => sessions_payload(state),
+        "default_root" => pwd(),
+    )
+end
+
+function register_session!(state::ServerState, session::Session)
+    id = uuid4()
+    running = RunningSession(session, timestamp())
+    lock(state.lock) do
+        state.sessions[id] = running
+    end
+    record_recent!(session.root;
+        name=session.project.name,
+        config_path=state.config_path,
+    )
+    return id, running
+end
+
+"""
+    open_session!(state, root)
+
+Open a project and register it. Opening a project that is already live returns
+the existing session.
+"""
+function open_session!(state::ServerState, root::AbstractString)
+    path = canonical_path(root)
+    isdir(path) || throw(ArgumentError("Project directory not found: $path."))
+
+    result = lock(state.load_lock) do
+        existing = lock(state.lock) do
+            for (id, running) in state.sessions
+                same_path(running.session.root, path) && return (id, running)
+            end
+            return nothing
+        end
+        if existing !== nothing
+            id, running = existing
+            record_recent!(running.session.root;
+                name=running.session.project.name,
+                config_path=state.config_path,
+            )
+            return id, running
+        end
+
+        session = open_project(path)
+        return register_session!(state, session)
+    end
+    broadcast_home!(state)
+    return result
+end
+
+"""
+    create_session!(state; name, root, sheets)
+
+Create a new project, open it, and register it. `sheets` holds `SheetFile`
+values in tab order.
+"""
+function create_session!(state::ServerState;
+    name::AbstractString,
+    root::AbstractString,
+    sheets::Vector{SheetFile},
+)
+    path = canonical_path(root)
+    clean_name = String(strip(name))
+    isempty(clean_name) && throw(ArgumentError("Enter a project name."))
+    isempty(sheets) && throw(ArgumentError("Add at least one sheet."))
+
+    result = lock(state.load_lock) do
+        session = new_project(path; name=clean_name, sheets=sheets)
+        return register_session!(state, session)
+    end
+    broadcast_home!(state)
+    return result
+end
+
+"""
+    close_session!(state, id)
+
+Forget one running session. Return `true` when the session existed.
+"""
+function close_session!(state::ServerState, id::UUID)
+    removed = lock(state.lock) do
+        haskey(state.sessions, id) || return false
+        delete!(state.sessions, id)
+        return true
+    end
+    removed && broadcast_home!(state)
+    return removed
+end
+
+"""
+    path_suggestions(query)
+
+List project directories that start with the typed path. A directory that
+already exists is listed by its children.
+"""
+function path_suggestions(query::AbstractString)
+    typed = strip(String(query))
+    raw = isempty(typed) ? homedir() * "/" : expanduser(typed)
+    directory, prefix = if isdir(raw)
+        (raw, "")
+    else
+        dir = dirname(raw)
+        (isempty(dir) ? pwd() : dir, basename(raw))
+    end
+    isdir(directory) || return String[]
+
+    entries = try
+        sort(readdir(directory))
+    catch
+        return String[]
+    end
+
+    matches = String[]
+    for entry in entries
+        startswith(entry, prefix) || continue
+        full = joinpath(directory, entry)
+        isdir(full) || continue
+        push!(matches, full * "/")
+    end
+    return matches
+end

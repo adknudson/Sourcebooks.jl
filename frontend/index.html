@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sourcebooks</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "preact": "https://esm.sh/preact@10.26.4",
+        "preact/hooks": "https://esm.sh/preact@10.26.4/hooks",
+        "htm": "https://esm.sh/htm@3.1.1",
+        "msgpack-lite": "https://cdn.jsdelivr.net/gh/fonsp/msgpack-lite@0.1.27-es.1/dist/msgpack-es.min.mjs"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <p class="boot">
+      Starting Sourcebooks... If this message stays, the browser could not load
+      Preact and htm from the network.
+    </p>
+  </div>
+  <noscript>Sourcebooks needs JavaScript in the browser.</noscript>
+  <script type="module" src="/assets/launcher.js"></script>
+</body>
+</html>

@@ -24,6 +24,8 @@ history.
 | `PLAN.md` | Implementation scope, shared contract, UI roadmap, and the T01 to T08 task queue. Read this before starting a task. |
 | `ref/` | Original design documents and review. They explain intent but do not set scope. |
 | `src/` | Engine code. The module entry point is `src/Sourcebooks.jl`. |
+| `src/server/` | Local HTTP and WebSocket launcher, token auth, and recent projects store. |
+| `frontend/` | Buildless browser assets served by the launcher. |
 | `test/` | Engine tests, run through `test/runtests.jl`. |
 | `examples/reactive_project/` | Reference multi-sheet Sourcebooks package (`ReactiveProject`) with its own `test/runtests.jl`. |
 | `benchmark/` | Reactivity benchmark, added in T07. |
@@ -51,6 +53,7 @@ the reference run.
 | `inspect(s)` and `inspect(s, target)` | Read project, sheet, cell, or symbol status, diagnostics, and stats. |
 | `value(s, target)` | Return a cell output (`UUID`) or bound value (`Symbol`) only when `:ok`. |
 | `catalog(s)` and `has_visual_editor(T)` | Inspect active bindings and opt-in visual-editor traits for UI extensions. |
+| `run(; host, port, launch_browser)` | Start the local launcher in the default browser. |
 
 Project status is `:ready`, `:partial`, or `:invalid`.
 Cell status is `:ok`, `:error`, `:blocked`, or `:disabled`.
