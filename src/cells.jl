@@ -16,9 +16,9 @@ and `disabled` store the UI state, while `metadata` holds any extra TOML keys.
 The constructor validates the layer and copies the metadata. It does not parse
 or run the code.
 """
-struct Cell <: PlutoDependencyExplorer.AbstractCell
+mutable struct Cell <: PlutoDependencyExplorer.AbstractCell
     code::String
-    id::UUID
+    const id::UUID
     sheet::Union{Nothing,String}
     layer::Symbol
     folded::Bool
@@ -70,5 +70,5 @@ function Base.:(==)(a::Cell, b::Cell)
            a.metadata == b.metadata
 end
 
-# Equal cells share an id, so the id alone gives a hash that agrees with `==`.
+# Equal cells share a constant id, so hashing id stays stable across field mutations.
 Base.hash(cell::Cell, h::UInt) = hash(cell.id, h)
