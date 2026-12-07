@@ -114,17 +114,26 @@ end
 
 @testset "msgpack codec" begin
     id = uuid4()
+    moment = DateTime(2026, 5, 6, 7, 8, 9)
     encoded = Sourcebooks.pack_msgpack(Dict(
         "id" => id,
         "version" => v"0.1.0",
         "count" => 3,
         "flag" => true,
+        "bytes" => UInt8[0x01, 0x02, 0x03],
+        "floats" => Float64[1.5, 2.5],
+        "when" => moment,
     ))
     decoded = Sourcebooks.unpack_msgpack(encoded)
     @test decoded["id"] == string(id)
     @test decoded["version"] == "0.1.0"
     @test decoded["count"] === Int64(3)
     @test decoded["flag"] === true
+    @test decoded["bytes"] == UInt8[0x01, 0x02, 0x03]
+    @test decoded["bytes"] isa Vector{UInt8}
+    @test decoded["floats"] == Float64[1.5, 2.5]
+    @test decoded["floats"] isa Vector{Float64}
+    @test decoded["when"] == moment
 end
 
 @testset "auto port fallback" begin
@@ -193,6 +202,11 @@ end
             @test response.status == 200
             @test occursin("text/javascript", HTTP.header(response, "Content-Type"))
             @test occursin("requestMsgPack", response_text(response))
+
+            response = server_get(base * "/assets/msgpack.js")
+            @test response.status == 200
+            @test occursin("text/javascript", HTTP.header(response, "Content-Type"))
+            @test occursin("createCodec", response_text(response))
 
             response = server_get(base * "/assets/style.css")
             @test response.status == 200

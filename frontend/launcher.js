@@ -1,7 +1,7 @@
 import { h, render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
-import { decode, encode } from "@msgpack/msgpack";
+import { pack, unpack } from "./msgpack.js";
 
 const html = htm.bind(h);
 const STARTER_SHEETS = "summary, inputs, calculations";
@@ -18,7 +18,7 @@ async function requestMsgPack(url, options = {}) {
   const init = { ...options, headers, credentials: "same-origin" };
   if (options.payload !== undefined) {
     headers.set("Content-Type", "application/msgpack");
-    init.body = encode(options.payload);
+    init.body = pack(options.payload);
     delete init.payload;
   }
 
@@ -29,7 +29,7 @@ async function requestMsgPack(url, options = {}) {
     const contentType = response.headers.get("content-type") || "";
     if (contentType.includes("application/msgpack")) {
       try {
-        data = decode(new Uint8Array(buffer));
+        data = unpack(new Uint8Array(buffer));
       } catch {
         data = { error: "Could not decode server response." };
       }
@@ -313,7 +313,7 @@ function Home() {
         retryDelay = 500;
         setLive(true);
         if (reconnected) {
-          socket.send(encode({ type: "refresh" }));
+          socket.send(pack({ type: "refresh" }));
         }
       };
       socket.onclose = () => {
@@ -327,7 +327,7 @@ function Home() {
       socket.onmessage = (event) => {
         try {
           if (!(event.data instanceof ArrayBuffer)) return;
-          const message = decode(new Uint8Array(event.data));
+          const message = unpack(new Uint8Array(event.data));
           if (message.type === "hello" && message.version) {
             setVersion(message.version);
           } else if (message.type === "home" && message.home) {
