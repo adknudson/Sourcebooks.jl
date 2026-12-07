@@ -452,15 +452,6 @@ function normalize_sheet_name(name::AbstractString)
     return endswith(text, ".jl") ? text : text * ".jl"
 end
 
-function validate_new_sheet_name(name::String)
-    components = split(name, '/')
-    if !endswith(name, ".jl") || isabspath(name) ||
-       any(part -> isempty(part) || part in (".", "..") || part != strip(part), components) ||
-       any(c -> iscntrl(c) || c in ('\\', '"', '$', ':'), name)
-        throw(ArgumentError("Invalid sheet path $(repr(name)). Use a relative .jl path under src/."))
-    end
-end
-
 function is_import_expression(expr)
     expr isa Expr || return false
     expr.head in (:using, :import) && return true
@@ -504,24 +495,22 @@ function create_project_files(files::Vector{Pair{String,String}}, root::String)
     end
 end
 
-function initial_project_files(source::ProjectSource, topology::ProjectTopology)
-    project = ProjectFile(source.project.name;
-        imports=source.project.imports,
-        includes=topology.include_order,
-        sheet_order=source.project.sheet_order,
-    )
-    src = joinpath(source.root, "src")
-    files = Pair{String,String}[joinpath(src, project.name * ".jl") => format_project(project)]
+function topological_project_source(source::ProjectSource, topology::ProjectTopology)
+    project = project_with(source.project; includes=topology.include_order)
     ranks = Dict(cell.id => rank for (rank, cell) in enumerate(topology.execution_order))
-    commented = Set(id for (id, status) in topology.statuses if status in (:error, :blocked))
-    sheets_by_name = Dict(sheet.name => sheet for sheet in source.sheets)
-    sheets = SheetFile[sheets_by_name[name] for name in project.includes]
-    for sheet in sheets
-        sort!(sheet.cells; by=cell -> get(ranks, cell.id, typemax(Int)))
-        push!(files, joinpath(src, sheet.name) => format_sheet(sheet; commented))
+    sheets_by_name = sheet_by_name_from(source.sheets)
+    sheets = SheetFile[]
+    for name in project.includes
+        sheet = sheets_by_name[name]
+        cells = sort(sheet.cells; by=cell -> get(ranks, cell.id, typemax(Int)))
+        push!(sheets, SheetFile(name; version=sheet.version, cells,
+            display_order=sheet.display_order))
     end
-    return ProjectSource(source.root, project, sheets), files
+    return ProjectSource(source.root, project, sheets)
 end
+
+static_comment_ids(topology::ProjectTopology) =
+    Set(id for (id, status) in topology.statuses if status in (:error, :blocked))
 
 """
     new_project(root; name, imports=String[], sheets=["main.jl"])
@@ -573,7 +562,7 @@ function new_project(root::AbstractString; name::AbstractString, imports=String[
         "sheet names must be unique",
     ))
     for (index, sheet) in enumerate(sheet_files)
-        validate_new_sheet_name(sheet.name)
+        validate_sheet_path(sheet.name)
         sheet_files[index] = parse_sheet(format_sheet(sheet); name=sheet.name)
     end
 
@@ -587,7 +576,8 @@ function new_project(root::AbstractString; name::AbstractString, imports=String[
     topology_started = time_ns()
     topology = analyze(source)
     topology_time = (time_ns() - topology_started) / 1e9
-    saved_source, files = initial_project_files(source, topology)
+    saved_source = topological_project_source(source, topology)
+    files = project_file_contents(saved_source, root; commented=static_comment_ids(topology))
 
     project_toml = joinpath(root, "Project.toml")
     if isfile(project_toml)
@@ -961,6 +951,26 @@ sheet_by_name_from(sheets::Vector{SheetFile}) =
     Dict{String,SheetFile}(sheet.name => sheet for sheet in sheets)
 
 """
+    save_project(s, root=s.root)
+
+Save the session's source files under `root/src`. The entry file lists
+the sheet `include` calls in dependency order and keeps the UI tab order in its
+`# ╔═╡ Sheet order:` footer. Each sheet file holds runnable cells in execution
+order, wraps disabled cells and static-error cells in block comments, and keeps
+display order in its `# ╔═╡ Cell order:` footer.
+
+The destination must supply the package metadata and any data files. This
+function leaves the live session unchanged and runs no cells.
+Runtime errors can still stop a plain Julia load.
+"""
+function save_project(s::Session, root::AbstractString=s.root)
+    source = ProjectSource(abspath(root), s.project, s.sheets)
+    ordered = topological_project_source(source, s.topology)
+    write_project_files(ordered; commented=static_comment_ids(s.topology))
+    return s
+end
+
+"""
     add_cell!(s, cell; sheet=cell.sheet, index=nothing)
 
 Add one cell to a sheet. `index` places the cell in display order; the default
@@ -1205,7 +1215,7 @@ function add_sheet!(s::Session, sheet::SheetFile;
     index::Union{Nothing,Integer}=nothing,
 )
     name = normalize_sheet_name(sheet.name)
-    validate_new_sheet_name(name)
+    validate_sheet_path(name)
     for path in [s.project.name * ".jl"; s.project.includes]
         existing = normpath(path)
         if name == existing || startswith(name, existing * "/") || startswith(existing, name * "/")

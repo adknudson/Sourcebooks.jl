@@ -120,6 +120,9 @@ const CELL_ORDER_ENTRY_RE = Regex("^#\\s*(╠═|╟─)\\s*($UUID_PATTERN)\\s*\
 const CELL_ORDER_HEADER = "# ╔═╡ Cell order:"
 const SHEET_ORDER_HEADER = "# ╔═╡ Sheet order:"
 const INCLUDED_SHEET_RE = r"^\s*include\(\"([^\"]+)\"\)\s*$"
+const COMMENTED_CELL_HEADER = "#=╠═╡"
+const ESCAPED_CELL_HEADER = "#=╠═╡ escaped"
+const COMMENTED_CELL_END = "╠═╡ =#"
 
 source_lines(text::AbstractString) = [rstrip(line, '\r') for line in split(String(text), '\n')]
 
@@ -244,7 +247,7 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
         "$filename: not a Pluto.jl notebook",
     ))
 
-    order_index = findfirst(line -> strip(line) == CELL_ORDER_HEADER, lines)
+    order_index = findlast(line -> strip(line) == CELL_ORDER_HEADER, lines)
     footer_index = something(order_index, length(lines) + 1)
 
     header_indices = Int[]
@@ -299,13 +302,18 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
             pop!(code_lines)
         end
 
-        if length(code_lines) >= 2 &&
-           strip(first(code_lines)) == "#=╠═╡" &&
-           strip(last(code_lines)) == "╠═╡ =#"
-            # This wrapper also marks static-error cells, so it does not set `disabled`.
-            code_lines = code_lines[2:(end - 1)]
+        escaped = false
+        if length(code_lines) >= 2 && strip(last(code_lines)) == COMMENTED_CELL_END
+            header = strip(first(code_lines))
+            escaped = header == ESCAPED_CELL_HEADER
+            if escaped || header == COMMENTED_CELL_HEADER
+                code_lines = code_lines[2:(end - 1)]
+            end
         end
-        code = join(code_lines, "\n")
+        if escaped && length(code_lines) != 1
+            throw(ArgumentError("$filename: expected one line of escaped source for cell $id"))
+        end
+        code = escaped ? unescape_string(only(code_lines)) : join(code_lines, "\n")
 
         layer_value = pop!(metadata, "layer", "transform")
         if !(layer_value isa AbstractString || layer_value isa Symbol)
@@ -398,8 +406,8 @@ end
     format_sheet(sheet; commented=())
 
 Write a `SheetFile` as canonical Pluto-format sheet text. Wrap disabled cells
-and cell IDs in `commented` in block comments. The footer records display order
-and folded state.
+and cell IDs in `commented` in block comments. Escape code if Julia cannot skip
+it inside a block comment. The footer records display order and folded state.
 """
 function format_sheet(sheet::SheetFile; commented=())
     cells_by_id = Dict{UUID,Cell}()
@@ -434,11 +442,12 @@ function format_sheet(sheet::SheetFile; commented=())
 
         if cell.disabled || cell.id in commented
             body = isempty(cell.code) ? "" : cell.code * "\n"
-            wrapped = "#=╠═╡\n$(body)╠═╡ =#"
+            wrapped = "$COMMENTED_CELL_HEADER\n$body$COMMENTED_CELL_END"
             # Julia recognizes nested comment delimiters even inside quoted text.
-            all(arg -> arg isa LineNumberNode, Meta.parseall(wrapped).args) || throw(ArgumentError(
-                "Cannot comment out cell $(cell.id) in $(sheet.name). Check its block comment delimiters.",
-            ))
+            if !all(arg -> arg isa LineNumberNode, Meta.parseall(wrapped).args)
+                escaped = replace(escape_string(cell.code), "#" => "\\x23")
+                wrapped = "$ESCAPED_CELL_HEADER\n$escaped\n$COMMENTED_CELL_END"
+            end
             push!(lines, wrapped)
         else
             append!(lines, isempty(cell.code) ? String[] : split(cell.code, '\n'))
@@ -526,20 +535,108 @@ function read_project_files(root::AbstractString)
     return ProjectSource(root, project, sheets)
 end
 
-"""
-    write_project_files(source, root=source.root)
-
-Write the entry file and every parsed sheet under `root/src`.
-"""
-function write_project_files(source::ProjectSource, root::AbstractString=source.root)
-    root = abspath(root)
-    src = joinpath(root, "src")
-    mkpath(src)
-
-    write_project_file(joinpath(src, source.project.name * ".jl"), source.project)
-    for sheet in source.sheets
-        write_sheet_file(joinpath(src, sheet.name), sheet)
+function validate_sheet_path(name::String)
+    components = split(name, '/')
+    if !endswith(name, ".jl") || isabspath(name) ||
+       any(part -> isempty(part) || part in (".", "..") || part != strip(part), components) ||
+       any(c -> iscntrl(c) || c in ('\\', '"', '$', ':'), name)
+        throw(ArgumentError("Invalid sheet path $(repr(name)). Use a relative .jl path under src/."))
     end
+end
 
-    return root
+function project_file_contents(source::ProjectSource, root::AbstractString; commented=())
+    src = joinpath(root, "src")
+    entry = source.project.name * ".jl"
+    validate_sheet_path(entry)
+    files = Pair{String,String}[joinpath(src, entry) => format_project(source.project)]
+    for sheet in source.sheets
+        validate_sheet_path(sheet.name)
+        push!(files, joinpath(src, sheet.name) => format_sheet(sheet; commented))
+    end
+    return files
+end
+
+function validate_write_paths(files, root)
+    paths = Set(first.(files))
+    length(paths) == length(files) || throw(ArgumentError("Project files share a path."))
+    for path in paths
+        if islink(path) || (ispath(path) && !(isfile(path) && iswritable(path)))
+            throw(ArgumentError("Cannot write project file at $path."))
+        end
+        parent = dirname(path)
+        while parent != root
+            if parent in paths || islink(parent) || (ispath(parent) && !isdir(parent))
+                throw(ArgumentError("Cannot write a project file under $parent."))
+            end
+            parent = dirname(parent)
+        end
+    end
+end
+
+function replace_project_files(files)
+    staged = Tuple{String,String,Bool}[]
+    published = 0
+    retained = Set{String}()
+    try
+        # Replace the entry file last so it only names sheets that already exist.
+        for (path, text) in Iterators.reverse(files)
+            existing = isfile(path)
+            parent = mkpath(dirname(path))
+            staging = mktempdir(parent; prefix=".sourcebooks-", cleanup=false)
+            push!(staged, (path, staging, existing))
+            next = joinpath(staging, "next")
+            write(next, text)
+            if existing
+                previous = joinpath(staging, "previous")
+                cp(path, previous)
+                mode = filemode(path) & 0o777
+                chmod(previous, mode)
+                chmod(next, mode)
+            end
+        end
+        for (path, staging) in staged
+            Base.rename(joinpath(staging, "next"), path)
+            published += 1
+        end
+    catch err
+        failures = CompositeException()
+        push!(failures, err)
+        for (path, staging, existing) in Iterators.reverse(@view staged[1:published])
+            try
+                if existing
+                    Base.rename(joinpath(staging, "previous"), path)
+                else
+                    rm(path)
+                end
+            catch failure
+                push!(retained, staging)
+                push!(failures, failure)
+            end
+        end
+        length(failures) == 1 && rethrow()
+        throw(failures)
+    finally
+        for (_, staging) in staged
+            staging in retained || rm(staging; recursive=true, force=true)
+        end
+    end
+end
+
+const PROJECT_WRITE_LOCK = ReentrantLock()
+
+"""
+    write_project_files(source, root=source.root; commented=())
+
+Write the entry file and every parsed sheet under `root/src`. Wrap cell IDs in
+`commented` in block comments. Prepare every file before replacing any file.
+"""
+function write_project_files(source::ProjectSource, root::AbstractString=source.root;
+    commented=())
+    target = dirname(joinpath(abspath(root), "src"))
+    files = project_file_contents(source, target; commented)
+    lock(PROJECT_WRITE_LOCK) do
+        validate_write_paths(files, target)
+        replace_project_files(files)
+    end
+    return target
 end
