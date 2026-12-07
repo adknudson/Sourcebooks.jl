@@ -2,8 +2,12 @@ module Sourcebooks
 
 using UUIDs
 using TOML
+using Dates
+using Random
 using ExpressionExplorer
 using PlutoDependencyExplorer
+import HTTP
+import JSON3
 
 include_dependency("../Project.toml")
 const SOURCEBOOKS_VERSION = pkgversion(@__MODULE__)
@@ -13,6 +17,7 @@ include("format.jl")
 include("topology.jl")
 include("session.jl")
 include("catalog.jl")
+include("server/server.jl")
 
 export Cell
 export ProjectTopology, analyze
