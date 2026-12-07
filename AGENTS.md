@@ -17,11 +17,31 @@ or standalone desktop app will sit on top of this backend later, and the first
 domain plugin will cover casino and slot math. See `ref/` for the design
 history.
 
+## Status
+
+Sourcebooks.jl is unreleased and under active development. Every API, file
+format, and protocol is unstable. Breaking changes are allowed and expected.
+Do not add deprecation paths, compatibility shims, or migration code unless the
+task asks for them.
+
+## Pluto parity
+
+Pluto.jl is the reference implementation for the reactive notebook model. When
+a design question has a Pluto equivalent, read the Pluto source and keep parity
+unless Sourcebooks has a concrete reason to differ. Parity matters most for the
+server model, the frontend architecture, session actions, the notebook file
+format, reactivity, and package environment handling.
+
+`ref/PLUTO_MODEL.md` maps Pluto's model and names the files that implement each
+part. Read it before you change the server, the frontend, the WebSocket
+protocol, or the saved file format.
+
 ## Where to look
 
 | Path | Holds |
 | --- | --- |
 | `ref/PLAN.md` | Implementation scope, shared contract, UI roadmap, and the T01 to T08 task queue. Read this before starting a task. |
+| `ref/PLUTO_MODEL.md` | Overview of Pluto.jl internals: reactivity, workspaces, server, frontend, and file format. Read before a parity decision. |
 | `ref/` | Original design documents and review. They explain intent but do not set scope. |
 | `src/` | Engine code. The module entry point is `src/Sourcebooks.jl`. |
 | `src/server/` | Local HTTP and WebSocket launcher, token auth, and recent projects store. |
