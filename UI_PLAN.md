@@ -126,7 +126,7 @@ The collapsible right sidebar reads from `catalog(s)` and `inspect(s)`:
 
 | Package | Use | Files |
 | --- | --- | --- |
-| `REPL` (stdlib) | Suppress the output of code that ends in `;`. `Meta.parseall` drops the semicolon, so the renderer cannot detect it today. `REPL.ends_with_semicolon` reads the raw source. The same stdlib provides `REPLCompletions` when autocomplete grows past `catalog(s)` names. | `src/session.jl`, `src/server/editor.jl`, `test/server.jl` |
+| `REPL` (stdlib) | Suppress the output of code that ends in `;`. `Meta.parseall` drops the semicolon, so the renderer cannot detect it today. `REPL.ends_with_semicolon` reads the raw source. The same stdlib provides `REPLCompletions` when autocomplete grows past `catalog(s)` names. | `src/server/editor.jl`, `test/server.jl` |
 | `RelocatableFolders` | Wrap `frontend/` with `@path` in `default_frontend_dir()` so assets resolve after a sysimage build or a depot move. | `src/server/state.jl`, `test/server.jl` |
 | `PrecompileTools` | Run `@compile_workload` over `analyze`, `read_project_files` on `examples/reactive_project`, and `pack_msgpack` to cut time to first cell. Keep it only if the measured time to first action drops. | `src/Sourcebooks.jl` |
 
