@@ -21,7 +21,7 @@ history.
 
 | Path | Holds |
 | --- | --- |
-| `PLAN.md` | Implementation scope, shared contract, UI roadmap, and the T01 to T08 task queue. Read this before starting a task. |
+| `ref/PLAN.md` | Implementation scope, shared contract, UI roadmap, and the T01 to T08 task queue. Read this before starting a task. |
 | `ref/` | Original design documents and review. They explain intent but do not set scope. |
 | `src/` | Engine code. The module entry point is `src/Sourcebooks.jl`. |
 | `src/server/` | Local HTTP and WebSocket launcher, token auth, and recent projects store. |
@@ -34,14 +34,14 @@ history.
 ## Current state
 
 `examples/reactive_project/` holds the target multi-sheet package layout. The
-work queue in `PLAN.md` starts at T01. T01 replaces the earlier declaration and
+work queue in `ref/PLAN.md` starts at T01. T01 replaces the earlier declaration and
 loader scaffold in `src/` with Sourcebooks sheet and cell I/O built on
 `ExpressionExplorer.jl` and `PlutoDependencyExplorer.jl`. Use Julia 1.13.4 for
 the reference run.
 
 ## Public API
 
-`PLAN.md` defines the full contract. The short version:
+`ref/PLAN.md` defines the full contract. The short version:
 
 | Function | Purpose |
 | --- | --- |
@@ -120,7 +120,7 @@ branch.
 
 ### Scope
 
-Take one task from the `PLAN.md` queue at a time. Do not add a UI, a report
+Take one task from the `ref/PLAN.md` queue at a time. Do not add a UI, a report
 generator, a domain plugin, or a parallel graph executor during the backend MVP
 queue. Keep changes inside the files that the task lists, unless a small
 supporting change is needed.
