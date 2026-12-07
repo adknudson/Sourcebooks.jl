@@ -56,9 +56,12 @@ timestamp(now::Dates.DateTime=Dates.now()) = Dates.format(now, TIMESTAMP_FORMAT)
 """
     default_frontend_dir()
 
-The `frontend/` directory shipped next to the package source.
+The `frontend/` directory shipped next to the package source. `@path` records
+the location so assets still resolve inside a sysimage or a moved depot.
 """
-default_frontend_dir() = normpath(joinpath(@__DIR__, "..", "..", "frontend"))
+const FRONTEND_DIR = @path joinpath(@__DIR__, "..", "..", "frontend")
+
+default_frontend_dir() = FRONTEND_DIR
 
 function is_disconnection_exception(err)
     return err isa Base.IOError ||

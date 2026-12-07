@@ -47,6 +47,21 @@ function start_test_server()
     return state, config
 end
 
+@testset "frontend asset path" begin
+    frontend = Sourcebooks.default_frontend_dir()
+    @test isdir(frontend)
+    @test frontend == normpath(joinpath(pkgdir(Sourcebooks), "frontend"))
+    @test isfile(joinpath(frontend, "editor.html"))
+end
+
+@testset "trailing semicolon output suppression" begin
+    @test Sourcebooks.suppresses_output("x = 1;")
+    @test Sourcebooks.suppresses_output("x = 1; # keep the binding")
+    @test Sourcebooks.suppresses_output("function f()\n    return 1\nend;")
+    @test !Sourcebooks.suppresses_output("x = 1")
+    @test !Sourcebooks.suppresses_output("")
+end
+
 @testset "recent projects store" begin
     root = mktempdir()
     config = joinpath(root, "nested", "config.toml")
@@ -511,6 +526,19 @@ end
                 @test added["session"]["cells"][new_id]["output"]["body"] == "44"
                 calc_sheet = only(filter(s -> s["name"] == "calculations.jl", added["session"]["sheets"]))
                 @test first(calc_sheet["display_order"]) == new_id
+
+                # A trailing semicolon hides the output and keeps the binding.
+                silent = ws_send_action(ws, "add_cell", Dict(
+                    "sheet" => "calculations.jl",
+                    "code" => "silent = 5;",
+                    "layer" => "transform",
+                ))
+                @test silent["type"] == "ack"
+                silent_id = String(silent["cell_id"])
+                @test silent["session"]["cells"][silent_id]["status"] == "ok"
+                @test silent["session"]["cells"][silent_id]["output"] === nothing
+                @test silent["session"]["cells"][silent_id]["definitions"] == ["silent"]
+                @test ws_send_action(ws, "delete_cell", Dict("cell_id" => silent_id))["type"] == "ack"
 
                 # Layer switch on calculation sheet succeeds; summary layer on calculation sheet fails.
                 re_layered = ws_send_action(ws, "update_cell", Dict(

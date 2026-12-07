@@ -6,8 +6,11 @@ using Dates
 using Random
 using ExpressionExplorer
 using PlutoDependencyExplorer
+using PrecompileTools: @compile_workload
+using RelocatableFolders: @path
 import HTTP
 import MsgPack
+import REPL
 
 include_dependency("../Project.toml")
 const SOURCEBOOKS_VERSION = pkgversion(@__MODULE__)
@@ -27,5 +30,41 @@ export add_cell!, update_cell!, delete_cell!, move_cell!, set_disabled!, set_fol
 export add_sheet!, delete_sheet!, move_sheet!, set_imports!
 export ProjectInspection, CellInspection, SymbolInspection, ValueUnavailableError
 export CatalogEntry, catalog, has_visual_editor
+
+@compile_workload begin
+    # Keep this workload free of side effects. It precompiles the parser, the
+    # topology analysis, and the wire format. Starting a server would bind a port.
+    cells = [
+        Cell("x = 1"; sheet="main.jl", layer=:define),
+        Cell("y = x + 1"; sheet="main.jl"),
+        Cell("table = (left = [1, 2], right = [3, 4])"; sheet="report.jl", layer=:summary),
+    ]
+    analyze(cells; sheet_order=["main.jl", "report.jl"])
+    pack_msgpack(Dict(
+        "type" => "session",
+        "session" => Dict(
+            "id" => "00000000-0000-4000-8000-000000000000",
+            "name" => "Project",
+            "status" => "ready",
+            "opened_at" => Dates.now(),
+            "cells" => Dict(
+                "00000000-0000-4000-8000-000000000001" => Dict(
+                    "code" => "x = 1",
+                    "status" => "ok",
+                    "runtime_ns" => 1000,
+                    "output" => Dict("mime" => "text/plain", "body" => "1"),
+                ),
+            ),
+            "stats" => Dict(
+                "cells_analyzed" => 1,
+                "cells_evaluated" => 1,
+                "topology_time" => 0.001,
+                "evaluation_time" => 0.001,
+            ),
+        ),
+    ))
+    example_root = joinpath(pkgdir(@__MODULE__), "examples", "reactive_project")
+    isdir(example_root) && read_project_files(example_root)
+end
 
 end
