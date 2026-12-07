@@ -961,6 +961,51 @@ sheet_by_name_from(sheets::Vector{SheetFile}) =
     Dict{String,SheetFile}(sheet.name => sheet for sheet in sheets)
 
 """
+    save_project(s, root=s.root)
+
+Save the session as a standard Julia package under `root`. The entry file lists
+the sheet `include` calls in dependency order and keeps the UI tab order in its
+`# ╔═╡ Sheet order:` footer. Each sheet file holds runnable cells in execution
+order, wraps disabled cells and static-error cells in block comments, and keeps
+display order in its `# ╔═╡ Cell order:` footer.
+
+The function writes source files only. It leaves `Project.toml`, `Manifest.toml`,
+and the live session unchanged, and it runs no cells.
+"""
+function save_project(s::Session, root::AbstractString=s.root)
+    target = abspath(root)
+    includes = String[sheet for sheet in s.topology.include_order]
+    for name in s.project.sheet_order
+        name in includes || push!(includes, name)
+    end
+
+    project = ProjectFile(s.project.name;
+        version=s.project.version,
+        imports=copy(s.project.imports),
+        includes=includes,
+        sheet_order=copy(s.project.sheet_order),
+    )
+
+    # Static failures cannot run in plain Julia, so they save inside a comment
+    # just like disabled cells. Runtime failures keep their code.
+    commented = Set(id for (id, status) in s.topology.statuses if status in (:error, :blocked))
+    ranks = Dict(cell.id => rank for (rank, cell) in enumerate(s.topology.execution_order))
+    by_name = sheet_by_name(s)
+
+    sheets = SheetFile[]
+    for name in includes
+        file = by_name[name]
+        cells = sort(collect(file.cells);
+            by=cell -> (get(ranks, cell.id, typemax(Int)), string(cell.id)))
+        push!(sheets, SheetFile(name; version=file.version, cells=cells,
+            display_order=copy(file.display_order)))
+    end
+
+    write_project_files(ProjectSource(target, project, sheets), target; commented)
+    return s
+end
+
+"""
     add_cell!(s, cell; sheet=cell.sheet, index=nothing)
 
 Add one cell to a sheet. `index` places the cell in display order; the default

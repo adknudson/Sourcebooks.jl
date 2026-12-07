@@ -484,13 +484,14 @@ function write_project_file(path::AbstractString, project::ProjectFile)
 end
 
 """
-    write_sheet_file(path, sheet)
+    write_sheet_file(path, sheet; commented=())
 
-Write one sheet file as canonical text.
+Write one sheet file as canonical text. Cell IDs in `commented` are wrapped in
+block comments.
 """
-function write_sheet_file(path::AbstractString, sheet::SheetFile)
+function write_sheet_file(path::AbstractString, sheet::SheetFile; commented=())
     mkpath(dirname(path))
-    write(path, format_sheet(sheet))
+    write(path, format_sheet(sheet; commented))
     return path
 end
 
@@ -527,18 +528,20 @@ function read_project_files(root::AbstractString)
 end
 
 """
-    write_project_files(source, root=source.root)
+    write_project_files(source, root=source.root; commented=())
 
-Write the entry file and every parsed sheet under `root/src`.
+Write the entry file and every parsed sheet under `root/src`. Cell IDs in
+`commented` are wrapped in block comments in their sheet file.
 """
-function write_project_files(source::ProjectSource, root::AbstractString=source.root)
+function write_project_files(source::ProjectSource, root::AbstractString=source.root;
+    commented=())
     root = abspath(root)
     src = joinpath(root, "src")
     mkpath(src)
 
     write_project_file(joinpath(src, source.project.name * ".jl"), source.project)
     for sheet in source.sheets
-        write_sheet_file(joinpath(src, sheet.name), sheet)
+        write_sheet_file(joinpath(src, sheet.name), sheet; commented)
     end
 
     return root
