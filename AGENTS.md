@@ -13,9 +13,9 @@ session, the engine reruns only that cell and its dependents.
 The design is a domain-agnostic reactive workbook kernel with three layers:
 Define (typed data), Transform (pure functions and calculations), and Summary
 (layout and reporting only). Summary code never feeds calculation. A browser UI
-or standalone desktop app will sit on top of this backend later, and the first
-domain plugin will cover casino and slot math. See `ref/` for the design
-history.
+and a local server sit on top of this backend. A standalone desktop app is a
+later option, and the first domain plugin will cover casino and slot math. See
+`ref/` for the design history.
 
 ## Status
 
@@ -40,7 +40,7 @@ protocol, or the saved file format.
 
 | Path | Holds |
 | --- | --- |
-| `ref/PLAN.md` | Implementation scope, shared contract, UI roadmap, and the T01 to T08 task queue. Read this before starting a task. |
+| `UI_PLAN.md` | Current implementation scope, settled decisions, package rules, and the U00 to U06 roadmap. Read this before starting a task. |
 | `ref/PLUTO_MODEL.md` | Overview of Pluto.jl internals: reactivity, workspaces, server, frontend, and file format. Read before a parity decision. |
 | `ref/` | Original design documents and review. They explain intent but do not set scope. |
 | `src/` | Engine code. The module entry point is `src/Sourcebooks.jl`. |
@@ -48,20 +48,19 @@ protocol, or the saved file format.
 | `frontend/` | Buildless browser assets served by the launcher. |
 | `test/` | Engine tests, run through `test/runtests.jl`. |
 | `examples/reactive_project/` | Reference multi-sheet Sourcebooks package (`ReactiveProject`) with its own `test/runtests.jl`. |
-| `benchmark/` | Reactivity benchmark, added in T07. |
+| `benchmark/` | Reactivity benchmark and recorded baseline. |
 | `Project.toml` | Package metadata and dependencies. |
 
 ## Current state
 
-`examples/reactive_project/` holds the target multi-sheet package layout. The
-work queue in `ref/PLAN.md` starts at T01. T01 replaces the earlier declaration and
-loader scaffold in `src/` with Sourcebooks sheet and cell I/O built on
-`ExpressionExplorer.jl` and `PlutoDependencyExplorer.jl`. Use Julia 1.13.4 for
-the reference run.
+The reactive backend queue is complete. The engine, local server, editor shell,
+and U02.1 dependency work are in place. Work now follows the phased roadmap in
+`UI_PLAN.md`. `examples/reactive_project/` remains the reference package. Use
+Julia 1.13.4 for the reference run.
 
 ## Public API
 
-`ref/PLAN.md` defines the full contract. The short version:
+The backend contract is implemented. The short version:
 
 | Function | Purpose |
 | --- | --- |
@@ -92,7 +91,7 @@ Run the example package tests in plain Julia:
 julia --startup-file=no --project=examples/reactive_project -e 'using Pkg; Pkg.test()'
 ```
 
-Run the benchmark after T07 exists:
+Run the reactivity benchmark:
 
 ```sh
 julia --project=. benchmark/reactivity.jl
@@ -105,7 +104,7 @@ julia --project=. benchmark/reactivity.jl
 Write the failing test first for any change that carries logic: file parsing
 and serialization, topology and layer checks, evaluation, incremental edits,
 catalog inspection, and statistics. Add tests to `test/runtests.jl` or to the
-included test file for that task. Then write the smallest implementation that
+included test file for that phase. Then write the smallest implementation that
 passes. Run the full test command before you commit.
 
 Some changes do not need a new unit test: documentation, configuration, CI
@@ -116,8 +115,8 @@ in the pull request.
 
 - Start from an up-to-date `main`:
   `git switch main && git pull --ff-only`
-- Create one branch per distinct feature or plan task:
-  `git switch -c feat/T01-cells-format`
+- Create one branch per distinct feature or plan phase:
+  `git switch -c feat/U03-output-renderer`
 - Commit each distinct group of edits as its own commit. Keep a test and the
   code it covers in the same commit when they form one change. Do not bundle
   unrelated edits.
@@ -134,16 +133,16 @@ gh pr create --fill
 ```
 
 Then stop and wait. The user reviews and merges. Do not merge the pull request
-yourself, and do not start the next task until the user merges this one. After
-the merge, update `main`, delete the branch, and begin the next task on a new
+yourself, and do not start the next phase until the user merges this one. After
+the merge, update `main`, delete the branch, and begin the next phase on a new
 branch.
 
 ### Scope
 
-Take one task from the `ref/PLAN.md` queue at a time. Do not add a UI, a report
-generator, a domain plugin, or a parallel graph executor during the backend MVP
-queue. Keep changes inside the files that the task lists, unless a small
-supporting change is needed.
+Take one phase from the `UI_PLAN.md` roadmap at a time. Keep changes inside the
+files that the phase lists, unless a small supporting change is needed. Follow
+the settled decisions in `UI_PLAN.md`. Do not add a domain plugin or a parallel
+graph executor.
 
 ## Code and documentation style
 
