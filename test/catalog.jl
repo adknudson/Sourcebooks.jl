@@ -10,6 +10,8 @@ end
 struct Plain
     value::Int
 end
+struct LateEditable end
+function editable_label end
 end
 
 Sourcebooks.has_visual_editor(::Type{CatalogFixtures.Editable}) = true
@@ -96,6 +98,43 @@ end
         @test index[:total].value_type === nothing
     end
 
+    @testset "successful cells list only bound names" begin
+        mktempdir() do root
+            s = new_project(root; name="ConditionalCatalog")
+            cell = Cell("if true; optional_value = 1; pi = 3; end\nempty_value = nothing")
+            add_cell!(s, cell)
+            add_cell!(s, Cell("if false; sqrt = 1; end"))
+            @test catalog_by_name(s)[:optional_value].value_type === Int
+            @test catalog_by_name(s)[:pi].value_type === Int
+            @test !haskey(catalog_by_name(s), :sqrt)
+
+            update_cell!(s, cell.id, "if false; optional_value = 1; pi = 3; end\nempty_value = nothing")
+
+            @test inspect(s, cell.id).status === :ok
+            index = catalog_by_name(s)
+            @test !haskey(index, :optional_value)
+            @test !haskey(index, :pi)
+            @test index[:empty_value].value_type === Nothing
+        end
+    end
+
+    @testset "imports and methods added by cells still appear" begin
+        mktempdir() do root
+            s = new_project(root; name="ImportedCatalog", imports=[
+                "import Main.CatalogFixtures: Editable, editable_label as label",
+            ])
+            imported = Cell("using TOML: parsefile\nif false; sqrt = 1; end")
+            extension = Cell("label(x::Editable) = string(x.value)")
+            add_cell!(s, imported)
+            add_cell!(s, extension)
+
+            index = catalog_by_name(s)
+            @test index[:parsefile].cell == imported.id
+            @test index[:label].cell == extension.id
+            @test !haskey(index, :sqrt)
+        end
+    end
+
     @testset "static layer errors appear with their status" begin
         s = open_project(CATALOG_EXAMPLE_ROOT)
         update_cell!(s, CATALOG_LEFT_SUM_ID, "left_sum = headline")
@@ -171,5 +210,18 @@ end
         @test index[:plain_value].value_type === CatalogFixtures.Plain
         @test !index[:plain_value].has_visual_editor
         @test Sourcebooks.has_visual_editor(CatalogFixtures.Plain) == false
+    end
+
+    @testset "a running caller sees newly registered editors" begin
+        mktempdir() do root
+            s = new_project(root; name="LateEditorCatalog",
+                imports=["import Main.CatalogFixtures"])
+            add_cell!(s, Cell("late_value = CatalogFixtures.LateEditable()"))
+            @test !only(catalog(s)).has_visual_editor
+
+            @eval Sourcebooks.has_visual_editor(::Type{CatalogFixtures.LateEditable}) = true
+
+            @test only(catalog(s)).has_visual_editor
+        end
     end
 end
