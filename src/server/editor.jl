@@ -1,0 +1,504 @@
+const MAX_PLAIN_OUTPUT_CHARS = 8_000
+
+const EDITOR_MESSAGE_TYPES = Set((
+    "subscribe",
+    "add_cell",
+    "update_cell",
+    "run_multiple_cells",
+    "delete_cell",
+    "move_cell",
+    "set_folded",
+    "set_disabled",
+    "add_sheet",
+    "delete_sheet",
+    "move_sheet",
+    "set_imports",
+))
+
+function truncate_text(text::AbstractString, limit::Int=MAX_PLAIN_OUTPUT_CHARS)
+    length(text) <= limit && return String(text)
+    return first(text, limit) * "\n… (truncated)"
+end
+
+"""
+    render_plain_output(value)
+
+Format one cell result as plain text for U02. Returns `nothing` for `nothing`
+results so empty or side-effect cells stay quiet. Truncates long text to keep
+the browser responsive.
+"""
+function render_plain_output(value)
+    value === nothing && return nothing
+    text = try
+        Base.invokelatest() do
+            io = IOBuffer()
+            ctx = IOContext(io, :limit => true, :compact => true, :displaysize => (24, 80))
+            show(ctx, MIME"text/plain"(), value)
+            return String(take!(io))
+        end
+    catch err
+        "Error showing value: " * sprint(showerror, err)
+    end
+    return Dict(
+        "mime" => "text/plain",
+        "body" => truncate_text(text),
+    )
+end
+
+function cell_error_payload(session::Session, cell::Cell, status::Symbol)
+    if haskey(session.diagnostics, cell.id)
+        err = session.diagnostics[cell.id]
+        message = try
+            Base.invokelatest(sprint, showerror, err)
+        catch
+            string(typeof(err))
+        end
+        return Dict(
+            "type" => string(nameof(typeof(err))),
+            "message" => truncate_text(message),
+        )
+    elseif status === :blocked
+        if session.import_error !== nothing
+            return Dict(
+                "type" => "ImportError",
+                "message" => "Blocked by module import error.",
+            )
+        end
+        return Dict(
+            "type" => "Blocked",
+            "message" => "Blocked by an upstream error.",
+        )
+    end
+    return nothing
+end
+
+function sheet_status(session::Session, sheet::SheetFile)
+    has_blocked = false
+    for cell in sheet.cells
+        status = get(session.statuses, cell.id, :error)
+        status === :error && return "error"
+        status === :blocked && (has_blocked = true)
+    end
+    return has_blocked ? "blocked" : "ok"
+end
+
+function ordered_sheets(session::Session)
+    by_name = sheet_by_name(session)
+    ordered = SheetFile[]
+    for name in session.project.sheet_order
+        sheet = get(by_name, name, nothing)
+        sheet === nothing || push!(ordered, sheet)
+    end
+    return ordered
+end
+
+function cell_state_payload(session::Session, cell::Cell)
+    status = get(session.statuses, cell.id, :error)
+    definitions = sorted_symbols(get(session.definitions, cell.id, Set{Symbol}()))
+    references = if haskey(session.topology.topology.nodes, cell)
+        sorted_symbols(session.topology.topology.nodes[cell].references)
+    else
+        Symbol[]
+    end
+    output = if status === :ok && haskey(session.outputs, cell.id)
+        render_plain_output(session.outputs[cell.id])
+    else
+        nothing
+    end
+    runtime_ns = haskey(session.runtimes, cell.id) ? round(Int64, session.runtimes[cell.id] * 1e9) : nothing
+
+    return Dict(
+        "id" => string(cell.id),
+        "sheet" => cell.sheet,
+        "layer" => string(cell.layer),
+        "code" => cell.code,
+        "folded" => cell.folded,
+        "disabled" => cell.disabled,
+        "status" => string(status),
+        "definitions" => [string(sym) for sym in definitions],
+        "references" => [string(sym) for sym in references],
+        "runtime_ns" => runtime_ns,
+        "output" => output,
+        "error" => cell_error_payload(session, cell, status),
+    )
+end
+
+function session_state_payload_unlocked(id::UUID, running::RunningSession)
+    session = running.session
+    import_error = if session.import_error === nothing
+        nothing
+    else
+        truncate_text(Base.invokelatest(sprint, showerror, session.import_error))
+    end
+    sheets = [
+        Dict(
+            "name" => sheet.name,
+            "kind" => string(sheet.kind),
+            "display_order" => [string(cell_id) for cell_id in sheet.display_order],
+            "status" => sheet_status(session, sheet),
+        )
+        for sheet in ordered_sheets(session)
+    ]
+    cells = Dict{String,Any}(
+        string(cell.id) => cell_state_payload(session, cell)
+        for cell in ordered_cells(session)
+    )
+    return Dict(
+        "id" => string(id),
+        "name" => session.project.name,
+        "root" => session.root,
+        "status" => string(project_status(session)),
+        "opened_at" => running.opened_at,
+        "last_saved" => running.last_saved,
+        "imports" => copy(session.project.imports),
+        "import_error" => import_error,
+        "sheet_order" => copy(session.project.sheet_order),
+        "include_order" => copy(session.project.includes),
+        "sheets" => sheets,
+        "cells" => cells,
+        "stats" => Dict(
+            "cells_analyzed" => session.stats.cells_analyzed,
+            "cells_evaluated" => session.stats.cells_evaluated,
+            "topology_time" => session.stats.topology_time,
+            "evaluation_time" => session.stats.evaluation_time,
+        ),
+    )
+end
+
+"""
+    session_state_payload(id, running)
+
+Build a full serializable snapshot of one live session for the editor UI.
+"""
+function session_state_payload(id::UUID, running::RunningSession)
+    return lock(running.lock) do
+        return session_state_payload_unlocked(id, running)
+    end
+end
+
+function parse_uuid_value(raw, label::AbstractString)
+    raw isa AbstractString || throw(ArgumentError("Invalid $label."))
+    try
+        return UUID(String(raw))
+    catch
+        throw(ArgumentError("Invalid $label."))
+    end
+end
+
+function optional_string_field(payload::AbstractDict, key::AbstractString)
+    haskey(payload, key) || return nothing
+    value = payload[key]
+    value === nothing && return nothing
+    value isa AbstractString || throw(ArgumentError("The field $(repr(key)) must be a string."))
+    return String(value)
+end
+
+function optional_bool_field(payload::AbstractDict, key::AbstractString)
+    haskey(payload, key) || return nothing
+    value = payload[key]
+    value === nothing && return nothing
+    value isa Bool || throw(ArgumentError("The field $(repr(key)) must be a boolean."))
+    return value
+end
+
+function optional_int_field(payload::AbstractDict, key::AbstractString)
+    haskey(payload, key) || return nothing
+    value = payload[key]
+    value === nothing && return nothing
+    (value isa Integer && !(value isa Bool)) || throw(ArgumentError("The field $(repr(key)) must be an integer."))
+    return Int(value)
+end
+
+function required_bool_field(payload::AbstractDict, key::AbstractString)
+    value = optional_bool_field(payload, key)
+    value === nothing && throw(ArgumentError("Missing boolean field $(repr(key))."))
+    return value
+end
+
+function required_int_field(payload::AbstractDict, key::AbstractString)
+    value = optional_int_field(payload, key)
+    value === nothing && throw(ArgumentError("Missing integer field $(repr(key))."))
+    return value
+end
+
+function resolve_session_id(client::ClientConnection, data::AbstractDict)
+    if haskey(data, "session_id") && data["session_id"] !== nothing
+        return parse_uuid_value(data["session_id"], "session id")
+    end
+    client.session_id === nothing && throw(ArgumentError("No session is selected for this connection."))
+    return client.session_id
+end
+
+function update_multiple_cells!(session::Session, updates)
+    updates isa AbstractVector || throw(ArgumentError("The field \"updates\" must be a list."))
+    isempty(updates) && return session
+
+    replacements = Dict{UUID,Cell}()
+    seeds = Set{UUID}()
+    for item in updates
+        item isa AbstractDict || throw(ArgumentError("Each cell update must be a map."))
+        id = parse_uuid_value(get(item, "cell_id", nothing), "cell id")
+        code = optional_string_field(item, "code")
+        code === nothing && throw(ArgumentError("Missing text field \"code\"."))
+        existing = get(replacements, id) do
+            get_cell(session, id)
+        end
+        replacements[id] = copy_cell(existing; code=code)
+        existing.disabled || push!(seeds, id)
+    end
+
+    sheets = SheetFile[
+        SheetFile(file.name; version=file.version, kind=file.kind,
+            cells=Cell[get(replacements, cell.id, cell) for cell in file.cells],
+            display_order=copy(file.display_order))
+        for file in session.sheets
+    ]
+    return apply_change!(session; sheets=sheets, seeds=seeds)
+end
+
+"""
+    mutate_session!(f, state, id; sender_id=nothing)
+
+Run `f(session)` under the session lock, auto-save the project files, and
+broadcast the updated snapshot to other clients watching the same session.
+"""
+function mutate_session!(f::Function, state::ServerState, id::UUID;
+    sender_id::Union{Nothing,UUID}=nothing,
+)
+    running = get_running_session(state, id)
+    running === nothing && throw(KeyError(id))
+
+    snapshot, extra = lock(running.lock) do
+        extra_value = f(running.session)
+        save_project(running.session)
+        running.last_saved = timestamp()
+        return session_state_payload_unlocked(id, running), extra_value
+    end
+
+    broadcast_session!(state, id, snapshot; exclude_client=sender_id)
+    broadcast_home!(state)
+    return snapshot, extra
+end
+
+function with_request_id(payload::Dict{String,Any}, request_id)
+    request_id === nothing || (payload["request_id"] = request_id)
+    return payload
+end
+
+function editor_error_message(err, request_id)
+    if err isa SheetCycleError
+        return with_request_id(Dict{String,Any}(
+            "type" => "error",
+            "code" => "sheet_cycle",
+            "message" => sprint(showerror, err),
+            "sheets" => copy(err.sheets),
+            "symbols" => [string(sym) for sym in err.symbols],
+            "cells" => [string(cell.id) for cell in err.cells],
+        ), request_id)
+    elseif err isa KeyError
+        return with_request_id(Dict{String,Any}(
+            "type" => "error",
+            "code" => "not_found",
+            "message" => "Requested session or cell was not found.",
+        ), request_id)
+    elseif err isa ArgumentError
+        return with_request_id(Dict{String,Any}(
+            "type" => "error",
+            "code" => "invalid_argument",
+            "message" => err.msg,
+        ), request_id)
+    end
+    @error "Editor WebSocket action failed." exception=(err, catch_backtrace())
+    return with_request_id(Dict{String,Any}(
+        "type" => "error",
+        "code" => "internal",
+        "message" => "Action failed.",
+    ), request_id)
+end
+
+function execute_editor_action(state::ServerState, client::ClientConnection, kind::String, data::AbstractDict, request_id)
+    if kind == "subscribe"
+        session_id = parse_uuid_value(get(data, "session_id", nothing), "session id")
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        set_client_session!(state, client, session_id)
+        return with_request_id(Dict{String,Any}(
+            "type" => "session",
+            "session" => session_state_payload(session_id, running),
+        ), request_id)
+    end
+
+    session_id = resolve_session_id(client, data)
+
+    if kind == "add_cell"
+        sheet = required_string(data, "sheet")
+        code = something(optional_string_field(data, "code"), "")
+        layer = optional_string_field(data, "layer")
+        folded = something(optional_bool_field(data, "folded"), false)
+        index = optional_int_field(data, "index")
+        cell_id = haskey(data, "cell_id") && data["cell_id"] !== nothing ?
+            parse_uuid_value(data["cell_id"], "cell id") : uuid4()
+
+        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+            add_cell!(session, sheet, code; id=cell_id, layer=layer, folded=folded, index=index)
+            return cell_id
+        end
+        return with_request_id(Dict{String,Any}(
+            "type" => "ack",
+            "cell_id" => string(cell_id),
+            "session" => snapshot,
+        ), request_id)
+    elseif kind == "update_cell"
+        cell_id = parse_uuid_value(get(data, "cell_id", nothing), "cell id")
+        code = optional_string_field(data, "code")
+        layer = optional_string_field(data, "layer")
+        folded = optional_bool_field(data, "folded")
+        disabled = optional_bool_field(data, "disabled")
+        sheet = optional_string_field(data, "sheet")
+        force_run = something(optional_bool_field(data, "force_run"), false)
+
+        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+            existing = get_cell(session, cell_id)
+            unchanged_code = code === nothing || code == existing.code
+            unchanged_other = layer === nothing && folded === nothing && disabled === nothing && sheet === nothing
+            if force_run && unchanged_code && unchanged_other && !existing.disabled
+                apply_change!(session; seeds=Set{UUID}((cell_id,)))
+            else
+                update_cell!(session, cell_id;
+                    code=code,
+                    layer=layer,
+                    folded=folded,
+                    disabled=disabled,
+                    sheet=sheet,
+                )
+            end
+            return nothing
+        end
+        return with_request_id(Dict{String,Any}(
+            "type" => "ack",
+            "session" => snapshot,
+        ), request_id)
+    elseif kind == "run_multiple_cells"
+        updates = get(data, "updates", nothing)
+        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+            update_multiple_cells!(session, updates)
+            return nothing
+        end
+        return with_request_id(Dict{String,Any}(
+            "type" => "ack",
+            "session" => snapshot,
+        ), request_id)
+    elseif kind == "delete_cell"
+        cell_id = parse_uuid_value(get(data, "cell_id", nothing), "cell id")
+        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+            delete_cell!(session, cell_id)
+            return nothing
+        end
+        return with_request_id(Dict{String,Any}(
+            "type" => "ack",
+            "session" => snapshot,
+        ), request_id)
+    elseif kind == "move_cell"
+        cell_id = parse_uuid_value(get(data, "cell_id", nothing), "cell id")
+        index = required_int_field(data, "index")
+        sheet = optional_string_field(data, "sheet")
+        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+            move_cell!(session, cell_id, index; sheet=sheet)
+            return nothing
+        end
+        return with_request_id(Dict{String,Any}(
+            "type" => "ack",
+            "session" => snapshot,
+        ), request_id)
+    elseif kind == "set_folded"
+        cell_id = parse_uuid_value(get(data, "cell_id", nothing), "cell id")
+        folded = required_bool_field(data, "folded")
+        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+            set_folded!(session, cell_id, folded)
+            return nothing
+        end
+        return with_request_id(Dict{String,Any}(
+            "type" => "ack",
+            "session" => snapshot,
+        ), request_id)
+    elseif kind == "set_disabled"
+        cell_id = parse_uuid_value(get(data, "cell_id", nothing), "cell id")
+        disabled = required_bool_field(data, "disabled")
+        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+            set_disabled!(session, cell_id, disabled)
+            return nothing
+        end
+        return with_request_id(Dict{String,Any}(
+            "type" => "ack",
+            "session" => snapshot,
+        ), request_id)
+    elseif kind == "add_sheet"
+        raw_name = required_string(data, "name")
+        sheet_name = normalize_sheet_name(strip(raw_name))
+        raw_kind = something(optional_string_field(data, "kind"), "calculation")
+        index = optional_int_field(data, "index")
+        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+            add_sheet!(session, sheet_name; kind=Symbol(raw_kind), index=index)
+            return sheet_name
+        end
+        return with_request_id(Dict{String,Any}(
+            "type" => "ack",
+            "sheet" => sheet_name,
+            "session" => snapshot,
+        ), request_id)
+    elseif kind == "delete_sheet"
+        name = required_string(data, "name")
+        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+            delete_sheet!(session, name)
+            return nothing
+        end
+        return with_request_id(Dict{String,Any}(
+            "type" => "ack",
+            "session" => snapshot,
+        ), request_id)
+    elseif kind == "move_sheet"
+        name = required_string(data, "name")
+        index = required_int_field(data, "index")
+        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+            move_sheet!(session, name, index)
+            return nothing
+        end
+        return with_request_id(Dict{String,Any}(
+            "type" => "ack",
+            "session" => snapshot,
+        ), request_id)
+    elseif kind == "set_imports"
+        raw_imports = get(data, "imports", nothing)
+        raw_imports isa AbstractVector || throw(ArgumentError("The field \"imports\" must be a list."))
+        lines = String[]
+        for item in raw_imports
+            item isa AbstractString || throw(ArgumentError("Each import line must be a string."))
+            trimmed = strip(String(item))
+            isempty(trimmed) || push!(lines, trimmed)
+        end
+        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+            set_imports!(session, lines)
+            return nothing
+        end
+        return with_request_id(Dict{String,Any}(
+            "type" => "ack",
+            "session" => snapshot,
+        ), request_id)
+    end
+
+    throw(ArgumentError("Unknown editor action $(repr(kind))."))
+end
+
+function handle_editor_message!(state::ServerState, client::ClientConnection, data::AbstractDict)
+    kind = get(data, "type", "")
+    (kind isa AbstractString && kind in EDITOR_MESSAGE_TYPES) || return (false, true)
+
+    request_id = get(data, "request_id", nothing)
+    reply = try
+        execute_editor_action(state, client, String(kind), data, request_id)
+    catch err
+        err isa InterruptException && rethrow()
+        editor_error_message(err, request_id)
+    end
+    return (true, send_ws_msgpack(client, reply))
+end

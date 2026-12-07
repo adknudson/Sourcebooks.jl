@@ -1,23 +1,31 @@
 """
     RunningSession
 
-A live `Session` and the time the launcher opened it.
+A live `Session`, when the launcher opened it, when it last saved, and a lock
+that serializes edits and snapshots for this session.
 """
-struct RunningSession
-    session::Session
-    opened_at::String
+mutable struct RunningSession
+    const session::Session
+    const opened_at::String
+    last_saved::String
+    const lock::ReentrantLock
 end
+
+RunningSession(session::Session, opened_at::String) =
+    RunningSession(session, opened_at, opened_at, ReentrantLock())
 
 """
     ClientConnection
 
 One connected WebSocket client. `send_lock` serializes writes so concurrent
-updates never interleave frames on the same socket.
+updates never interleave frames on the same socket. `session_id` tracks the
+session that this socket watches, if any.
 """
-struct ClientConnection
-    id::UUID
-    ws::Any
-    send_lock::ReentrantLock
+mutable struct ClientConnection
+    const id::UUID
+    const ws::Any
+    const send_lock::ReentrantLock
+    session_id::Union{Nothing,UUID}
 end
 
 """
@@ -150,10 +158,17 @@ function stop_server!(state::ServerState)
     return state
 end
 
-function register_client!(state::ServerState, ws)
-    client = ClientConnection(uuid4(), ws, ReentrantLock())
+function register_client!(state::ServerState, ws; session_id::Union{Nothing,UUID}=nothing)
+    client = ClientConnection(uuid4(), ws, ReentrantLock(), session_id)
     lock(state.lock) do
         state.clients[client.id] = client
+    end
+    return client
+end
+
+function set_client_session!(state::ServerState, client::ClientConnection, session_id::Union{Nothing,UUID})
+    lock(state.lock) do
+        client.session_id = session_id
     end
     return client
 end
@@ -163,6 +178,12 @@ function unregister_client!(state::ServerState, id::UUID)
         delete!(state.clients, id)
     end
     return nothing
+end
+
+function get_running_session(state::ServerState, id::UUID)
+    return lock(state.lock) do
+        get(state.sessions, id, nothing)
+    end
 end
 
 function send_ws_msgpack(client::ClientConnection, payload)
@@ -179,13 +200,8 @@ function send_ws_msgpack(client::ClientConnection, payload)
     end
 end
 
-function broadcast_home!(state::ServerState)
-    clients = lock(state.lock) do
-        collect(values(state.clients))
-    end
+function broadcast_clients!(state::ServerState, clients::Vector{ClientConnection}, message)
     isempty(clients) && return nothing
-
-    message = Dict("type" => "home", "home" => home_payload(state))
     disconnected = UUID[]
     for client in clients
         send_ws_msgpack(client, message) || push!(disconnected, client.id)
@@ -198,6 +214,45 @@ function broadcast_home!(state::ServerState)
         end
     end
     return nothing
+end
+
+function broadcast_home!(state::ServerState)
+    clients = lock(state.lock) do
+        collect(values(state.clients))
+    end
+    isempty(clients) && return nothing
+    return broadcast_clients!(state, clients, Dict("type" => "home", "home" => home_payload(state)))
+end
+
+function broadcast_session!(state::ServerState, session_id::UUID, payload;
+    exclude_client::Union{Nothing,UUID}=nothing,
+)
+    clients = lock(state.lock) do
+        ClientConnection[
+            client for client in values(state.clients)
+            if client.session_id == session_id && client.id != exclude_client
+        ]
+    end
+    isempty(clients) && return nothing
+    return broadcast_clients!(state, clients, Dict("type" => "session", "session" => payload))
+end
+
+function broadcast_session_closed!(state::ServerState, session_id::UUID)
+    clients = lock(state.lock) do
+        matched = ClientConnection[]
+        for client in values(state.clients)
+            if client.session_id == session_id
+                client.session_id = nothing
+                push!(matched, client)
+            end
+        end
+        return matched
+    end
+    isempty(clients) && return nothing
+    return broadcast_clients!(state, clients, Dict(
+        "type" => "session_closed",
+        "session_id" => string(session_id),
+    ))
 end
 
 """
@@ -214,16 +269,19 @@ function server_url(state::ServerState; token::Bool=true)
 end
 
 function session_payload(id::UUID, running::RunningSession)
-    session = running.session
-    return Dict(
-        "id" => string(id),
-        "name" => session.project.name,
-        "root" => session.root,
-        "status" => string(project_status(session)),
-        "opened_at" => running.opened_at,
-        "cells" => length(session.cells),
-        "sheets" => length(session.sheets),
-    )
+    return lock(running.lock) do
+        session = running.session
+        return Dict(
+            "id" => string(id),
+            "name" => session.project.name,
+            "root" => session.root,
+            "status" => string(project_status(session)),
+            "opened_at" => running.opened_at,
+            "last_saved" => running.last_saved,
+            "cells" => length(session.cells),
+            "sheets" => length(session.sheets),
+        )
+    end
 end
 
 function sorted_sessions(state::ServerState)
@@ -233,9 +291,11 @@ function sorted_sessions(state::ServerState)
 end
 
 function sessions_payload(state::ServerState)
-    return lock(state.lock) do
-        [session_payload(id, running) for (id, running) in sorted_sessions(state)]
+    # Snapshot session handles before acquiring per-session locks to prevent lock inversion.
+    entries = lock(state.lock) do
+        sorted_sessions(state)
     end
+    return [session_payload(id, running) for (id, running) in entries]
 end
 
 """
@@ -334,7 +394,10 @@ function close_session!(state::ServerState, id::UUID)
         delete!(state.sessions, id)
         return true
     end
-    removed && broadcast_home!(state)
+    if removed
+        broadcast_session_closed!(state, id)
+        broadcast_home!(state)
+    end
     return removed
 end
 

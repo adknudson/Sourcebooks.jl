@@ -212,6 +212,24 @@ end
             @test response.status == 200
             @test occursin("text/css", HTTP.header(response, "Content-Type"))
 
+            for (asset, mime) in [
+                ("editor.js", "text/javascript"),
+                ("editor.css", "text/css"),
+                ("fonts/juliamono.css", "text/css"),
+                ("imports/CodemirrorPlutoSetup.js", "text/javascript"),
+                ("common/Connection.js", "text/javascript"),
+                ("common/TimeFormat.js", "text/javascript"),
+                ("components/CellInput.js", "text/javascript"),
+                ("components/RunArea.js", "text/javascript"),
+                ("components/Cell.js", "text/javascript"),
+                ("components/SheetTabs.js", "text/javascript"),
+                ("components/ImportsDrawer.js", "text/javascript"),
+            ]
+                asset_resp = server_get(base * "/assets/" * asset)
+                @test asset_resp.status == 200
+                @test occursin(mime, HTTP.header(asset_resp, "Content-Type"))
+            end
+
             response = server_get(base * "/assets/missing.js")
             @test response.status == 404
 
@@ -372,6 +390,283 @@ end
             bad_url = "ws://127.0.0.1:$(state.port)/ws?token=wrong"
             @test_throws Exception HTTP.WebSockets.open(bad_url) do ws
                 HTTP.WebSockets.receive(ws)
+            end
+        end
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
+function ws_receive_until(ws, predicate; limit::Int=20)
+    for _ in 1:limit
+        message = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+        predicate(message) && return message
+    end
+    error("Did not receive matching WebSocket message within $limit frames.")
+end
+
+function ws_send_action(ws, type::AbstractString, payload::AbstractDict=Dict{String,Any}();
+    request_id::String=string(uuid4()),
+    session_id::Union{Nothing,AbstractString}=nothing,
+)
+    message = Dict{String,Any}("type" => String(type), "request_id" => request_id)
+    session_id === nothing || (message["session_id"] = String(session_id))
+    for (k, v) in payload
+        message[String(k)] = v
+    end
+    HTTP.WebSockets.send(ws, Sourcebooks.pack_msgpack(message))
+    return ws_receive_until(ws, msg -> get(msg, "request_id", nothing) == request_id)
+end
+
+@testset "editor routes and websocket actions" begin
+    state, _ = start_test_server()
+    base = "http://127.0.0.1:$(state.port)"
+    ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
+    try
+        root = copy_server_example()
+        open_resp = server_post(base * "/api/open", SERVER_TOKEN, Dict("path" => root))
+        @test open_resp.status == 200
+        session_id = String(response_msgpack(open_resp)["session"]["id"])
+
+        @testset "editor html and session snapshot routes" begin
+            unauth = HTTP.get("$base/edit?id=$session_id"; cookies=false, status_exception=false)
+            @test unauth.status == 403
+
+            page = server_get("$base/edit?id=$session_id&token=$SERVER_TOKEN"; headers=Pair{String,String}[])
+            @test page.status == 200
+            @test occursin("text/html", HTTP.header(page, "Content-Type"))
+            @test occursin("/assets/editor.js", response_text(page))
+            @test !occursin(SERVER_TOKEN, response_text(page))
+            @test occursin("sourcebooks_token=$SERVER_TOKEN", HTTP.header(page, "Set-Cookie"))
+
+            snap_resp = server_get("$base/api/sessions/$session_id")
+            @test snap_resp.status == 200
+            @test HTTP.header(snap_resp, "Content-Type") == "application/msgpack"
+            snap = response_msgpack(snap_resp)
+            @test snap["id"] == session_id
+            @test snap["name"] == "ReactiveProject"
+            @test snap["status"] == "ready"
+            @test snap["imports"] == ["using TOML"]
+            @test snap["import_error"] === nothing
+            @test snap["sheet_order"] == ["summary.jl", "inputs.jl", "calculations.jl"]
+            @test [s["kind"] for s in snap["sheets"]] == ["summary", "calculation", "calculation"]
+            @test all(s -> s["status"] == "ok", snap["sheets"])
+            @test length(snap["cells"]) == 9
+
+            weight_cell = snap["cells"]["10000000-0000-4000-8000-000000000003"]
+            @test weight_cell["code"] == "weight = 1"
+            @test weight_cell["layer"] == "define"
+            @test weight_cell["status"] == "ok"
+            @test weight_cell["folded"] === false
+            @test weight_cell["disabled"] === false
+            @test weight_cell["output"]["mime"] == "text/plain"
+            @test weight_cell["output"]["body"] == "1"
+            @test weight_cell["runtime_ns"] isa Integer
+
+            @test server_get("$base/api/sessions/not-a-uuid").status == 400
+            @test server_get("$base/api/sessions/$(uuid4())").status == 404
+        end
+
+        @testset "websocket subscribe, cell edits, auto-save, sheets, and imports" begin
+            ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$session_id"
+            HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+                hello = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+                @test hello["type"] == "hello"
+
+                initial = ws_receive_until(ws, msg -> msg["type"] == "session")
+                @test initial["session"]["id"] == session_id
+                @test initial["session"]["status"] == "ready"
+
+                # Update a cell and confirm reactive recomputation and auto-save on disk.
+                ack = ws_send_action(ws, "update_cell", Dict(
+                    "cell_id" => "10000000-0000-4000-8000-000000000003",
+                    "code" => "weight = 2",
+                    "force_run" => true,
+                ))
+                @test ack["type"] == "ack"
+                @test ack["session"]["cells"]["20000000-0000-4000-8000-000000000004"]["output"]["body"] == "22"
+                @test ack["session"]["stats"]["cells_evaluated"] == 5
+
+                reloaded = open_project(root)
+                @test value(reloaded, :total) == 22
+
+                # Force-running an unchanged cell still evaluates it (Shift+Enter parity).
+                rerun = ws_send_action(ws, "update_cell", Dict(
+                    "cell_id" => "10000000-0000-4000-8000-000000000003",
+                    "code" => "weight = 2",
+                    "force_run" => true,
+                ))
+                @test rerun["type"] == "ack"
+                @test rerun["session"]["stats"]["cells_evaluated"] >= 1
+
+                # Add a cell, change its layer, fold it, disable it, move it, then delete it.
+                added = ws_send_action(ws, "add_cell", Dict(
+                    "sheet" => "calculations.jl",
+                    "code" => "doubled = total * 2",
+                    "layer" => "transform",
+                    "index" => 1,
+                ))
+                @test added["type"] == "ack"
+                new_id = String(added["cell_id"])
+                @test added["session"]["cells"][new_id]["output"]["body"] == "44"
+                calc_sheet = only(filter(s -> s["name"] == "calculations.jl", added["session"]["sheets"]))
+                @test first(calc_sheet["display_order"]) == new_id
+
+                # Layer switch on calculation sheet succeeds; summary layer on calculation sheet fails.
+                re_layered = ws_send_action(ws, "update_cell", Dict(
+                    "cell_id" => new_id,
+                    "layer" => "define",
+                ))
+                @test re_layered["type"] == "ack"
+                @test re_layered["session"]["cells"][new_id]["layer"] == "define"
+
+                bad_layer = ws_send_action(ws, "update_cell", Dict(
+                    "cell_id" => new_id,
+                    "layer" => "summary",
+                ))
+                @test bad_layer["type"] == "error"
+                @test bad_layer["code"] == "invalid_argument"
+
+                # Folding runs no code and persists in the cell order footer.
+                folded = ws_send_action(ws, "set_folded", Dict("cell_id" => new_id, "folded" => true))
+                @test folded["type"] == "ack"
+                @test folded["session"]["cells"][new_id]["folded"] === true
+                @test folded["session"]["stats"]["cells_evaluated"] == 0
+                @test occursin("# ╟─$new_id", read(joinpath(root, "src", "calculations.jl"), String))
+
+                # Disabling comments the cell out on disk.
+                disabled = ws_send_action(ws, "set_disabled", Dict("cell_id" => new_id, "disabled" => true))
+                @test disabled["type"] == "ack"
+                @test disabled["session"]["cells"][new_id]["disabled"] === true
+                @test disabled["session"]["cells"][new_id]["status"] == "disabled"
+                @test occursin("#=╠═╡", read(joinpath(root, "src", "calculations.jl"), String))
+
+                enabled = ws_send_action(ws, "set_disabled", Dict("cell_id" => new_id, "disabled" => false))
+                @test enabled["type"] == "ack"
+                @test enabled["session"]["cells"][new_id]["status"] == "ok"
+
+                # Reordering within a sheet runs no cells and persists display order.
+                moved = ws_send_action(ws, "move_cell", Dict("cell_id" => new_id, "index" => 2))
+                @test moved["type"] == "ack"
+                calc_sheet = only(filter(s -> s["name"] == "calculations.jl", moved["session"]["sheets"]))
+                @test calc_sheet["display_order"][2] == new_id
+                @test moved["session"]["stats"]["cells_evaluated"] == 0
+
+                # Run multiple cells in one pass.
+                multi = ws_send_action(ws, "run_multiple_cells", Dict(
+                    "updates" => [
+                        Dict("cell_id" => "10000000-0000-4000-8000-000000000003", "code" => "weight = 3"),
+                        Dict("cell_id" => new_id, "code" => "doubled = total * 10"),
+                    ],
+                ))
+                @test multi["type"] == "ack"
+                @test multi["session"]["cells"]["20000000-0000-4000-8000-000000000004"]["output"]["body"] == "27"
+                @test multi["session"]["cells"][new_id]["output"]["body"] == "270"
+
+                # Delete the added cell.
+                deleted = ws_send_action(ws, "delete_cell", Dict("cell_id" => new_id))
+                @test deleted["type"] == "ack"
+                @test !haskey(deleted["session"]["cells"], new_id)
+
+                # Add Calculation Sheet and Add Summary Sheet, reorder, then delete.
+                add_calc = ws_send_action(ws, "add_sheet", Dict("name" => "notes", "kind" => "calculation"))
+                @test add_calc["type"] == "ack"
+                @test add_calc["sheet"] == "notes.jl"
+                @test "notes.jl" in add_calc["session"]["sheet_order"]
+                @test isfile(joinpath(root, "src", "notes.jl"))
+
+                add_sum = ws_send_action(ws, "add_sheet", Dict("name" => "report", "kind" => "summary"))
+                @test add_sum["type"] == "ack"
+                @test add_sum["sheet"] == "report.jl"
+                @test Sourcebooks.read_sheet_file(joinpath(root, "src", "report.jl")).kind === :summary
+
+                # Adding a cell to a summary sheet defaults to summary layer and rejects define.
+                sum_cell = ws_send_action(ws, "add_cell", Dict("sheet" => "report.jl", "code" => "report_total = total"))
+                @test sum_cell["type"] == "ack"
+                @test sum_cell["session"]["cells"][String(sum_cell["cell_id"])]["layer"] == "summary"
+
+                bad_sum = ws_send_action(ws, "add_cell", Dict("sheet" => "report.jl", "code" => "k = 1", "layer" => "define"))
+                @test bad_sum["type"] == "error"
+
+                # Move sheet without running code.
+                moved_sheet = ws_send_action(ws, "move_sheet", Dict("name" => "report.jl", "index" => 1))
+                @test moved_sheet["type"] == "ack"
+                @test first(moved_sheet["session"]["sheet_order"]) == "report.jl"
+                @test moved_sheet["session"]["stats"]["cells_evaluated"] == 0
+
+                # SheetCycleError rejects the edit, preserves valid state, and returns cycle metadata.
+                cycle_src = ws_send_action(ws, "add_cell", Dict(
+                    "sheet" => "notes.jl",
+                    "code" => "from_notes = total + 1",
+                ))
+                @test cycle_src["type"] == "ack"
+                cycle_err = ws_send_action(ws, "add_cell", Dict(
+                    "sheet" => "inputs.jl",
+                    "code" => "loop_back = from_notes + 1",
+                ))
+                @test cycle_err["type"] == "error"
+                @test cycle_err["code"] == "sheet_cycle"
+                @test "inputs.jl" in cycle_err["sheets"]
+                @test "notes.jl" in cycle_err["sheets"]
+
+                # Delete added sheets.
+                del_notes = ws_send_action(ws, "delete_sheet", Dict("name" => "notes.jl"))
+                @test del_notes["type"] == "ack"
+                @test !("notes.jl" in del_notes["session"]["sheet_order"])
+
+                del_report = ws_send_action(ws, "delete_sheet", Dict("name" => "report.jl"))
+                @test del_report["type"] == "ack"
+                @test !("report.jl" in del_report["session"]["sheet_order"])
+
+                # Module imports drawer updates imports and validates syntax.
+                bad_imp = ws_send_action(ws, "set_imports", Dict("imports" => ["x = 1"]))
+                @test bad_imp["type"] == "error"
+                @test bad_imp["code"] == "invalid_argument"
+
+                good_imp = ws_send_action(ws, "set_imports", Dict("imports" => ["using TOML", "using UUIDs"]))
+                @test good_imp["type"] == "ack"
+                @test good_imp["session"]["imports"] == ["using TOML", "using UUIDs"]
+                @test good_imp["session"]["import_error"] === nothing
+                @test occursin("using UUIDs", read(joinpath(root, "src", "ReactiveProject.jl"), String))
+
+                broken_imp = ws_send_action(ws, "set_imports", Dict("imports" => ["using NonExistentPkgSourcebooksTest"]))
+                @test broken_imp["type"] == "ack"
+                @test broken_imp["session"]["status"] == "invalid"
+                @test broken_imp["session"]["import_error"] isa String
+
+                fixed_imp = ws_send_action(ws, "set_imports", Dict("imports" => ["using TOML"]))
+                @test fixed_imp["type"] == "ack"
+                @test fixed_imp["session"]["status"] == "ready"
+                @test fixed_imp["session"]["import_error"] === nothing
+            end
+        end
+
+        @testset "session broadcast and shutdown notification" begin
+            ws_url = "ws://127.0.0.1:$(state.port)/ws"
+            HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws1
+                Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws1))
+                sub1 = ws_send_action(ws1, "subscribe", Dict("session_id" => session_id))
+                @test sub1["type"] == "session"
+
+                HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws2
+                    Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws2))
+                    sub2 = ws_send_action(ws2, "subscribe", Dict("session_id" => session_id))
+                    @test sub2["type"] == "session"
+
+                    ack = ws_send_action(ws1, "set_folded", Dict(
+                        "cell_id" => "10000000-0000-4000-8000-000000000003",
+                        "folded" => true,
+                    ))
+                    @test ack["type"] == "ack"
+
+                    pushed = ws_receive_until(ws2, msg -> msg["type"] == "session")
+                    @test pushed["session"]["cells"]["10000000-0000-4000-8000-000000000003"]["folded"] === true
+
+                    close_resp = server_post(base * "/api/sessions/$session_id/close", SERVER_TOKEN)
+                    @test close_resp.status == 200
+                    closed_msg = ws_receive_until(ws2, msg -> msg["type"] == "session_closed")
+                    @test closed_msg["session_id"] == session_id
+                end
             end
         end
     finally
