@@ -31,32 +31,39 @@ end
 @testset "package parity" begin
     @testset "saved files load in plain Julia after tab and cell moves" begin
         root = copy_example_project()
+        entry = joinpath(root, "src", "ReactiveProject.jl")
+        project = Sourcebooks.read_project_file(entry)
+        Sourcebooks.write_project_file(entry, Sourcebooks.project_with(project;
+            includes=reverse(project.includes)))
+        calculations_path = joinpath(root, "src", "calculations.jl")
+        calculations = Sourcebooks.read_sheet_file(calculations_path)
+        pushfirst!(calculations.cells, pop!(calculations.cells))
+        Sourcebooks.write_sheet_file(calculations_path, calculations)
         s = open_project(root)
 
         move_sheet!(s, "inputs.jl", 1)
-        move_cell!(s, PARITY_TOTAL_ID, 1)
-        move_cell!(s, PARITY_HEADLINE_ID, 1)
+        move_cell!(s, PARITY_TOTAL_ID, 2)
+        move_cell!(s, PARITY_HEADLINE_ID, 2)
 
         tabs = inspect(s).sheets
         @test tabs == ["inputs.jl", "summary.jl", "calculations.jl"]
         @test save_project(s) === s
         @test inspect(s).stats.cells_evaluated == 0
 
-        entry = joinpath(root, "src", "ReactiveProject.jl")
         saved = Sourcebooks.read_project_file(entry)
         @test saved.includes == ["inputs.jl", "calculations.jl", "summary.jl"]
         @test saved.sheet_order == tabs
 
-        calculations = Sourcebooks.read_sheet_file(joinpath(root, "src", "calculations.jl"))
-        @test [cell.id for cell in calculations.cells] == [
-            PARITY_HELPER_ID, PARITY_LEFT_SUM_ID, PARITY_RIGHT_SUM_ID, PARITY_TOTAL_ID,
-        ]
+        calculations = Sourcebooks.read_sheet_file(calculations_path)
+        ranks = Dict(cell.id => rank for (rank, cell) in enumerate(calculations.cells))
+        @test ranks[PARITY_HELPER_ID] < ranks[PARITY_LEFT_SUM_ID] < ranks[PARITY_TOTAL_ID]
+        @test ranks[PARITY_RIGHT_SUM_ID] < ranks[PARITY_TOTAL_ID]
         @test calculations.display_order == [
-            PARITY_TOTAL_ID, PARITY_LEFT_SUM_ID, PARITY_RIGHT_SUM_ID, PARITY_HELPER_ID,
+            PARITY_LEFT_SUM_ID, PARITY_TOTAL_ID, PARITY_RIGHT_SUM_ID, PARITY_HELPER_ID,
         ]
 
         summary = Sourcebooks.read_sheet_file(joinpath(root, "src", "summary.jl"))
-        @test summary.display_order == [PARITY_HEADLINE_ID, PARITY_TABLE_ID]
+        @test summary.display_order == [PARITY_TABLE_ID, PARITY_HEADLINE_ID]
 
         plain = Base.include(Module(:PlainParity), entry)
         for (name, _) in inspect(s).symbols
@@ -92,16 +99,19 @@ end
         hidden = Cell("hidden_value = 1"; disabled=true)
         present = Cell("present_value = 3"; layer=:present)
         forbidden = Cell("forbidden_value = present_value"; layer=:define)
+        blocked = Cell("blocked_value = forbidden_value")
         add_cell!(s, "main.jl", good)
         add_cell!(s, "main.jl", hidden)
         add_cell!(s, "main.jl", present)
         add_cell!(s, "main.jl", forbidden)
+        add_cell!(s, "main.jl", blocked)
         @test inspect(s, forbidden.id).status === :error
+        @test inspect(s, blocked.id).status === :blocked
         @test inspect(s, hidden.id).status === :disabled
 
         save_project(s)
         text = read(joinpath(root, "src", "main.jl"), String)
-        @test count("#=╠═╡", text) == 2
+        @test count("#=╠═╡", text) == 3
 
         entry = joinpath(root, "src", "ParityPartial.jl")
         plain = Base.include(Module(:PlainPartial), entry)
@@ -109,11 +119,75 @@ end
         @test plain_value(plain, :present_value) == 3
         @test !isdefined(plain, :hidden_value)
         @test !isdefined(plain, :forbidden_value)
+        @test !isdefined(plain, :blocked_value)
 
         reopened = open_project(root)
         @test inspect(reopened, good.id).status === :ok
         @test inspect(reopened, hidden.id).status === :disabled
         @test inspect(reopened, forbidden.id).status === :error
         @test inspect(reopened, forbidden.id).error isa Sourcebooks.LayerError
+        @test inspect(reopened, blocked.id).status === :blocked
+    end
+
+    @testset "a blocked destination preserves the previously saved project" begin
+        mktempdir() do root
+            original = Cell("saved_value = 1")
+            sheet = Sourcebooks.SheetFile("main.jl"; cells=[original])
+            s = new_project(root; name="ParityRetry", sheets=[sheet])
+            src = joinpath(root, "src")
+            entry = joinpath(src, "ParityRetry.jl")
+            main = joinpath(src, "main.jl")
+            old_entry = read(entry, String)
+            old_main = read(main, String)
+
+            update_cell!(s, original.id, "saved_value = 2")
+            add_sheet!(s, "notes.jl")
+            obstruction = mkdir(joinpath(src, "notes.jl"))
+
+            @test_throws ArgumentError save_project(s)
+            @test read(entry, String) == old_entry
+            @test read(main, String) == old_main
+
+            rm(obstruction)
+            @test save_project(s) === s
+            reopened = open_project(root)
+            @test inspect(reopened).sheets == ["main.jl", "notes.jl"]
+            @test value(reopened, :saved_value) == 2
+        end
+    end
+
+    @testset "commented cells preserve unmatched block comment delimiters" begin
+        mktempdir() do root
+            s = new_project(root; name="ParityDrafts")
+            disabled = Cell("opening = \"#=\"\nclosing = \"=#=#\""; disabled=true)
+            draft = Cell("#= unfinished comment\nvalue = 12")
+            add_cell!(s, disabled)
+            add_cell!(s, draft)
+            @test inspect(s, draft.id).error isa CellParseError
+
+            @test save_project(s) === s
+            plain = Base.include(Module(:PlainDrafts), joinpath(root, "src", "ParityDrafts.jl"))
+            @test !isdefined(plain, :opening)
+            @test !isdefined(plain, :closing)
+
+            reopened = open_project(root)
+            @test inspect(reopened, disabled.id).code == disabled.code
+            @test inspect(reopened, disabled.id).status === :disabled
+            @test inspect(reopened, draft.id).code == draft.code
+            @test inspect(reopened, draft.id).error isa CellParseError
+        end
+    end
+
+    @testset "a footer marker inside cell code stays in the cell" begin
+        mktempdir() do root
+            s = new_project(root; name="ParityMarkers")
+            cell = Cell("label = \"\"\"\n# ╔═╡ Cell order:\n\"\"\"")
+            add_cell!(s, cell)
+            save_project(s)
+
+            reopened = open_project(root)
+            @test inspect(reopened, cell.id).code == cell.code
+            @test value(reopened, :label) == value(s, :label)
+        end
     end
 end

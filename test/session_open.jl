@@ -338,13 +338,15 @@ end
         @test_throws ArgumentError new_project(root; name="OnceOnly")
     end
 
-    @testset "new_project rejects cells that cannot be wrapped in a comment" begin
+    @testset "new_project preserves unterminated block comments" begin
         root = mktempdir()
         invalid = Cell("#= unfinished comment")
         sheet = Sourcebooks.SheetFile("main.jl"; cells=[invalid])
 
-        @test_throws ArgumentError new_project(root; name="InvalidComment", sheets=[sheet])
-        @test isempty(readdir(root))
+        new_project(root; name="InvalidComment", sheets=[sheet])
+        reopened = open_project(root)
+        @test inspect(reopened, invalid.id).code == invalid.code
+        @test inspect(reopened, invalid.id).error isa CellParseError
     end
 
     @testset "new_project preserves existing files" begin
