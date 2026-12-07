@@ -143,6 +143,9 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
         ]
 
         summary = source.sheets[3]
+        @test inputs.kind === :calculation
+        @test calculations.kind === :calculation
+        @test summary.kind === :summary
         @test [cell.layer for cell in summary.cells] == [:summary, :summary]
         @test summary.display_order == [
             UUID("30000000-0000-4000-8000-000000000002"),
@@ -386,5 +389,50 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
         end
         @test err isa ArgumentError
         @test occursin("not a Sourcebooks.jl sheet", sprint(showerror, err))
+    end
+
+    @testset "sheet kinds persist in headers and validate inputs" begin
+        calc = Sourcebooks.SheetFile("calc.jl")
+        @test calc.kind === :calculation
+        @test !occursin("kind =", Sourcebooks.format_sheet(calc))
+
+        empty_summary = Sourcebooks.SheetFile("report.jl"; kind=:summary)
+        @test empty_summary.kind === :summary
+        @test empty_summary != Sourcebooks.SheetFile("report.jl"; kind=:calculation)
+        summary_text = Sourcebooks.format_sheet(empty_summary)
+        @test occursin("# ╠═╡ kind = \"summary\"", summary_text)
+        @test Sourcebooks.parse_sheet(summary_text; name="report.jl") == empty_summary
+
+        # Cells without explicit layer metadata in a summary sheet default to :summary.
+        implicit_text = """
+        ### A Sourcebooks.jl sheet ###
+        # v0.1.0
+        # ╠═╡ kind = "summary"
+
+        # ╔═╡ 51000000-0000-4000-8000-000000000001
+        headline = "ok"
+
+        # ╔═╡ Cell order:
+        # ╠═51000000-0000-4000-8000-000000000001
+        """
+        parsed_summary = Sourcebooks.parse_sheet(implicit_text; name="report.jl")
+        @test parsed_summary.kind === :summary
+        @test only(parsed_summary.cells).layer === :summary
+
+        @test_throws ArgumentError Sourcebooks.SheetFile("bad.jl"; kind=:unknown)
+        @test_throws ArgumentError Sourcebooks.parse_sheet("""
+        ### A Sourcebooks.jl sheet ###
+        # v0.1.0
+        # ╠═╡ kind = "unknown"
+
+        # ╔═╡ Cell order:
+        """; name="bad.jl")
+        @test_throws ArgumentError Sourcebooks.parse_sheet("""
+        ### A Sourcebooks.jl sheet ###
+        # v0.1.0
+        # ╠═╡ kind = 42
+
+        # ╔═╡ Cell order:
+        """; name="bad_type.jl")
     end
 end

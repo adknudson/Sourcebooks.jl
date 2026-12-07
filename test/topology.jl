@@ -391,4 +391,35 @@ const SUMMARY_HEADLINE_ID = UUID("30000000-0000-4000-8000-000000000002")
         @test topo.include_order == ["inputs.jl", "calculations.jl", "summary.jl"]
         @test isempty(topo.diagnostics)
     end
+
+    @testset "analyze rejects cells whose layer conflicts with their sheet kind" begin
+        bad_summary = Cell("bad_summary = 1"; id=UUID("67000000-0000-4000-8000-000000000001"), sheet="calc.jl", layer=:summary)
+        good_calc = Cell("good_calc = 2"; id=UUID("67000000-0000-4000-8000-000000000002"), sheet="calc.jl", layer=:define)
+        bad_define = Cell("bad_define = good_calc + 1"; id=UUID("67000000-0000-4000-8000-000000000003"), sheet="report.jl", layer=:define)
+        blocked_summary = Cell("blocked_summary = bad_define + 1"; id=UUID("67000000-0000-4000-8000-000000000004"), sheet="report.jl", layer=:summary)
+        good_summary = Cell("good_summary = good_calc * 2"; id=UUID("67000000-0000-4000-8000-000000000005"), sheet="report.jl", layer=:summary)
+
+        calc_sheet = Sourcebooks.SheetFile("calc.jl"; kind=:calculation, cells=[bad_summary, good_calc])
+        report_sheet = Sourcebooks.SheetFile("report.jl"; kind=:summary, cells=[bad_define, blocked_summary, good_summary])
+        source = Sourcebooks.ProjectSource(
+            "synthetic",
+            Sourcebooks.ProjectFile("SheetKinds"; includes=["calc.jl", "report.jl"]),
+            [calc_sheet, report_sheet],
+        )
+
+        topo = analyze(source)
+        @test topo.statuses[bad_summary.id] === :error
+        @test topo.diagnostics[bad_summary.id] isa SheetLayerError
+        @test topo.diagnostics[bad_summary.id].sheet_kind === :calculation
+        @test topo.statuses[bad_define.id] === :error
+        @test topo.diagnostics[bad_define.id] isa SheetLayerError
+        @test topo.diagnostics[bad_define.id].sheet_kind === :summary
+        @test occursin("report.jl", sprint(showerror, topo.diagnostics[bad_define.id]))
+        @test occursin("define", sprint(showerror, topo.diagnostics[bad_define.id]))
+        @test occursin("summary", sprint(showerror, topo.diagnostics[bad_define.id]))
+        @test topo.statuses[blocked_summary.id] === :blocked
+        @test topo.statuses[good_calc.id] === :ok
+        @test topo.statuses[good_summary.id] === :ok
+        @test Set(cell.id for cell in topo.execution_order) == Set([good_calc.id, good_summary.id])
+    end
 end

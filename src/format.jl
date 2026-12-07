@@ -29,27 +29,52 @@ function ProjectFile(name::AbstractString;
 end
 
 """
+    SHEET_KINDS
+
+The two allowed Sourcebooks sheet types. Calculation sheets hold `:define` and
+`:transform` cells, while summary sheets hold `:summary` cells.
+"""
+const SHEET_KINDS = (:calculation, :summary)
+
+function allowed_layers(kind::Symbol)
+    kind === :calculation && return (:define, :transform)
+    kind === :summary && return (:summary,)
+    throw(ArgumentError(
+        "sheet kind must be one of $(join(SHEET_KINDS, ", ")), got $(repr(kind))",
+    ))
+end
+
+default_cell_layer(kind::Symbol) = kind === :summary ? :summary : :transform
+
+"""
     SheetFile
 
-One sheet `.jl` file. `cells` holds the cells in file order. `display_order`
-holds cell UUIDs in UI display order. The `folded` flag on each cell controls
-the footer marker.
+One sheet `.jl` file. `kind` is `:calculation` or `:summary`. `cells` holds the
+cells in file order, and `display_order` holds cell UUIDs in UI display order.
+The `folded` flag on each cell controls the footer marker.
 """
 struct SheetFile
     name::String
     version::String
+    kind::Symbol
     cells::Vector{Cell}
     display_order::Vector{UUID}
 end
 
 function SheetFile(name::AbstractString;
     version::AbstractString=string(SOURCEBOOKS_VERSION),
+    kind::Union{Symbol,AbstractString}=:calculation,
     cells=Cell[],
     display_order=[cell.id for cell in cells],
 )
+    sheet_kind = Symbol(kind)
+    sheet_kind in SHEET_KINDS || throw(ArgumentError(
+        "sheet kind must be one of $(join(SHEET_KINDS, ", ")), got $(repr(sheet_kind))",
+    ))
     return SheetFile(
         String(name),
         String(version),
+        sheet_kind,
         collect(Cell, cells),
         collect(UUID, display_order),
     )
@@ -80,6 +105,7 @@ Base.hash(project::ProjectFile, h::UInt) = hash(project.name, h)
 function Base.:(==)(a::SheetFile, b::SheetFile)
     return a.name == b.name &&
            a.version == b.version &&
+           a.kind == b.kind &&
            a.cells == b.cells &&
            a.display_order == b.display_order
 end
@@ -260,6 +286,32 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
     version_stop = isempty(header_indices) ? footer_index - 1 : header_indices[1] - 1
     version = something(source_version(lines, version_stop), string(SOURCEBOOKS_VERSION))
 
+    sheet_metadata_lines = String[]
+    for line in lines[2:version_stop]
+        stripped = strip(line)
+        startswith(stripped, "# ╠═╡") || continue
+        push!(sheet_metadata_lines, strip(chopprefix(stripped, "# ╠═╡")))
+    end
+    sheet_metadata = Dict{String,Any}()
+    if !isempty(sheet_metadata_lines)
+        sheet_metadata = try
+            TOML.parse(join(sheet_metadata_lines, "\n"))
+        catch error
+            throw(ArgumentError(
+                "$filename: invalid sheet header metadata: $(sprint(showerror, error))",
+            ))
+        end
+    end
+    kind_value = pop!(sheet_metadata, "kind", "calculation")
+    if !(kind_value isa AbstractString || kind_value isa Symbol)
+        throw(ArgumentError("$filename: sheet has a non-string kind"))
+    end
+    sheet_kind = Symbol(kind_value)
+    sheet_kind in SHEET_KINDS || throw(ArgumentError(
+        "$filename: unknown sheet kind $(repr(kind_value))",
+    ))
+    default_layer = String(default_cell_layer(sheet_kind))
+
     parts = NamedTuple[]
     seen_ids = Set{UUID}()
     for (position, start) in enumerate(header_indices)
@@ -316,7 +368,7 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
         end
         code = escaped ? unescape_string(only(code_lines)) : join(code_lines, "\n")
 
-        layer_value = pop!(metadata, "layer", "transform")
+        layer_value = pop!(metadata, "layer", default_layer)
         if !(layer_value isa AbstractString || layer_value isa Symbol)
             throw(ArgumentError("$filename: cell $id has a non-string layer"))
         end
@@ -385,7 +437,8 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
         for part in parts
     ]
 
-    return SheetFile(name; version=version, cells=cells, display_order=display_order)
+    return SheetFile(name; version=version, kind=sheet_kind, cells=cells,
+        display_order=display_order)
 end
 
 function cell_metadata_lines(cell::Cell)
@@ -435,7 +488,9 @@ function format_sheet(sheet::SheetFile; commented=())
         ))
     end
 
-    lines = String[SHEET_HEADER, "# v$(sheet.version)", ""]
+    lines = String[SHEET_HEADER, "# v$(sheet.version)"]
+    sheet.kind === :calculation || push!(lines, "# ╠═╡ kind = \"$(sheet.kind)\"")
+    push!(lines, "")
 
     for cell in sheet.cells
         push!(lines, "# ╔═╡ $(cell.id)")

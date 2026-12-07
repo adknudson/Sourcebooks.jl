@@ -59,13 +59,15 @@ end
     ProjectInspection
 
 The result of `inspect(s)`. `status` is `:ready`, `:partial`, or `:invalid`.
-`sheets` holds the UI tab order, `cells` follows sheet and display order,
+`sheets` holds the UI tab order, `sheet_kinds` maps each sheet file name to
+`:calculation` or `:summary`, `cells` follows sheet and display order, and
 `symbols` links each defined global to a cell. `diagnostics` lists the import
 failure, if any, followed by one error per failing cell.
 """
 struct ProjectInspection
     status::Symbol
     sheets::Vector{String}
+    sheet_kinds::Dict{String,Symbol}
     cells::Vector{CellInspection}
     symbols::Dict{Symbol,UUID}
     diagnostics::Vector{Exception}
@@ -503,7 +505,7 @@ function topological_project_source(source::ProjectSource, topology::ProjectTopo
     for name in project.includes
         sheet = sheets_by_name[name]
         cells = sort(sheet.cells; by=cell -> get(ranks, cell.id, typemax(Int)))
-        push!(sheets, SheetFile(name; version=sheet.version, cells,
+        push!(sheets, SheetFile(name; version=sheet.version, kind=sheet.kind, cells,
             display_order=sheet.display_order))
     end
     return ProjectSource(source.root, project, sheets)
@@ -970,6 +972,13 @@ function save_project(s::Session, root::AbstractString=s.root)
     return s
 end
 
+function validate_cell_layer_for_sheet(cell::Cell, sheet::SheetFile)
+    cell.layer in allowed_layers(sheet.kind) && return nothing
+    throw(ArgumentError(
+        "Cell layer $(repr(cell.layer)) is not allowed in $(sheet.kind) sheet $(repr(sheet.name)).",
+    ))
+end
+
 """
     add_cell!(s, cell; sheet=cell.sheet, index=nothing)
 
@@ -994,6 +1003,7 @@ function add_cell!(s::Session, cell::Cell;
     ))
 
     new_cell = copy_cell(cell; sheet=target)
+    validate_cell_layer_for_sheet(new_cell, sheet_file)
     cells = vcat(sheet_file.cells, Cell[new_cell])
     display_order = copy(sheet_file.display_order)
     position = index === nothing ? length(display_order) + 1 : Int(index)
@@ -1002,7 +1012,7 @@ function add_cell!(s::Session, cell::Cell;
     ))
     insert!(display_order, position, new_cell.id)
     replacement = SheetFile(sheet_file.name; version=sheet_file.version,
-        cells=cells, display_order=display_order)
+        kind=sheet_file.kind, cells=cells, display_order=display_order)
     return apply_change!(s; sheets=replace_sheet(s.sheets, replacement),
         seeds=Set{UUID}((new_cell.id,)))
 end
@@ -1015,13 +1025,15 @@ add_cell!(s::Session, cell::Cell, sheet::AbstractString; index=nothing) =
 
 function add_cell!(s::Session, sheet::AbstractString, code::AbstractString;
     id::Union{UUID,AbstractString}=uuid4(),
-    layer::Union{Symbol,AbstractString}=:transform,
+    layer::Union{Nothing,Symbol,AbstractString}=nothing,
     folded::Bool=false,
     disabled::Bool=false,
     metadata::AbstractDict=Dict{String,Any}(),
     index::Union{Nothing,Integer}=nothing,
 )
-    return add_cell!(s, Cell(code; id=id, sheet=sheet, layer=layer,
+    sheet_file = same_sheet_cells(s.sheets, String(sheet))
+    cell_layer = layer === nothing ? default_cell_layer(sheet_file.kind) : layer
+    return add_cell!(s, Cell(code; id=id, sheet=sheet, layer=cell_layer,
         folded=folded, disabled=disabled, metadata=metadata); index=index)
 end
 
@@ -1050,10 +1062,17 @@ function update_cell!(s::Session, id::UUID;
         metadata=something(metadata, cell.metadata),
     )
 
-    sheets = if new_cell.sheet == cell.sheet || new_cell.sheet == containing_sheet(s, id).name
+    current_sheet = containing_sheet(s, id)
+    target = if new_cell.sheet == cell.sheet || new_cell.sheet == current_sheet.name
+        current_sheet
+    else
+        same_sheet_cells(s.sheets, new_cell.sheet)
+    end
+    validate_cell_layer_for_sheet(new_cell, target)
+
+    sheets = if target.name == current_sheet.name
         replace_session_cell(s, new_cell)
     else
-        target = same_sheet_cells(s.sheets, new_cell.sheet)
         moved_cell_sheets(s, new_cell, target, length(target.display_order) + 1)
     end
     retry = code !== nothing && get(s.diagnostics, id, nothing) isa InterruptException
@@ -1063,7 +1082,7 @@ end
 
 function replace_session_cell(s::Session, cell::Cell)
     return SheetFile[
-        SheetFile(file.name; version=file.version,
+        SheetFile(file.name; version=file.version, kind=file.kind,
             cells=Cell[other.id == cell.id ? cell : other for other in file.cells],
             display_order=copy(file.display_order))
         for file in s.sheets
@@ -1106,7 +1125,7 @@ defines, then reruns former dependents so a missing global fails cleanly.
 function delete_cell!(s::Session, id::UUID)
     get_cell(s, id)
     sheets = SheetFile[
-        SheetFile(file.name; version=file.version,
+        SheetFile(file.name; version=file.version, kind=file.kind,
             cells=Cell[cell for cell in file.cells if cell.id != id],
             display_order=UUID[other for other in file.display_order if other != id])
         for file in s.sheets
@@ -1142,13 +1161,14 @@ function move_cell!(s::Session, id::UUID, index::Integer;
         deleteat!(order, old_position)
         insert!(order, min(position, length(order) + 1), id)
         replacement = SheetFile(file.name; version=file.version,
-            cells=file.cells, display_order=order)
+            kind=file.kind, cells=file.cells, display_order=order)
         s.sheets = replace_sheet(s.sheets, replacement)
         s.stats = SessionStats()
         return s
     end
 
     moved = copy_cell(cell; sheet=target)
+    validate_cell_layer_for_sheet(moved, file)
     return apply_change!(s; sheets=moved_cell_sheets(s, moved, file, position))
 end
 
@@ -1165,11 +1185,13 @@ function moved_cell_sheets(s::Session, moved::Cell, target::SheetFile, position:
     id = moved.id
     old_file = containing_sheet(s, id)
     old_replacement = SheetFile(old_file.name; version=old_file.version,
+        kind=old_file.kind,
         cells=Cell[other for other in old_file.cells if other.id != id],
         display_order=UUID[other for other in old_file.display_order if other != id])
     order = copy(target.display_order)
     insert!(order, position, id)
     replacement = SheetFile(target.name; version=target.version,
+        kind=target.kind,
         cells=vcat(target.cells, Cell[moved]), display_order=order)
     return replace_sheet(replace_sheet(s.sheets, old_replacement), replacement)
 end
@@ -1233,8 +1255,11 @@ function add_sheet!(s::Session, sheet::SheetFile;
     for cell in cells
         cell.id in display_order || push!(display_order, cell.id)
     end
-    new_sheet = SheetFile(name; version=sheet.version, cells=cells,
-        display_order=display_order)
+    new_sheet = SheetFile(name; version=sheet.version, kind=sheet.kind,
+        cells=cells, display_order=display_order)
+    for cell in cells
+        validate_cell_layer_for_sheet(cell, new_sheet)
+    end
 
     order = copy(s.project.sheet_order)
     position = index === nothing ? length(order) + 1 : Int(index)
@@ -1249,11 +1274,12 @@ function add_sheet!(s::Session, sheet::SheetFile;
 end
 
 function add_sheet!(s::Session, name::AbstractString;
+    kind::Union{Symbol,AbstractString}=:calculation,
     cells=Cell[],
     version::AbstractString=string(SOURCEBOOKS_VERSION),
     index::Union{Nothing,Integer}=nothing,
 )
-    return add_sheet!(s, SheetFile(name; version=version, cells=cells); index=index)
+    return add_sheet!(s, SheetFile(name; version=version, kind=kind, cells=cells); index=index)
 end
 
 add_sheet!(s::Session, name::AbstractString, cells::Vector{Cell}; kwargs...) =
@@ -1333,6 +1359,7 @@ function inspect(s::Session)
     return ProjectInspection(
         project_status(s),
         copy(s.project.sheet_order),
+        Dict{String,Symbol}(sheet.name => sheet.kind for sheet in s.sheets),
         cells,
         copy(s.symbol_links),
         diagnostics,

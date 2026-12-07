@@ -1,5 +1,6 @@
 ### A Sourcebooks.jl sheet ###
 # v0.1.0
+# ╠═╡ kind = "summary"
 
 # ╔═╡ 30000000-0000-4000-8000-000000000001
 # ╠═╡ layer = "summary"

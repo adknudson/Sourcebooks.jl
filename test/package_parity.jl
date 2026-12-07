@@ -115,6 +115,7 @@ end
     @testset "disabled and static-error cells save as comments" begin
         root = mktempdir()
         s = new_project(root; name="ParityPartial", sheets=["main.jl"])
+        add_sheet!(s, "summary.jl"; kind=:summary)
 
         good = Cell("good_value = 7"; layer=:define)
         hidden = Cell("hidden_value = 1"; disabled=true)
@@ -123,7 +124,7 @@ end
         blocked = Cell("blocked_value = forbidden_value")
         add_cell!(s, "main.jl", good)
         add_cell!(s, "main.jl", hidden)
-        add_cell!(s, "main.jl", summary)
+        add_cell!(s, "summary.jl", summary)
         add_cell!(s, "main.jl", forbidden)
         add_cell!(s, "main.jl", blocked)
         @test inspect(s, forbidden.id).status === :error
@@ -209,6 +210,29 @@ end
             reopened = open_project(root)
             @test inspect(reopened, cell.id).code == cell.code
             @test value(reopened, :label) == value(s, :label)
+        end
+    end
+
+    @testset "empty and populated summary sheets persist their kind across saves" begin
+        mktempdir() do root
+            s = new_project(root; name="ParityKinds", sheets=["calc.jl"])
+            add_cell!(s, "calc.jl", "base_value = 9"; layer=:define)
+            add_sheet!(s, "empty_report.jl"; kind=:summary)
+            add_sheet!(s, "filled_report.jl"; kind=:summary)
+            add_cell!(s, "filled_report.jl", "banner = \"value=\$(base_value)\"")
+
+            save_project(s)
+
+            plain = Base.include(Module(:PlainKinds), joinpath(root, "src", "ParityKinds.jl"))
+            @test plain_value(plain, :banner) == "value=9"
+
+            reopened = open_project(root)
+            @test inspect(reopened).sheet_kinds == Dict(
+                "calc.jl" => :calculation,
+                "empty_report.jl" => :summary,
+                "filled_report.jl" => :summary,
+            )
+            @test value(reopened, :banner) == "value=9"
         end
     end
 end

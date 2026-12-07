@@ -467,4 +467,42 @@ end
         @test_throws ArgumentError move_cell!(s, REACTIVE_TOTAL_ID, 99)
         @test_throws ArgumentError move_cell!(s, REACTIVE_TOTAL_ID, 1; sheet="missing.jl")
     end
+
+    @testset "dedicated calculation and summary sheets enforce allowed cell layers" begin
+        s = open_project(REACTIVITY_EXAMPLE_ROOT)
+        @test inspect(s).sheet_kinds == Dict(
+            "summary.jl" => :summary,
+            "inputs.jl" => :calculation,
+            "calculations.jl" => :calculation,
+        )
+
+        add_sheet!(s, "report.jl"; kind=:summary)
+        @test inspect(s).sheet_kinds["report.jl"] === :summary
+
+        # Adding code without a layer keyword defaults to :summary on a summary sheet.
+        summary_id = UUID("86000000-0000-4000-8000-000000000001")
+        add_cell!(s, "report.jl", "report_total = total * 10"; id=summary_id)
+        @test inspect(s, summary_id).layer === :summary
+        @test value(s, :report_total) == 170
+
+        @test_throws ArgumentError add_cell!(s, "calculations.jl", "bad_summary = 1"; layer=:summary)
+        @test_throws ArgumentError add_cell!(s, "report.jl", "bad_define = 1"; layer=:define)
+        @test_throws ArgumentError add_cell!(s, "report.jl", "bad_transform = 1"; layer=:transform)
+        @test_throws ArgumentError add_sheet!(s, "bad_summary.jl"; kind=:summary, cells=[Cell("x = 1"; layer=:define)])
+        @test_throws ArgumentError add_sheet!(s, "bad_calc.jl"; kind=:calculation, cells=[Cell("x = 1"; layer=:summary)])
+        @test_throws ArgumentError update_cell!(s, REACTIVE_TOTAL_ID; layer=:summary)
+        @test_throws ArgumentError update_cell!(s, summary_id; layer=:transform)
+        @test_throws ArgumentError move_cell!(s, REACTIVE_TOTAL_ID, 1; sheet="report.jl")
+        @test_throws ArgumentError move_cell!(s, summary_id, 1; sheet="calculations.jl")
+
+        # Valid same-kind moves and explicit cross-kind layer conversions still succeed.
+        move_cell!(s, summary_id, 1; sheet="summary.jl")
+        @test inspect(s, summary_id).sheet == "summary.jl"
+        @test value(s, :report_total) == 170
+
+        update_cell!(s, summary_id; sheet="calculations.jl", layer=:transform)
+        @test inspect(s, summary_id).sheet == "calculations.jl"
+        @test inspect(s, summary_id).layer === :transform
+        @test value(s, :report_total) == 170
+    end
 end

@@ -33,6 +33,18 @@ struct LayerError <: Exception
 end
 
 """
+    SheetLayerError
+
+A cell layer does not match its sheet kind. Calculation sheets hold `:define`
+and `:transform` cells, while summary sheets hold `:summary` cells. `cell` is
+the offending cell and `sheet_kind` is the sheet kind.
+"""
+struct SheetLayerError <: Exception
+    cell::Cell
+    sheet_kind::Symbol
+end
+
+"""
     SheetCycleError
 
 Two sheets need each other's top-level values, so no `include` order can load
@@ -71,6 +83,11 @@ end
 function Base.showerror(io::IO, err::LayerError)
     print(io, "Layer error. $(describe_cell(err.cell)) reads summary values ")
     print(io, "$(join(err.symbols, ", "))")
+end
+
+function Base.showerror(io::IO, err::SheetLayerError)
+    print(io, "Sheet layer error. $(describe_cell(err.cell)) has layer ")
+    print(io, "$(err.cell.layer), which is not allowed in a $(err.sheet_kind) sheet.")
 end
 
 function Base.showerror(io::IO, err::SheetCycleError)
@@ -560,7 +577,7 @@ throws `SheetCycleError`.
 When `previous` holds the last result, the analysis can reuse its cell execution
 order if the cell dependency graph has not changed.
 """
-function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vector{String}}=nothing, include_hint::Union{Nothing,Vector{String}}=nothing, previous::Union{Nothing,ProjectTopology}=nothing)
+function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vector{String}}=nothing, include_hint::Union{Nothing,Vector{String}}=nothing, sheet_kinds::Union{Nothing,AbstractDict{String,Symbol}}=nothing, previous::Union{Nothing,ProjectTopology}=nothing)
     seen = Set{String}()
     appearance = String[]
     for cell in cells
@@ -611,16 +628,31 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
     )
     topology = build_notebook_topology(active, parsed, nodes)
 
-    # Check layer rules before cycle detection so a summary-to-calculation loop
-    # reports `LayerError` on the calculation cell instead of a variable cycle.
+    # Check sheet-kind and layer rules before cycle detection so layer violations
+    # report on the offending cell instead of turning into a variable cycle.
+    layer_errors = Cell[]
+    if sheet_kinds !== nothing
+        for cell in active
+            cell.sheet === nothing && continue
+            kind = get(sheet_kinds, cell.sheet, nothing)
+            kind === nothing && continue
+            if !(cell.layer in allowed_layers(kind))
+                statuses[cell.id] = :error
+                diagnostics[cell.id] = SheetLayerError(cell, kind)
+                push!(layer_errors, cell)
+            end
+        end
+    end
+
     summary_values = Set{Symbol}()
     for cell in active
         cell.layer === :summary || continue
+        haskey(diagnostics, cell.id) && continue
         node = nodes[cell]
         union!(summary_values, node.definitions, node.funcdefs_without_signatures)
     end
-    layer_errors = Cell[]
     for cell in active
+        haskey(diagnostics, cell.id) && continue
         !(cell.layer in (:define, :transform)) && continue
         bad = nodes[cell].references ∩ summary_values
         if !isempty(bad)
@@ -676,10 +708,12 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
 end
 
 function analyze(source::ProjectSource; previous::Union{Nothing,ProjectTopology}=nothing)
+    sheet_kinds = Dict{String,Symbol}(sheet.name => sheet.kind for sheet in source.sheets)
     return analyze(
         reduce(vcat, (sheet.cells for sheet in source.sheets); init=Cell[]);
         sheet_order=source.project.sheet_order,
         include_hint=source.project.includes,
+        sheet_kinds=sheet_kinds,
         previous=previous,
     )
 end
