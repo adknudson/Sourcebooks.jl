@@ -60,8 +60,8 @@ end
 
 The result of `inspect(s)`. `status` is `:ready`, `:partial`, or `:invalid`.
 `sheets` holds the UI tab order, `cells` follows sheet and display order,
-`symbols` links each defined global to its cell, and `diagnostics` holds one
-error per failing cell.
+`symbols` links each defined global to a cell. `diagnostics` lists the import
+failure, if any, followed by one error per failing cell.
 """
 struct ProjectInspection
     status::Symbol
@@ -75,7 +75,7 @@ end
 """
     ValueUnavailableError
 
-A `value` or `inspect` request named a cell or symbol that has no value yet.
+A `value` request named a cell or symbol that has no value yet.
 `target` is the requested cell UUID or symbol, `status` is the cell status, and
 `detail` explains the failure.
 """
@@ -195,26 +195,49 @@ end
 """
     record_definitions!(s)
 
-Read the definitions that the topology already computed for each active cell.
-Cells outside the topology define nothing: a disabled cell or a cell with a
-syntax error cannot create a global.
+Record the globals that each active cell can define. Skip qualified methods
+because they do not create bindings in the workspace. When multiple cells
+define methods of one function, prefer a cell that ran successfully.
 """
 function record_definitions!(s::Session)
     empty!(s.definitions)
     empty!(s.symbol_links)
     for cell in all_cells(s)
-        names = if haskey(s.topology.topology.nodes, cell)
+        names = Set{Symbol}()
+        if haskey(s.topology.topology.nodes, cell)
             node = s.topology.topology.nodes[cell]
-            union(node.definitions, node.funcdefs_without_signatures)
-        else
-            Set{Symbol}()
+            union!(names, node.definitions)
+            for method in node.funcdefs_with_signatures
+                length(method.name.parts) == 1 && push!(names, method.name.joined)
+            end
         end
         s.definitions[cell.id] = names
-        for name in sorted_symbols(names)
-            get!(s.symbol_links, name, cell.id)
+        for name in names
+            linked = get!(s.symbol_links, name, cell.id)
+            if s.statuses[linked] !== :ok && s.statuses[cell.id] === :ok
+                s.symbol_links[name] = cell.id
+            end
         end
     end
     return s
+end
+
+function new_workspace(name::String)
+    workspace = Module(Symbol(name))
+    Core.eval(workspace, quote
+        eval(expr) = Core.eval($workspace, expr)
+        include(path) = Base.include($workspace, path)
+        include(mapexpr::Function, path) = Base.include(mapexpr, $workspace, path)
+    end)
+    return workspace
+end
+
+function evaluate_source(workspace::Module, code::String, path::String)
+    expr = Meta.parseall(code; filename=path)
+    # Base.include uses this task-local path to resolve relative includes.
+    return task_local_storage(:SOURCE_PATH, path) do
+        Base.invokelatest(Core.eval, workspace, expr)
+    end
 end
 
 """
@@ -244,9 +267,8 @@ Return `nothing` on success, or the exception that stopped the imports.
 """
 function evaluate_imports!(s::Session)
     for line in s.project.imports
-        expr = Meta.parseall(line; filename=project_path(s))
         try
-            Base.invokelatest(Core.eval, s.workspace, expr)
+            evaluate_source(s.workspace, line, project_path(s))
         catch err
             err isa InterruptException && rethrow()
             return err isa Exception ? err : ErrorException(sprint(showerror, err))
@@ -275,8 +297,7 @@ function evaluate_cells!(s::Session)
         failure = nothing
         output = nothing
         try
-            expr = Meta.parseall(cell.code; filename=cell_path(s, cell))
-            output = Base.invokelatest(Core.eval, s.workspace, expr)
+            output = evaluate_source(s.workspace, cell.code, cell_path(s, cell))
         catch err
             err isa InterruptException && rethrow()
             failure = err isa Exception ? err : ErrorException(sprint(showerror, err))
@@ -295,6 +316,17 @@ function evaluate_cells!(s::Session)
     return s
 end
 
+function index_project_cells(sheets::Vector{SheetFile})
+    cells = Dict{UUID,Cell}()
+    for sheet in sheets, cell in sheet.cells
+        haskey(cells, cell.id) && throw(ArgumentError(
+            "Duplicate cell UUID $(cell.id) in sheet $(repr(sheet.name)).",
+        ))
+        cells[cell.id] = cell
+    end
+    return cells
+end
+
 """
     open_project(source)
 
@@ -304,12 +336,17 @@ topological order. Static errors from the analysis stay in place, and runtime
 errors block only their dependents.
 """
 function open_project(source::ProjectSource)
+    cells = index_project_cells(source.sheets)
     topology_started = time_ns()
     topology = analyze(source)
     topology_time = (time_ns() - topology_started) / 1e9
+    return evaluate_project(source, cells, topology, topology_time)
+end
 
+function evaluate_project(source::ProjectSource, cells::Dict{UUID,Cell},
+    topology::ProjectTopology, topology_time::Float64)
     stats = SessionStats()
-    stats.cells_analyzed = sum(length(sheet.cells) for sheet in source.sheets; init=0)
+    stats.cells_analyzed = length(cells)
     stats.topology_time = topology_time
 
     session = Session(
@@ -317,9 +354,8 @@ function open_project(source::ProjectSource)
         source.project,
         source.sheets,
         topology,
-        Module(Symbol(source.project.name)),
-        Dict{UUID,Cell}(cell.id => cell for cell in
-            reduce(vcat, (sheet.cells for sheet in source.sheets); init=Cell[])),
+        new_workspace(source.project.name),
+        cells,
         copy(topology.statuses),
         Dict{UUID,Any}(),
         copy(topology.diagnostics),
@@ -329,19 +365,17 @@ function open_project(source::ProjectSource)
         nothing,
         stats,
     )
-    record_definitions!(session)
-
     evaluation_started = time_ns()
     session.import_error = evaluate_imports!(session)
     if session.import_error !== nothing
-        for cell in all_cells(session)
-            cell.disabled && continue
-            session.statuses[cell.id] = :blocked
+        for (id, status) in topology.statuses
+            status === :ok && (session.statuses[id] = :blocked)
         end
     else
         evaluate_cells!(session)
     end
     stats.evaluation_time = (time_ns() - evaluation_started) / 1e9
+    record_definitions!(session)
 
     return session
 end
@@ -364,27 +398,99 @@ function normalize_sheet_name(name::AbstractString)
     return endswith(text, ".jl") ? text : text * ".jl"
 end
 
+function validate_new_sheet_name(name::String)
+    components = split(name, '/')
+    if !endswith(name, ".jl") || isabspath(name) ||
+       any(part -> isempty(part) || part in (".", "..") || part != strip(part), components) ||
+       any(c -> iscntrl(c) || c in ('\\', '"', '$', ':'), name)
+        throw(ArgumentError("Invalid sheet path $(repr(name)). Use a relative .jl path under src/."))
+    end
+end
+
+function is_import_expression(expr)
+    expr isa Expr || return false
+    expr.head in (:using, :import) && return true
+    return expr.head === :toplevel &&
+        all(arg -> arg isa LineNumberNode || is_import_expression(arg), expr.args)
+end
+
+function create_project_files(files::Vector{Pair{String,String}}, root::String)
+    paths = Set(first.(files))
+    length(paths) == length(files) || throw(ArgumentError("Project files share a path."))
+    for (path, _) in files
+        if ispath(path) || islink(path)
+            throw(ArgumentError("Project file already exists at $path."))
+        end
+        parent = dirname(path)
+        while parent != root
+            if parent in paths || islink(parent) || (ispath(parent) && !isdir(parent))
+                throw(ArgumentError("Cannot create a project file under $parent."))
+            end
+            parent = dirname(parent)
+        end
+    end
+
+    created = String[]
+    try
+        for (path, text) in files
+            mkpath(dirname(path))
+            file = Base.Filesystem.open(path, Base.JL_O_WRONLY | Base.JL_O_CREAT | Base.JL_O_EXCL, 0o666)
+            push!(created, path)
+            try
+                write(file, text)
+            finally
+                close(file)
+            end
+        end
+    catch
+        for path in created
+            rm(path; force=true)
+        end
+        rethrow()
+    end
+end
+
+function initial_project_files(source::ProjectSource, topology::ProjectTopology)
+    project = ProjectFile(source.project.name;
+        imports=source.project.imports,
+        includes=topology.include_order,
+        sheet_order=source.project.sheet_order,
+    )
+    src = joinpath(source.root, "src")
+    files = Pair{String,String}[joinpath(src, project.name * ".jl") => format_project(project)]
+    ranks = Dict(cell.id => rank for (rank, cell) in enumerate(topology.execution_order))
+    commented = Set(id for (id, status) in topology.statuses if status in (:error, :blocked))
+    sheets_by_name = Dict(sheet.name => sheet for sheet in source.sheets)
+    sheets = SheetFile[sheets_by_name[name] for name in project.includes]
+    for sheet in sheets
+        sort!(sheet.cells; by=cell -> get(ranks, cell.id, typemax(Int)))
+        push!(files, joinpath(src, sheet.name) => format_sheet(sheet; commented))
+    end
+    return ProjectSource(source.root, project, sheets), files
+end
+
 """
     new_project(root; name, imports=String[], sheets=["main.jl"])
 
 Create a new Sourcebooks package at `root` and open it. `imports` holds the
 module-level `using` and `import` lines. `sheets` holds sheet file names, with
 or without the `.jl` extension, or ready-made `SheetFile` values. The function
-writes `Project.toml` and `src/`, then returns the live `Session`.
+writes `Project.toml` and `src/`, then returns the live `Session`. New metadata
+lists dependencies for imports that Julia can find in the caller's environment.
 
-The function refuses to overwrite an existing project entry file.
+The function keeps existing `Project.toml` metadata if the name matches. It
+refuses to overwrite the project entry file or any sheet file.
 """
 function new_project(root::AbstractString; name::AbstractString, imports=String[],
     sheets=["main.jl"])
     project_name = String(name)
-    Base.isidentifier(project_name) || throw(ArgumentError(
-        "project name $(repr(project_name)) is not a valid Julia identifier",
+    declaration = Meta.parse("module $project_name\nend"; raise=false)
+    (Base.isidentifier(project_name) && declaration isa Expr && declaration.head === :module &&
+     declaration.args[2] === Symbol(project_name)) || throw(ArgumentError(
+        "Invalid Julia module name $(repr(project_name)).",
     ))
 
-    root = abspath(root)
-    entry = joinpath(root, "src", project_name * ".jl")
-    isfile(entry) && throw(ArgumentError("project entry file already exists at $entry"))
-
+    root = dirname(joinpath(abspath(root), "Project.toml"))
     sheet_files = SheetFile[]
     for sheet in sheets
         if sheet isa SheetFile
@@ -397,35 +503,64 @@ function new_project(root::AbstractString; name::AbstractString, imports=String[
     end
 
     import_lines = String[]
+    dependencies = Dict{String,String}()
     for line in imports
         line isa AbstractString || throw(ArgumentError("imports must hold strings"))
-        push!(import_lines, String(line))
+        text = replace(strip(line), r"^(using|import)[ \t]+" => s"\1 ")
+        expr = Meta.parseall(text)
+        if any(c -> c in ('\n', '\r'), text) ||
+           !(startswith(text, "using ") || startswith(text, "import ")) ||
+           !is_import_expression(expr)
+            throw(ArgumentError("Expected one line of using or import statements. Got $(repr(line))."))
+        end
+        push!(import_lines, text)
+        imports_found = ExpressionExplorer.compute_usings_imports(expr)
+        for package in ExpressionExplorer.external_package_names(imports_found)
+            dependency = Base.identify_package(String(package))
+            dependency === nothing && continue
+            dependency.uuid === nothing && continue
+            dependencies[dependency.name] = string(dependency.uuid)
+        end
     end
 
     names = [sheet.name for sheet in sheet_files]
     length(unique(names)) == length(names) || throw(ArgumentError(
         "sheet names must be unique",
     ))
+    for (index, sheet) in enumerate(sheet_files)
+        validate_new_sheet_name(sheet.name)
+        sheet_files[index] = parse_sheet(format_sheet(sheet); name=sheet.name)
+    end
 
     project = ProjectFile(project_name;
         imports=import_lines,
         includes=names,
         sheet_order=names,
     )
+    source = ProjectSource(root, project, sheet_files)
+    cells = index_project_cells(source.sheets)
+    topology_started = time_ns()
+    topology = analyze(source)
+    topology_time = (time_ns() - topology_started) / 1e9
+    saved_source, files = initial_project_files(source, topology)
 
-    mkpath(root)
     project_toml = joinpath(root, "Project.toml")
-    if !isfile(project_toml)
+    if isfile(project_toml)
+        get(TOML.parsefile(project_toml), "name", nothing) == project_name || throw(ArgumentError(
+            "The name in $project_toml does not match $(repr(project_name)).",
+        ))
+    else
         data = Dict{String,Any}(
             "name" => project_name,
             "uuid" => string(uuid4()),
             "version" => "0.1.0",
         )
-        write(project_toml, sprint(io -> TOML.print(io, data)))
+        isempty(dependencies) || (data["deps"] = dependencies)
+        push!(files, project_toml => sprint(io -> TOML.print(io, data; sorted=true)))
     end
 
-    write_project_files(ProjectSource(root, project, sheet_files))
-    return open_project(root)
+    create_project_files(files, root)
+    return evaluate_project(saved_source, cells, topology, topology_time)
 end
 
 """
@@ -439,6 +574,7 @@ function inspect(s::Session)
     cells = CellInspection[inspect(s, cell.id) for cell in cells_in_order]
 
     diagnostics = Exception[]
+    s.import_error === nothing || push!(diagnostics, s.import_error)
     for cell in cells_in_order
         haskey(s.diagnostics, cell.id) && push!(diagnostics, s.diagnostics[cell.id])
     end
@@ -482,6 +618,14 @@ function inspect(s::Session, id::UUID)
     )
 end
 
+function workspace_binding(s::Session, name::Symbol)
+    # The caller can still be in the world from before the session ran.
+    return Base.invokelatest() do
+        isdefined(s.workspace, name) || return (false, nothing)
+        return (true, getfield(s.workspace, name))
+    end
+end
+
 """
     inspect(s, name::Symbol)
 
@@ -493,8 +637,7 @@ function inspect(s::Session, name::Symbol)
 
     cell = get_cell(s, id)
     status = get(s.statuses, id, :error)
-    has_value = status === :ok && isdefined(s.workspace, name)
-    value = has_value ? getfield(s.workspace, name) : nothing
+    has_value, symbol_value = status === :ok ? workspace_binding(s, name) : (false, nothing)
 
     return SymbolInspection(
         name,
@@ -502,8 +645,8 @@ function inspect(s::Session, name::Symbol)
         cell.sheet,
         cell.layer,
         status,
-        value,
-        has_value ? typeof(value) : nothing,
+        symbol_value,
+        has_value ? typeof(symbol_value) : nothing,
     )
 end
 
@@ -551,10 +694,11 @@ function value(s::Session, name::Symbol)
 
     status = get(s.statuses, id, :error)
     status === :ok || throw(ValueUnavailableError(name, status, status_detail(s, id)))
-    isdefined(s.workspace, name) || throw(ValueUnavailableError(
+    has_value, symbol_value = workspace_binding(s, name)
+    has_value || throw(ValueUnavailableError(
         name, status, "Cell $(id) is :ok but the workspace has no binding for $(repr(name)).",
     ))
-    return getfield(s.workspace, name)
+    return symbol_value
 end
 
 function Base.show(io::IO, s::Session)
