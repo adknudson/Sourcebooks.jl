@@ -129,11 +129,12 @@ const SUMMARY_HEADLINE_ID = UUID("30000000-0000-4000-8000-000000000002")
     end
 
     @testset "mutual top-level values across sheets fail as a sheet cycle" begin
-        left_cell = Cell("left_value = right_value"; id=UUID("63000000-0000-4000-8000-000000000001"), sheet="left.jl")
-        right_cell = Cell("right_value = left_value"; id=UUID("63000000-0000-4000-8000-000000000002"), sheet="right.jl")
+        left_start = Cell("left_start = 1"; id=UUID("63000000-0000-4000-8000-000000000001"), sheet="left.jl")
+        left_end = Cell("left_end = right_mid + 1"; id=UUID("63000000-0000-4000-8000-000000000002"), sheet="left.jl")
+        right_mid = Cell("right_mid = left_start + 1"; id=UUID("63000000-0000-4000-8000-000000000003"), sheet="right.jl")
 
-        left_sheet = Sourcebooks.SheetFile("left.jl"; cells=[left_cell])
-        right_sheet = Sourcebooks.SheetFile("right.jl"; cells=[right_cell])
+        left_sheet = Sourcebooks.SheetFile("left.jl"; cells=[left_start, left_end])
+        right_sheet = Sourcebooks.SheetFile("right.jl"; cells=[right_mid])
         source = Sourcebooks.ProjectSource(
             "synthetic",
             Sourcebooks.ProjectFile("Cyclic"; includes=["left.jl", "right.jl"]),
@@ -149,8 +150,168 @@ const SUMMARY_HEADLINE_ID = UUID("30000000-0000-4000-8000-000000000002")
 
         @test err isa SheetCycleError
         @test err.sheets == ["left.jl", "right.jl"]
-        @test err.symbols == [:left_value, :right_value]
-        @test [cell.id for cell in err.cells] == sort([left_cell.id, right_cell.id]; by=string)
+        @test err.symbols == [:left_start, :right_mid]
+        @test [cell.id for cell in err.cells] == sort([left_start.id, left_end.id, right_mid.id]; by=string)
+    end
+
+    @testset "cross-sheet variable cycles report CyclicReferenceError" begin
+        left_cell = Cell("left_value = right_value"; id=UUID("63100000-0000-4000-8000-000000000001"), sheet="left.jl")
+        right_cell = Cell("right_value = left_value"; id=UUID("63100000-0000-4000-8000-000000000002"), sheet="right.jl")
+
+        topo = analyze([left_cell, right_cell])
+
+        @test topo.statuses[left_cell.id] == :error
+        @test topo.statuses[right_cell.id] == :error
+        @test topo.diagnostics[left_cell.id] isa CyclicReferenceError
+        @test topo.diagnostics[right_cell.id] isa CyclicReferenceError
+        @test isempty(topo.execution_order)
+    end
+
+    @testset "editing left_sum to read headline reports LayerError and blocks dependents" begin
+        source = Sourcebooks.read_project_files(EXAMPLE_ROOT)
+        left_sum_id = UUID("20000000-0000-4000-8000-000000000002")
+        right_sum_id = UUID("20000000-0000-4000-8000-000000000003")
+        summary_table_id = UUID("30000000-0000-4000-8000-000000000001")
+
+        cells = reduce(vcat, (sheet.cells for sheet in source.sheets); init=Cell[])
+        for cell in cells
+            if cell.id == left_sum_id
+                cell.code = "left_sum = headline"
+            end
+        end
+
+        topo = analyze(cells; sheet_order=source.project.sheet_order, include_hint=source.project.includes)
+
+        @test topo.statuses[left_sum_id] == :error
+        diagnosis = topo.diagnostics[left_sum_id]
+        @test diagnosis isa LayerError
+        @test diagnosis.cell.id == left_sum_id
+        @test diagnosis.symbols == [:headline]
+
+        @test topo.statuses[CALC_TOTAL_ID] == :blocked
+        @test topo.statuses[summary_table_id] == :blocked
+        @test topo.statuses[SUMMARY_HEADLINE_ID] == :blocked
+        @test topo.statuses[right_sum_id] == :ok
+        @test topo.statuses[INPUT_LEFT_ID] == :ok
+        @test !(left_sum_id in (cell.id for cell in topo.execution_order))
+        @test right_sum_id in (cell.id for cell in topo.execution_order)
+    end
+
+    @testset "present method extensions do not trigger false LayerError" begin
+        present_show = Cell("Base.show(io::IO, x::Int) = print(io, x)"; id=UUID("63200000-0000-4000-8000-000000000001"), sheet="summary.jl", layer=:present)
+        calc_cell = Cell("formatted = sprint(show, 42)"; id=UUID("63200000-0000-4000-8000-000000000002"), sheet="calc.jl", layer=:transform)
+
+        topo = analyze([present_show, calc_cell])
+
+        @test topo.statuses[present_show.id] == :ok
+        @test topo.statuses[calc_cell.id] == :ok
+        @test isempty(topo.diagnostics)
+    end
+
+    @testset "load-time type, signature, and macro references order sheets" begin
+        # Struct supertype and field type evaluate at include time.
+        sub_cell = Cell("struct Sub <: Bar; x::Foo; end"; id=UUID("63300000-0000-4000-8000-000000000001"), sheet="a.jl")
+        bar_cell = Cell("abstract type Bar end"; id=UUID("63300000-0000-4000-8000-000000000002"), sheet="b.jl")
+        foo_cell = Cell("struct Foo; x::Int; end"; id=UUID("63300000-0000-4000-8000-000000000003"), sheet="b.jl")
+        topo_types = analyze([sub_cell, bar_cell, foo_cell])
+        @test topo_types.include_order == ["b.jl", "a.jl"]
+
+        # Method argument type annotations evaluate at include time.
+        fn_cell = Cell("read_x(v::Foo) = v.x"; id=UUID("63300000-0000-4000-8000-000000000004"), sheet="a.jl")
+        topo_sig = analyze([fn_cell, foo_cell])
+        @test topo_sig.include_order == ["b.jl", "a.jl"]
+
+        # Macros expand at include time at top level and inside function bodies.
+        macro_top = Cell("expanded_top = @id_macro 1"; id=UUID("63300000-0000-4000-8000-000000000005"), sheet="a.jl")
+        macro_def = Cell("macro id_macro(x); x; end"; id=UUID("63300000-0000-4000-8000-000000000006"), sheet="b.jl")
+        topo_macro_top = analyze([macro_top, macro_def])
+        @test topo_macro_top.include_order == ["b.jl", "a.jl"]
+
+        macro_body = Cell("wrap(x) = @id_macro x"; id=UUID("63300000-0000-4000-8000-000000000007"), sheet="a.jl")
+        topo_macro_body = analyze([macro_body, macro_def])
+        @test topo_macro_body.include_order == ["b.jl", "a.jl"]
+
+        # Global reads inside a function body stay call-time and do not cause a sheet cycle.
+        helper = Cell("add_base(x) = x + base_value"; id=UUID("63300000-0000-4000-8000-000000000008"), sheet="a.jl")
+        base = Cell("base_value = 10"; id=UUID("63300000-0000-4000-8000-000000000009"), sheet="b.jl")
+        call = Cell("result_value = add_base(5)"; id=UUID("63300000-0000-4000-8000-000000000010"), sheet="b.jl")
+        topo_body_ref = analyze([helper, base, call])
+        @test topo_body_ref.include_order == ["a.jl", "b.jl"]
+    end
+
+    @testset "overlapping multiple definitions report all conflicting cells" begin
+        both_a = Cell("dup_a = 1\ndup_b = 2"; id=UUID("63400000-0000-4000-8000-000000000001"), sheet="s.jl")
+        both_b = Cell("dup_a = 3\ndup_b = 4"; id=UUID("63400000-0000-4000-8000-000000000002"), sheet="s.jl")
+        only_a = Cell("dup_a = 5"; id=UUID("63400000-0000-4000-8000-000000000003"), sheet="s.jl")
+
+        topo = analyze([both_a, both_b, only_a])
+        all_ids = sort([both_a.id, both_b.id, only_a.id]; by=string)
+        @test [c.id for c in topo.diagnostics[both_a.id].cells] == all_ids
+        @test topo.diagnostics[both_a.id].symbols == [:dup_a, :dup_b]
+        @test [c.id for c in topo.diagnostics[only_a.id].cells] == all_ids
+        @test topo.diagnostics[only_a.id].symbols == [:dup_a]
+
+        split_both = Cell("split_a = 1\nsplit_b = 2"; id=UUID("63400000-0000-4000-8000-000000000004"), sheet="s.jl")
+        split_a = Cell("split_a = 3"; id=UUID("63400000-0000-4000-8000-000000000005"), sheet="s.jl")
+        split_b = Cell("split_b = 4"; id=UUID("63400000-0000-4000-8000-000000000006"), sheet="s.jl")
+
+        topo_split = analyze([split_both, split_a, split_b])
+        @test [c.id for c in topo_split.diagnostics[split_both.id].cells] == sort([split_both.id, split_a.id, split_b.id]; by=string)
+        @test topo_split.diagnostics[split_both.id].symbols == [:split_a, :split_b]
+        @test [c.id for c in topo_split.diagnostics[split_a.id].cells] == sort([split_both.id, split_a.id]; by=string)
+        @test [c.id for c in topo_split.diagnostics[split_b.id].cells] == sort([split_both.id, split_b.id]; by=string)
+
+        # Conflicting method signatures do not pull in unrelated methods of the same function.
+        m1 = Cell("fn_dup(x::Int) = x + 1"; id=UUID("63400000-0000-4000-8000-000000000007"), sheet="s.jl")
+        m2 = Cell("fn_dup(x::Int) = x + 2"; id=UUID("63400000-0000-4000-8000-000000000008"), sheet="s.jl")
+        m3 = Cell("fn_dup(x::Float64) = x + 3"; id=UUID("63400000-0000-4000-8000-000000000009"), sheet="s.jl")
+
+        topo_methods = analyze([m1, m2, m3])
+        @test topo_methods.statuses[m1.id] == :error
+        @test topo_methods.statuses[m2.id] == :error
+        @test topo_methods.statuses[m3.id] == :ok
+        @test [c.id for c in topo_methods.diagnostics[m1.id].cells] == sort([m1.id, m2.id]; by=string)
+        @test topo_methods.diagnostics[m1.id].symbols == [:fn_dup]
+    end
+
+    @testset "mutable Cell identity works with PlutoDependencyExplorer.updated_topology" begin
+        c1 = Cell("x_val = 1"; id=UUID("63500000-0000-4000-8000-000000000001"), sheet="s.jl")
+        c2 = Cell("y_val = x_val + 1"; id=UUID("63500000-0000-4000-8000-000000000002"), sheet="s.jl")
+        initial = analyze([c1, c2]).topology
+
+        parse_count = Ref(0)
+        parse_cell(c) = (parse_count[] += 1; Meta.parseall(c.code; filename=something(c.sheet, "<cell>")))
+
+        c1.disabled = true
+        disabled_topo = PlutoDependencyExplorer.updated_topology(
+            initial, [c1, c2], [c1];
+            get_code_str=c -> c.code,
+            get_code_expr=parse_cell,
+            get_cell_disabled=c -> c.disabled,
+        )
+        @test c1 in disabled_topo.disabled_cells
+        @test parse_count[] == 0
+
+        c1.disabled = false
+        enabled_topo = PlutoDependencyExplorer.updated_topology(
+            disabled_topo, [c1, c2], [c1];
+            get_code_str=c -> c.code,
+            get_code_expr=parse_cell,
+            get_cell_disabled=c -> c.disabled,
+        )
+        @test !(c1 in enabled_topo.disabled_cells)
+        @test parse_count[] == 0
+
+        c1.folded = true
+        c1.metadata["note"] = "ui-only"
+        ui_topo = PlutoDependencyExplorer.updated_topology(
+            enabled_topo, [c1, c2], [c1];
+            get_code_str=c -> c.code,
+            get_code_expr=parse_cell,
+            get_cell_disabled=c -> c.disabled,
+        )
+        @test ui_topo.codes[c1] == enabled_topo.codes[c1]
+        @test parse_count[] == 0
     end
 
     @testset "mutual function calls across sheets stay valid" begin

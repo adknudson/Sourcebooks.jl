@@ -129,17 +129,179 @@ function top_level_definitions(symstate::ExpressionExplorer.SymbolsState)::Set{S
     return found
 end
 
-"""
-    top_level_references(symstate)
+function collect_macro_references!(found::Set{Symbol}, symstate::ExpressionExplorer.SymbolsState)
+    for call in symstate.macrocalls
+        push!(found, call.joined)
+        push!(found, first(call.parts))
+    end
+    for body in values(symstate.funcdefs)
+        collect_macro_references!(found, body)
+    end
+    return found
+end
 
-The symbols the cell reads while its code runs: variable reads plus top-level
-function calls. Body-only uses are deferred to call time and stay out.
+function collect_type_param!(found::Set{Symbol}, param, bound::Set{Symbol}, local_bound::Set{Symbol})
+    if param isa Symbol
+        push!(local_bound, param)
+    elseif param isa Expr && param.head in (:<:, :>:) && length(param.args) == 2
+        param.args[1] isa Symbol && push!(local_bound, param.args[1])
+        collect_type_expr!(found, param.args[2], bound)
+    elseif param isa Expr && param.head === :comparison && length(param.args) == 5
+        param.args[3] isa Symbol && push!(local_bound, param.args[3])
+        collect_type_expr!(found, param.args[1], bound)
+        collect_type_expr!(found, param.args[5], bound)
+    end
+    return local_bound
+end
+
+function collect_type_expr!(found::Set{Symbol}, expr, bound::Set{Symbol})
+    if expr isa Symbol
+        expr in bound || push!(found, expr)
+    elseif expr isa Expr
+        if expr.head === :.
+            !isempty(expr.args) && collect_type_expr!(found, expr.args[1], bound)
+        elseif expr.head === :where && !isempty(expr.args)
+            local_bound = copy(bound)
+            for param in expr.args[2:end]
+                collect_type_param!(found, param, local_bound, local_bound)
+            end
+            collect_type_expr!(found, expr.args[1], local_bound)
+        elseif expr.head in (:curly, :call, :tuple, :ref, :<:, :>:, :..., :braces)
+            for arg in expr.args
+                collect_type_expr!(found, arg, bound)
+            end
+        end
+    end
+    return found
+end
+
+function collect_type_header!(found::Set{Symbol}, header, bound::Set{Symbol})
+    local_bound = copy(bound)
+    name_part = header
+    super_part = nothing
+    if header isa Expr && header.head === :(<:) && length(header.args) == 2
+        name_part = header.args[1]
+        super_part = header.args[2]
+    end
+    if name_part isa Expr && name_part.head === :curly && length(name_part.args) >= 2
+        for param in name_part.args[2:end]
+            collect_type_param!(found, param, local_bound, local_bound)
+        end
+    end
+    super_part === nothing || collect_type_expr!(found, super_part, local_bound)
+    return local_bound
+end
+
+function collect_arg_type!(found::Set{Symbol}, arg, bound::Set{Symbol})
+    arg isa Expr || return found
+    if arg.head === :parameters
+        for item in arg.args
+            collect_arg_type!(found, item, bound)
+        end
+    elseif arg.head === :kw && !isempty(arg.args)
+        # Default values evaluate at call time, so inspect only the parameter pattern.
+        collect_arg_type!(found, arg.args[1], bound)
+    elseif arg.head === :... && !isempty(arg.args)
+        collect_arg_type!(found, arg.args[1], bound)
+    elseif arg.head === :(::) && !isempty(arg.args)
+        collect_type_expr!(found, last(arg.args), bound)
+    end
+    return found
+end
+
+function is_function_signature(expr)
+    while expr isa Expr && expr.head === :where && !isempty(expr.args)
+        expr = expr.args[1]
+    end
+    if expr isa Expr && expr.head === :(::) && length(expr.args) == 2
+        expr = expr.args[1]
+    end
+    return expr isa Expr && expr.head === :call
+end
+
+function collect_signature_refs!(found::Set{Symbol}, sig, bound::Set{Symbol})
+    local_bound = copy(bound)
+    while sig isa Expr && sig.head === :where && !isempty(sig.args)
+        for param in sig.args[2:end]
+            collect_type_param!(found, param, local_bound, local_bound)
+        end
+        sig = sig.args[1]
+    end
+    # Return type annotations evaluate at call time, so strip them.
+    if sig isa Expr && sig.head === :(::) && length(sig.args) == 2
+        sig = sig.args[1]
+    end
+    if sig isa Expr && sig.head === :call && !isempty(sig.args)
+        callee = sig.args[1]
+        if callee isa Expr && callee.head === :(::) && !isempty(callee.args)
+            collect_type_expr!(found, last(callee.args), local_bound)
+        elseif callee isa Expr && callee.head === :. && !isempty(callee.args)
+            collect_type_expr!(found, callee.args[1], local_bound)
+        end
+        for arg in sig.args[2:end]
+            collect_arg_type!(found, arg, local_bound)
+        end
+    end
+    return found
+end
+
+function collect_load_time_type_refs!(found::Set{Symbol}, expr)
+    expr isa Expr || return found
+    if expr.head in (:toplevel, :block, :const, :global)
+        for arg in expr.args
+            collect_load_time_type_refs!(found, arg)
+        end
+    elseif expr.head === :macrocall && length(expr.args) >= 3
+        for arg in expr.args[3:end]
+            collect_load_time_type_refs!(found, arg)
+        end
+    elseif expr.head === :abstract && !isempty(expr.args)
+        collect_type_header!(found, expr.args[1], Set{Symbol}())
+    elseif expr.head === :primitive && length(expr.args) == 2
+        local_bound = collect_type_header!(found, expr.args[1], Set{Symbol}())
+        collect_type_expr!(found, expr.args[2], local_bound)
+    elseif expr.head === :struct && length(expr.args) == 3
+        local_bound = collect_type_header!(found, expr.args[2], Set{Symbol}())
+        body = expr.args[3]
+        if body isa Expr && body.head === :block
+            for stmt in body.args
+                item = (stmt isa Expr && stmt.head === :const && !isempty(stmt.args)) ? stmt.args[1] : stmt
+                if item isa Expr && item.head === :function && !isempty(item.args)
+                    collect_signature_refs!(found, item.args[1], local_bound)
+                elseif item isa Expr && item.head === :(=) && length(item.args) == 2
+                    if is_function_signature(item.args[1])
+                        collect_signature_refs!(found, item.args[1], local_bound)
+                    elseif item.args[1] isa Expr && item.args[1].head === :(::) && !isempty(item.args[1].args)
+                        collect_type_expr!(found, last(item.args[1].args), local_bound)
+                    end
+                elseif item isa Expr && item.head === :(::) && !isempty(item.args)
+                    collect_type_expr!(found, last(item.args), local_bound)
+                end
+            end
+        end
+    elseif expr.head === :function && !isempty(expr.args)
+        collect_signature_refs!(found, expr.args[1], Set{Symbol}())
+    elseif expr.head === :(=) && length(expr.args) == 2 && is_function_signature(expr.args[1])
+        collect_signature_refs!(found, expr.args[1], Set{Symbol}())
+    end
+    return found
+end
+
 """
-function top_level_references(symstate::ExpressionExplorer.SymbolsState)::Set{Symbol}
+    top_level_references(symstate, expr)
+
+The symbols the cell reads while its code loads: top-level variable reads,
+top-level function calls, macro calls at any depth, type declaration headers
+and field types, and method signature type annotations. Function body reads
+and calls wait until call time and stay out.
+"""
+function top_level_references(symstate::ExpressionExplorer.SymbolsState, expr::Expr)::Set{Symbol}
     found = Set{Symbol}(symstate.references)
     for call in symstate.funccalls
         push!(found, call.joined)
     end
+    collect_macro_references!(found, symstate)
+    collect_load_time_type_refs!(found, expr)
     return found
 end
 
@@ -164,23 +326,23 @@ function build_notebook_topology(active::Vector{Cell}, parsed::Dict{Cell,Expr}, 
 end
 
 """
-    sheet_edges(active, symstates, sheets)
+    sheet_edges(runnable, parsed, symstates, known_sheets)
 
 Return `(edge_symbols, edge_cells)` keyed by `from_sheet => to_sheet`. An edge
-means the target sheet reads a value the source sheet creates at top level, so
+means the target sheet reads a value the source sheet creates at load time, so
 the source must be included first. Edges inside one sheet do not constrain the
 include order, so they are skipped.
 """
-function sheet_edges(active::Vector{Cell}, symstates::Dict{Cell,ExpressionExplorer.SymbolsState}, known_sheets::Set{String})
+function sheet_edges(runnable::Vector{Cell}, parsed::Dict{Cell,Expr}, symstates::Dict{Cell,ExpressionExplorer.SymbolsState}, known_sheets::Set{String})
     definers = Dict{Symbol,Dict{String,Vector{Cell}}}()
     referencers = Dict{Symbol,Dict{String,Vector{Cell}}}()
-    for cell in active
+    for cell in runnable
         cell.sheet === nothing && continue
         for sym in top_level_definitions(symstates[cell])
             per_sym = get!(definers, sym, Dict{String,Vector{Cell}}())
             push!(get!(per_sym, cell.sheet, Cell[]), cell)
         end
-        for sym in top_level_references(symstates[cell])
+        for sym in top_level_references(symstates[cell], parsed[cell])
             per_sym = get!(referencers, sym, Dict{String,Vector{Cell}}())
             push!(get!(per_sym, cell.sheet, Cell[]), cell)
         end
@@ -353,42 +515,48 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
         cell => ExpressionExplorer.ReactiveNode(symstates[cell]) for cell in active
     )
     topology = build_notebook_topology(active, parsed, nodes)
-    order = PlutoDependencyExplorer.topological_order(topology)
+
+    # Check layer rules before cycle detection so a present-to-calculation loop
+    # reports `LayerError` on the calculation cell instead of a variable cycle.
+    present_values = Set{Symbol}()
+    for cell in active
+        cell.layer === :present || continue
+        node = nodes[cell]
+        union!(present_values, node.definitions, node.funcdefs_without_signatures)
+    end
+    layer_errors = Cell[]
+    for cell in active
+        !(cell.layer in (:define, :transform)) && continue
+        bad = nodes[cell].references ∩ present_values
+        if !isempty(bad)
+            statuses[cell.id] = :error
+            diagnostics[cell.id] = LayerError(cell, sorted_symbols(bad))
+            push!(layer_errors, cell)
+        end
+    end
+
+    order_topology = PlutoDependencyExplorer.exclude_roots(topology, layer_errors)
+    order = PlutoDependencyExplorer.topological_order(order_topology)
 
     # Turn Pluto's per-cell reactivity errors into reported diagnostics.
     for (cell, err) in order.errable
         statuses[cell.id] = :error
     end
     for (cell, err) in order.errable
-        group = Cell[other for (other, other_err) in order.errable if other_err isa typeof(err) && other_err.syms == err.syms]
-        diagnosis = if err isa PlutoDependencyExplorer.CyclicReferenceError
-            CyclicReferenceError(sorted_cells(group), sorted_symbols(err.syms))
+        if err isa PlutoDependencyExplorer.CyclicReferenceError
+            group = Cell[
+                other for (other, other_err) in order.errable
+                if other_err isa PlutoDependencyExplorer.CyclicReferenceError && other_err.syms == err.syms
+            ]
+            diagnostics[cell.id] = CyclicReferenceError(sorted_cells(group), sorted_symbols(err.syms))
         else
-            MultipleDefinitionsError(sorted_cells(group), sorted_symbols(err.syms))
-        end
-        for other in group
-            diagnostics[other.id] = diagnosis
-        end
-    end
-
-    # A define or transform cell may not read a value a present cell creates.
-    present_values = Set{Symbol}()
-    for cell in active
-        cell.layer === :present || continue
-        node = nodes[cell]
-        union!(present_values, node.definitions, node.funcdefs_without_signatures, node.soft_definitions)
-    end
-    for cell in active
-        !(cell.layer in (:define, :transform)) && continue
-        get(statuses, cell.id, :ok) === :error && continue
-        bad = nodes[cell].references ∩ present_values
-        if !isempty(bad)
-            statuses[cell.id] = :error
-            diagnostics[cell.id] = LayerError(cell, sorted_symbols(bad))
+            assigners = PlutoDependencyExplorer.where_assigned(order_topology, cell)
+            syms = PlutoDependencyExplorer.MultipleDefinitionsError(order_topology, cell, assigners).syms
+            diagnostics[cell.id] = MultipleDefinitionsError(sorted_cells(assigners), sorted_symbols(syms))
         end
     end
 
-    # Mark transitive dependents of failing cells as blocked.
+    # Mark transitive dependents of failing cells as blocked across the full graph.
     queue = Cell[cell for cell in active if statuses[cell.id] === :error]
     while !isempty(queue)
         cell = pop!(queue)
@@ -402,8 +570,9 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
 
     execution_order = Cell[cell for cell in order.runnable if statuses[cell.id] === :ok]
 
-    # Sheets need an include order of their own, from top-level links only.
-    edge_symbols, edge_cells_map = sheet_edges(active, symstates, known_sheets)
+    # Sheets need an include order from runnable cells only. Static-error cells
+    # stay commented out on disk and do not run in plain Julia.
+    edge_symbols, edge_cells_map = sheet_edges(execution_order, parsed, symstates, known_sheets)
     adjacency = Dict{String,Vector{String}}()
     for (from_sheet, to_sheet) in keys(edge_symbols)
         list = get!(adjacency, from_sheet, String[])
