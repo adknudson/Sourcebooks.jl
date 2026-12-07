@@ -7,7 +7,7 @@ using Random
 using ExpressionExplorer
 using PlutoDependencyExplorer
 import HTTP
-import JSON3
+import MsgPack
 
 include_dependency("../Project.toml")
 const SOURCEBOOKS_VERSION = pkgversion(@__MODULE__)

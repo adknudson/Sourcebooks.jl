@@ -3,7 +3,7 @@ using Dates
 using HTTP
 using UUIDs
 using Sourcebooks
-import JSON3
+import MsgPack
 
 const SERVER_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
 const SERVER_FRONTEND_ROOT = joinpath(@__DIR__, "..", "frontend")
@@ -20,16 +20,17 @@ end
 auth_headers(token::AbstractString=SERVER_TOKEN) = ["Authorization" => "Bearer $token"]
 cookie_headers(token::AbstractString=SERVER_TOKEN) = ["Cookie" => "sourcebooks_token=$token"]
 response_text(response) = String(response.body)
-response_json(response) = JSON3.read(response_text(response))
+response_msgpack(response) = Sourcebooks.unpack_msgpack(response.body)
 
 function server_get(url, token=SERVER_TOKEN; headers=auth_headers(token))
     return HTTP.get(url; headers=headers, status_exception=false)
 end
 
 function server_post(url, token, payload=Dict{String,Any}())
+    headers = vcat(auth_headers(token), ["Content-Type" => "application/msgpack"])
     return HTTP.request("POST", url;
-        headers=auth_headers(token),
-        body=JSON3.write(payload),
+        headers=headers,
+        body=Sourcebooks.pack_msgpack(payload),
         status_exception=false,
     )
 end
@@ -79,6 +80,77 @@ end
 
     write(config, "[[[")
     @test isempty(Sourcebooks.read_recent(config))
+
+    # Trailing slashes and non-string TOML fields stay valid.
+    slash_dir = joinpath(root, "NoTomlDir")
+    mkpath(slash_dir)
+    @test Sourcebooks.project_name(slash_dir * "/") == "NoTomlDir"
+
+    Sourcebooks.record_recent!(first_root; config_path=config)
+    Sourcebooks.record_recent!(first_root * "/"; config_path=config)
+    recent = Sourcebooks.read_recent(config)
+    @test length(recent) == 1
+    @test !endswith(recent[1].root, "/")
+
+    write(config, "[[recent]]\nroot = \"$(escape_string(first_root))\"\nname = 123\nlast_opened = 456\n")
+    recent = Sourcebooks.read_recent(config)
+    @test length(recent) == 1
+    @test recent[1].name == "First"
+    @test recent[1].last_opened == ""
+
+    if !Sys.iswindows() && !Sys.isapple()
+        withenv("SOURCEBOOKS_CONFIG" => "", "XDG_CONFIG_HOME" => "") do
+            @test Sourcebooks.default_config_path() == joinpath(homedir(), ".config", "Sourcebooks", "config.toml")
+        end
+    end
+end
+
+@testset "token comparison" begin
+    @test Sourcebooks.secure_equals("abc", "abc")
+    @test !Sourcebooks.secure_equals("abc", "abd")
+    # Equal character count with different byte counts must not match.
+    @test !Sourcebooks.secure_equals(String(UInt8[0x61, 0xc3]), "aé")
+end
+
+@testset "msgpack codec" begin
+    id = uuid4()
+    encoded = Sourcebooks.pack_msgpack(Dict(
+        "id" => id,
+        "version" => v"0.1.0",
+        "count" => 3,
+        "flag" => true,
+    ))
+    decoded = Sourcebooks.unpack_msgpack(encoded)
+    @test decoded["id"] == string(id)
+    @test decoded["version"] == "0.1.0"
+    @test decoded["count"] === Int64(3)
+    @test decoded["flag"] === true
+end
+
+@testset "auto port fallback" begin
+    config = joinpath(mktempdir(), "config.toml")
+    first_state = Sourcebooks.start_server(;
+        host="127.0.0.1",
+        port=0,
+        token=SERVER_TOKEN,
+        config_path=config,
+        frontend_dir=SERVER_FRONTEND_ROOT,
+    )
+    second_state = nothing
+    try
+        second_state = Sourcebooks.start_server(;
+            host="127.0.0.1",
+            port=nothing,
+            port_hint=first_state.port,
+            token=SERVER_TOKEN,
+            config_path=config,
+            frontend_dir=SERVER_FRONTEND_ROOT,
+        )
+        @test second_state.port > first_state.port
+    finally
+        second_state === nothing || Sourcebooks.stop_server!(second_state)
+        Sourcebooks.stop_server!(first_state)
+    end
 end
 
 @testset "local server" begin
@@ -86,6 +158,10 @@ end
     base = "http://127.0.0.1:$(state.port)"
     try
         @testset "token auth" begin
+            response = HTTP.get(base * "/ping"; status_exception=false)
+            @test response.status == 200
+            @test response_text(response) == "OK!"
+
             response = HTTP.get(base * "/"; status_exception=false)
             @test response.status == 403
             @test occursin("session token", response_text(response))
@@ -97,18 +173,26 @@ end
             @test response.status == 200
             @test occursin("text/html", HTTP.header(response, "Content-Type"))
             @test occursin("Sourcebooks", response_text(response))
+            @test !occursin(SERVER_TOKEN, response_text(response))
+            @test occursin("sourcebooks_token=$SERVER_TOKEN", HTTP.header(response, "Set-Cookie"))
+            @test HTTP.header(response, "Referrer-Policy") == "same-origin"
+            @test HTTP.header(response, "X-Content-Type-Options") == "nosniff"
+
+            response = server_get("$base/api/home?token=$SERVER_TOKEN"; headers=Pair{String,String}[])
+            @test response.status == 200
+            @test HTTP.header(response, "Content-Type") == "application/msgpack"
             @test occursin("sourcebooks_token=$SERVER_TOKEN", HTTP.header(response, "Set-Cookie"))
 
             response = server_get(base * "/api/home"; headers=cookie_headers())
             @test response.status == 200
-            @test response_json(response).version == string(Sourcebooks.SOURCEBOOKS_VERSION)
+            @test response_msgpack(response)["version"] == string(Sourcebooks.SOURCEBOOKS_VERSION)
         end
 
         @testset "static assets" begin
             response = server_get(base * "/assets/launcher.js")
             @test response.status == 200
             @test occursin("text/javascript", HTTP.header(response, "Content-Type"))
-            @test occursin("requestJSON", response_text(response))
+            @test occursin("requestMsgPack", response_text(response))
 
             response = server_get(base * "/assets/style.css")
             @test response.status == 200
@@ -116,15 +200,51 @@ end
 
             response = server_get(base * "/assets/missing.js")
             @test response.status == 404
+
+            response = server_get(base * "/assets/..%2FProject.toml")
+            @test response.status == 404
         end
 
         @testset "api validation" begin
             response = server_post(base * "/api/open", SERVER_TOKEN, Dict{String,Any}())
             @test response.status == 400
-            @test haskey(response_json(response), :error)
+            @test haskey(response_msgpack(response), "error")
+
+            # Truncated MessagePack bytes return 400 instead of 500.
+            response = HTTP.request("POST", base * "/api/open";
+                headers=vcat(auth_headers(), ["Content-Type" => "application/msgpack"]),
+                body=UInt8[0xc1],
+                status_exception=false,
+            )
+            @test response.status == 400
+            @test haskey(response_msgpack(response), "error")
+
+            # Non-string map keys return 400 instead of 500.
+            response = HTTP.request("POST", base * "/api/open";
+                headers=vcat(auth_headers(), ["Content-Type" => "application/msgpack"]),
+                body=MsgPack.pack(Dict(1 => "bad")),
+                status_exception=false,
+            )
+            @test response.status == 400
 
             response = server_post(base * "/api/sessions/not-a-uuid/close", SERVER_TOKEN)
             @test response.status == 400
+
+            response = server_post(base * "/api/sessions/%C3%A9/close", SERVER_TOKEN)
+            @test response.status == 400
+
+            response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
+                "name" => "BadKind",
+                "root" => joinpath(mktempdir(), "BadKind"),
+                "sheets" => [Dict("name" => "main", "kind" => ["bad"])],
+            ))
+            @test response.status == 400
+
+            response = HTTP.request("DELETE", base * "/api/home";
+                headers=auth_headers(),
+                status_exception=false,
+            )
+            @test response.status == 405
 
             response = server_get(base * "/api/missing")
             @test response.status == 404
@@ -138,7 +258,7 @@ end
 
             response = server_get(base * "/api/paths?path=" * joinpath(parent, "Al"))
             @test response.status == 200
-            matches = response_json(response).matches
+            matches = response_msgpack(response)["matches"]
             @test any(match -> endswith(match, "Alpha/"), matches)
             @test any(match -> endswith(match, "Alpine/"), matches)
             @test !any(match -> endswith(match, "Beta/"), matches)
@@ -148,23 +268,25 @@ end
             root = copy_server_example()
             response = server_post(base * "/api/open", SERVER_TOKEN, Dict("path" => root))
             @test response.status == 200
-            session = response_json(response).session
-            @test session.name == "ReactiveProject"
-            @test session.status == "ready"
-            @test session.sheets == 3
-            id = String(session.id)
+            session = response_msgpack(response)["session"]
+            @test session["name"] == "ReactiveProject"
+            @test session["status"] == "ready"
+            @test session["sheets"] == 3
+            id = String(session["id"])
 
             recent = Sourcebooks.read_recent(config)
             @test recent[1].name == "ReactiveProject"
             @test recent[1].root == abspath(root)
 
-            # A second open request reuses the live session.
-            response = server_post(base * "/api/open", SERVER_TOKEN, Dict("path" => root))
-            @test String(response_json(response).session.id) == id
+            # A second open request reuses the live session, even with a trailing slash.
+            response = server_post(base * "/api/open", SERVER_TOKEN, Dict("path" => root * "/"))
+            @test String(response_msgpack(response)["session"]["id"]) == id
+            @test length(Sourcebooks.read_recent(config)) == 1
 
             response = server_post(base * "/api/sessions/$id/close", SERVER_TOKEN)
             @test response.status == 200
-            @test isempty(response_json(server_get(base * "/api/home")).sessions)
+            @test isempty(response_msgpack(response)["home"]["sessions"])
+            @test isempty(response_msgpack(server_get(base * "/api/home"))["sessions"])
 
             response = server_post(base * "/api/sessions/$id/close", SERVER_TOKEN)
             @test response.status == 404
@@ -183,34 +305,54 @@ end
             )
             response = server_post(base * "/api/new", SERVER_TOKEN, payload)
             @test response.status == 201
-            session = response_json(response).session
-            @test session.name == "NewBook"
-            @test session.sheets == 3
+            session = response_msgpack(response)["session"]
+            @test session["name"] == "NewBook"
+            @test session["sheets"] == 3
 
             source = joinpath(root, "src")
             @test isfile(joinpath(source, "NewBook.jl"))
             @test Sourcebooks.read_sheet_file(joinpath(source, "summary.jl")).kind === :summary
             @test Sourcebooks.read_sheet_file(joinpath(source, "inputs.jl")).kind === :calculation
 
-            id = String(session.id)
+            id = String(session["id"])
             @test server_post(base * "/api/sessions/$id/close", SERVER_TOKEN).status == 200
         end
 
         @testset "websocket messages" begin
-            url = "ws://127.0.0.1:$(state.port)/ws?token=$SERVER_TOKEN"
-            HTTP.WebSockets.open(url) do ws
-                hello = JSON3.read(String(HTTP.WebSockets.receive(ws)))
-                @test hello.type == "hello"
-                @test hello.version == string(Sourcebooks.SOURCEBOOKS_VERSION)
+            url = "ws://127.0.0.1:$(state.port)/ws"
+            ws_headers = [
+                "Cookie" => "sourcebooks_token=$SERVER_TOKEN",
+                "Origin" => "https://proxy.example.test",
+            ]
+            HTTP.WebSockets.open(url; headers=ws_headers) do ws
+                hello = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+                @test hello["type"] == "hello"
+                @test hello["version"] == string(Sourcebooks.SOURCEBOOKS_VERSION)
 
-                HTTP.WebSockets.send(ws, JSON3.write(Dict("type" => "ping")))
-                pong = JSON3.read(String(HTTP.WebSockets.receive(ws)))
-                @test pong.type == "pong"
+                HTTP.WebSockets.send(ws, Sourcebooks.pack_msgpack(Dict("type" => "ping")))
+                pong = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+                @test pong["type"] == "pong"
 
-                HTTP.WebSockets.send(ws, JSON3.write(Dict("type" => "refresh")))
-                refreshed = JSON3.read(String(HTTP.WebSockets.receive(ws)))
-                @test refreshed.type == "home"
-                @test haskey(refreshed.home, :sessions)
+                HTTP.WebSockets.send(ws, Sourcebooks.pack_msgpack(Dict("type" => "refresh")))
+                refreshed = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+                @test refreshed["type"] == "home"
+                @test haskey(refreshed["home"], "sessions")
+
+                # Opening and closing a session broadcasts home updates to live sockets.
+                root = copy_server_example()
+                open_resp = server_post(base * "/api/open", SERVER_TOKEN, Dict("path" => root))
+                @test open_resp.status == 200
+                opened_id = String(response_msgpack(open_resp)["session"]["id"])
+
+                pushed_open = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+                @test pushed_open["type"] == "home"
+                @test any(item -> String(item["id"]) == opened_id, pushed_open["home"]["sessions"])
+
+                close_resp = server_post(base * "/api/sessions/$opened_id/close", SERVER_TOKEN)
+                @test close_resp.status == 200
+                pushed_close = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+                @test pushed_close["type"] == "home"
+                @test isempty(pushed_close["home"]["sessions"])
             end
 
             bad_url = "ws://127.0.0.1:$(state.port)/ws?token=wrong"
@@ -221,4 +363,26 @@ end
     finally
         Sourcebooks.stop_server!(state)
     end
+end
+
+@testset "shutdown closes active websockets" begin
+    state, _ = start_test_server()
+    ws_url = "ws://127.0.0.1:$(state.port)/ws?token=$SERVER_TOKEN"
+    ready = Channel{Bool}(1)
+    client_task = @async begin
+        try
+            HTTP.WebSockets.open(ws_url) do ws
+                HTTP.WebSockets.receive(ws)
+                put!(ready, true)
+                for _ in ws
+                end
+            end
+        catch
+        end
+    end
+    @test take!(ready)
+    Sourcebooks.stop_server!(state)
+    wait(client_task)
+    @test isempty(state.clients)
+    @test isempty(state.sessions)
 end

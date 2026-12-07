@@ -1,25 +1,40 @@
 import { h, render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
+import { decode, encode } from "@msgpack/msgpack";
 
 const html = htm.bind(h);
-const config = window.__SOURCEBOOKS__ || {};
-const authToken = config.token || new URLSearchParams(location.search).get("token") || "";
 const STARTER_SHEETS = "summary, inputs, calculations";
 
-async function requestJSON(url, options = {}) {
-  const headers = new Headers(options.headers || {});
-  if (authToken) headers.set("Authorization", `Bearer ${authToken}`);
-  if (options.body) headers.set("Content-Type", "application/json");
+// Remove the one-time token parameter once the HttpOnly cookie is set.
+if (new URLSearchParams(location.search).has("token")) {
+  const clean = new URL(location.href);
+  clean.searchParams.delete("token");
+  history.replaceState(null, "", clean.pathname + clean.search + clean.hash);
+}
 
-  const response = await fetch(url, { ...options, headers, credentials: "same-origin" });
-  const text = await response.text();
+async function requestMsgPack(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  const init = { ...options, headers, credentials: "same-origin" };
+  if (options.payload !== undefined) {
+    headers.set("Content-Type", "application/msgpack");
+    init.body = encode(options.payload);
+    delete init.payload;
+  }
+
+  const response = await fetch(url, init);
+  const buffer = await response.arrayBuffer();
   let data = {};
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = { error: text };
+  if (buffer.byteLength > 0) {
+    const contentType = response.headers.get("content-type") || "";
+    if (contentType.includes("application/msgpack")) {
+      try {
+        data = decode(new Uint8Array(buffer));
+      } catch {
+        data = { error: "Could not decode server response." };
+      }
+    } else {
+      data = { error: new TextDecoder().decode(buffer) };
     }
   }
   if (!response.ok) {
@@ -31,6 +46,10 @@ async function requestJSON(url, options = {}) {
 function formatTime(value) {
   if (!value) return "never";
   return value.replace("T", " ");
+}
+
+function isSummarySheetName(name) {
+  return name === "summary" || name === "summary.jl";
 }
 
 function StatusDot({ status }) {
@@ -112,16 +131,22 @@ function OpenProject({ onOpened, busy, setBusy, setError }) {
   const [path, setPath] = useState("");
   const [suggestions, setSuggestions] = useState([]);
   const timer = useRef(null);
+  const requestSeq = useRef(0);
+
+  useEffect(() => {
+    return () => clearTimeout(timer.current);
+  }, []);
 
   function changed(value) {
     setPath(value);
     clearTimeout(timer.current);
+    const seq = ++requestSeq.current;
     timer.current = setTimeout(async () => {
       try {
-        const result = await requestJSON(`/api/paths?path=${encodeURIComponent(value)}`);
-        setSuggestions(result.matches || []);
+        const result = await requestMsgPack(`/api/paths?path=${encodeURIComponent(value)}`);
+        if (seq === requestSeq.current) setSuggestions(result.matches || []);
       } catch {
-        setSuggestions([]);
+        if (seq === requestSeq.current) setSuggestions([]);
       }
     }, 120);
   }
@@ -131,11 +156,11 @@ function OpenProject({ onOpened, busy, setBusy, setError }) {
     setBusy("open");
     setError("");
     try {
-      const result = await requestJSON("/api/open", {
+      const result = await requestMsgPack("/api/open", {
         method: "POST",
-        body: JSON.stringify({ path }),
+        payload: { path },
       });
-      onOpened(result.session);
+      onOpened(result.session, result.home);
       setPath("");
     } catch (error) {
       setError(error.message);
@@ -183,7 +208,7 @@ function NewProject({ home, onOpened, busy, setBusy, setError }) {
       .filter(Boolean)
       .map((sheet) => ({
         name: sheet,
-        kind: starter && sheet === "summary" ? "summary" : "calculation",
+        kind: starter && isSummarySheetName(sheet) ? "summary" : "calculation",
       }));
   }
 
@@ -192,11 +217,11 @@ function NewProject({ home, onOpened, busy, setBusy, setError }) {
     setBusy("new");
     setError("");
     try {
-      const result = await requestJSON("/api/new", {
+      const result = await requestMsgPack("/api/new", {
         method: "POST",
-        body: JSON.stringify({ name, root, sheets: specs() }),
+        payload: { name, root, sheets: specs() },
       });
-      onOpened(result.session);
+      onOpened(result.session, result.home);
       setName("");
     } catch (error) {
       setError(error.message);
@@ -247,6 +272,7 @@ function NewProject({ home, onOpened, busy, setBusy, setError }) {
 
 function Home() {
   const [home, setHome] = useState(null);
+  const [version, setVersion] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
@@ -254,7 +280,9 @@ function Home() {
 
   async function refresh() {
     try {
-      setHome(await requestJSON("/api/home"));
+      const data = await requestMsgPack("/api/home");
+      setHome(data);
+      if (data.version) setVersion(data.version);
     } catch (failure) {
       setError(failure.message);
     }
@@ -266,42 +294,80 @@ function Home() {
 
   useEffect(() => {
     const scheme = location.protocol === "https:" ? "wss" : "ws";
-    const url = `${scheme}://${location.host}/ws?token=${encodeURIComponent(authToken)}`;
+    const url = `${scheme}://${location.host}/ws`;
     let socket = null;
-    try {
-      socket = new WebSocket(url);
-    } catch {
-      return undefined;
-    }
-    socket.onopen = () => setLive(true);
-    socket.onclose = () => setLive(false);
-    socket.onmessage = (event) => {
+    let reconnectTimer = null;
+    let retryDelay = 500;
+    let stopped = false;
+
+    function connect() {
+      if (stopped) return;
       try {
-        const message = JSON.parse(event.data);
-        if (message.type === "home" && message.home) setHome(message.home);
+        socket = new WebSocket(url);
+        socket.binaryType = "arraybuffer";
       } catch {
-        // Ignore messages that do not come from this server.
+        return;
       }
+      socket.onopen = () => {
+        const reconnected = retryDelay > 500;
+        retryDelay = 500;
+        setLive(true);
+        if (reconnected) {
+          socket.send(encode({ type: "refresh" }));
+        }
+      };
+      socket.onclose = () => {
+        setLive(false);
+        if (stopped) return;
+        reconnectTimer = setTimeout(() => {
+          retryDelay = Math.min(retryDelay * 2, 5000);
+          connect();
+        }, retryDelay);
+      };
+      socket.onmessage = (event) => {
+        try {
+          if (!(event.data instanceof ArrayBuffer)) return;
+          const message = decode(new Uint8Array(event.data));
+          if (message.type === "hello" && message.version) {
+            setVersion(message.version);
+          } else if (message.type === "home" && message.home) {
+            setHome(message.home);
+            if (message.home.version) setVersion(message.home.version);
+          }
+        } catch {
+          // Ignore messages that do not come from this server.
+        }
+      };
+    }
+
+    connect();
+    return () => {
+      stopped = true;
+      clearTimeout(reconnectTimer);
+      if (socket) socket.close();
     };
-    return () => socket.close();
   }, []);
 
-  function opened(session) {
+  function opened(session, nextHome) {
     setError("");
     setNotice(`Opened ${session.name}. The editor arrives in U02.`);
     setBusy("");
-    refresh();
+    if (nextHome) {
+      setHome(nextHome);
+    } else {
+      refresh();
+    }
   }
 
   async function openRecent(path) {
     setBusy("recent");
     setError("");
     try {
-      const result = await requestJSON("/api/open", {
+      const result = await requestMsgPack("/api/open", {
         method: "POST",
-        body: JSON.stringify({ path }),
+        payload: { path },
       });
-      opened(result.session);
+      opened(result.session, result.home);
     } catch (failure) {
       setError(failure.message);
       setBusy("");
@@ -312,9 +378,13 @@ function Home() {
     setBusy(id);
     setError("");
     try {
-      await requestJSON(`/api/sessions/${id}/close`, { method: "POST" });
+      const result = await requestMsgPack(`/api/sessions/${id}/close`, { method: "POST" });
       setNotice("Session shut down.");
-      await refresh();
+      if (result.home) {
+        setHome(result.home);
+      } else {
+        await refresh();
+      }
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -333,7 +403,7 @@ function Home() {
       </div>
       <div class="server-state">
         <span class="live ${live ? "on" : "off"}">${live ? "Live" : "Connecting"}</span>
-        <span class="muted">v${config.version || "unknown"}</span>
+        <span class="muted">v${version || "..."}</span>
       </div>
     </header>
 

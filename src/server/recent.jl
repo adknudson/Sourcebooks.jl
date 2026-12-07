@@ -14,6 +14,25 @@ end
 const RECENT_LIMIT = 20
 const TIMESTAMP_FORMAT = dateformat"yyyy-mm-ddTHH:MM:SS"
 
+function canonical_path(root::AbstractString)
+    expanded = abspath(expanduser(String(root)))
+    # Strip trailing separators while keeping filesystem roots valid.
+    return normpath(dirname(joinpath(expanded, "Project.toml")))
+end
+
+function same_path(left::AbstractString, right::AbstractString)
+    a = canonical_path(left)
+    b = canonical_path(right)
+    if ispath(a) && ispath(b)
+        try
+            return realpath(a) == realpath(b)
+        catch
+            # Fall back to normalized text when realpath fails on broken links.
+        end
+    end
+    return a == b
+end
+
 """
     default_config_path()
 
@@ -25,11 +44,13 @@ function default_config_path()
     isempty(override) || return abspath(expanduser(override))
 
     base = if Sys.iswindows()
-        get(ENV, "APPDATA", joinpath(homedir(), "AppData", "Roaming"))
+        appdata = get(ENV, "APPDATA", "")
+        isempty(appdata) ? joinpath(homedir(), "AppData", "Roaming") : appdata
     elseif Sys.isapple()
         joinpath(homedir(), "Library", "Application Support")
     else
-        get(ENV, "XDG_CONFIG_HOME", joinpath(homedir(), ".config"))
+        xdg = get(ENV, "XDG_CONFIG_HOME", "")
+        isempty(xdg) ? joinpath(homedir(), ".config") : xdg
     end
     return joinpath(base, "Sourcebooks", "config.toml")
 end
@@ -56,9 +77,12 @@ function read_recent(config_path::AbstractString=default_config_path())
         # Older files used `path` for the project directory.
         root = get(entry, "root", get(entry, "path", nothing))
         root isa AbstractString || continue
-        name = get(entry, "name", basename(root))
-        opened = get(entry, "last_opened", "")
-        push!(recent, RecentProject(String(name), String(root), String(opened)))
+        clean_root = canonical_path(root)
+        raw_name = get(entry, "name", nothing)
+        name = raw_name isa AbstractString && !isempty(raw_name) ? String(raw_name) : basename(clean_root)
+        raw_opened = get(entry, "last_opened", nothing)
+        opened = raw_opened isa AbstractString ? String(raw_opened) : ""
+        push!(recent, RecentProject(name, clean_root, opened))
     end
     return recent
 end
@@ -76,11 +100,16 @@ function write_recent(recent::Vector{RecentProject}, config_path::AbstractString
         ],
     )
     text = sprint(io -> TOML.print(io, data; sorted=true))
-    temp = config_path * ".tmp"
-    open(temp, "w") do io
-        write(io, text)
+    temp = "$(config_path).$(uuid4()).tmp"
+    try
+        open(temp, "w") do io
+            write(io, text)
+        end
+        mv(temp, config_path; force=true)
+    catch
+        rm(temp; force=true)
+        rethrow()
     end
-    mv(temp, config_path; force=true)
     return recent
 end
 
@@ -90,7 +119,8 @@ end
 Read the package name from `Project.toml`. Fall back to the directory name.
 """
 function project_name(root::AbstractString)
-    project_toml = joinpath(root, "Project.toml")
+    clean = canonical_path(root)
+    project_toml = joinpath(clean, "Project.toml")
     if isfile(project_toml)
         config = try
             TOML.parsefile(project_toml)
@@ -100,7 +130,7 @@ function project_name(root::AbstractString)
         name = config === nothing ? nothing : get(config, "name", nothing)
         name isa AbstractString && !isempty(name) && return String(name)
     end
-    return basename(normpath(root))
+    return basename(clean)
 end
 
 """
@@ -114,11 +144,11 @@ function record_recent!(root::AbstractString;
     config_path::AbstractString=default_config_path(),
     now::Dates.DateTime=Dates.now(),
 )
-    path = abspath(expanduser(String(root)))
+    path = canonical_path(root)
     entry = RecentProject(String(name), path, Dates.format(now, TIMESTAMP_FORMAT))
     recent = RecentProject[
         other for other in read_recent(config_path)
-        if normpath(other.root) != normpath(path)
+        if !same_path(other.root, path)
     ]
     pushfirst!(recent, entry)
     length(recent) > RECENT_LIMIT && resize!(recent, RECENT_LIMIT)
@@ -126,7 +156,7 @@ function record_recent!(root::AbstractString;
     return entry
 end
 
-function recent_json(entry::RecentProject)
+function recent_payload(entry::RecentProject)
     return Dict(
         "name" => entry.name,
         "root" => entry.root,
