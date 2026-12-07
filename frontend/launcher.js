@@ -108,9 +108,9 @@ function RunningSessions({ sessions, onClose, onReopen, busy }) {
               <button
                 class="secondary"
                 disabled=${busy !== ""}
-                onClick=${() => onReopen(session.root)}
+                onClick=${() => onReopen(session)}
               >
-                Reopen
+                Open editor
               </button>
               <button
                 class="danger"
@@ -348,15 +348,18 @@ function Home() {
     };
   }, []);
 
-  function opened(session, nextHome) {
+  function openEditor(sessionId) {
+    location.assign(`/edit?id=${encodeURIComponent(sessionId)}`);
+  }
+
+  function opened(session) {
     setError("");
-    setNotice(`Opened ${session.name}. The editor arrives in U02.`);
     setBusy("");
-    if (nextHome) {
-      setHome(nextHome);
-    } else {
-      refresh();
-    }
+    openEditor(session.id);
+  }
+
+  function reopenSession(session) {
+    openEditor(session.id);
   }
 
   async function openRecent(path) {
@@ -424,7 +427,7 @@ function Home() {
               <${RunningSessions}
                 sessions=${home.sessions}
                 onClose=${closeSession}
-                onReopen=${openRecent}
+                onReopen=${reopenSession}
                 busy=${busy}
               />
             </section>

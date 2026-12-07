@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Sourcebooks Editor</title>
+  <link rel="stylesheet" href="/assets/fonts/juliamono.css">
+  <link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/editor.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "preact": "https://esm.sh/preact@10.26.4",
+        "preact/hooks": "https://esm.sh/preact@10.26.4/hooks",
+        "htm": "https://esm.sh/htm@3.1.1",
+        "msgpack-lite": "https://cdn.jsdelivr.net/gh/fonsp/msgpack-lite@0.1.27-es.1/dist/msgpack-es.min.mjs",
+        "codemirror-pluto-setup": "https://cdn.jsdelivr.net/gh/JuliaPluto/codemirror-pluto-setup@2002.0.8/dist/index.es.min.js"
+      }
+    }
+  </script>
+</head>
+<body class="editor-body">
+  <div id="app">
+    <p class="boot">
+      Loading Sourcebooks editor... If this message stays, the browser could not load
+      Preact, htm, or CodeMirror from the network.
+    </p>
+  </div>
+  <noscript>Sourcebooks needs JavaScript in the browser.</noscript>
+  <script type="module" src="/assets/editor.js"></script>
+</body>
+</html>
