@@ -67,6 +67,27 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
         @test sheet_a in Set([sheet_b])
     end
 
+    @testset "Cell is mutable with a constant id" begin
+        cell = Cell("x = 1"; sheet="inputs.jl")
+        original_hash = hash(cell)
+
+        cell.code = "x = 2"
+        cell.sheet = "calculations.jl"
+        cell.layer = :define
+        cell.folded = true
+        cell.disabled = true
+        cell.metadata["note"] = "edited"
+
+        @test cell.code == "x = 2"
+        @test cell.sheet == "calculations.jl"
+        @test cell.layer === :define
+        @test cell.folded
+        @test cell.disabled
+        @test cell.metadata == Dict("note" => "edited")
+        @test hash(cell) == original_hash
+        @test_throws ErrorException (cell.id = uuid4())
+    end
+
     @testset "the example project file parses" begin
         project = Sourcebooks.read_project_file(
             joinpath(EXAMPLE_ROOT, "src", "ReactiveProject.jl"),
