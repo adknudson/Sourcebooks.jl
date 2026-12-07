@@ -91,6 +91,27 @@ end
               "Total across branches: 17"
     end
 
+    @testset "edits that move a function read to load time reorder saved sheets" begin
+        mktempdir() do root
+            helper = Cell("read_input() = input\nsnapshot = 0")
+            sheets = [
+                Sourcebooks.SheetFile("calculations.jl"; cells=[helper]),
+                Sourcebooks.SheetFile("inputs.jl"; cells=[Cell("input = 7")]),
+            ]
+            s = new_project(root; name="ParityLoadTime", sheets)
+            entry = joinpath(root, "src", "ParityLoadTime.jl")
+            @test Sourcebooks.read_project_file(entry).includes == ["calculations.jl", "inputs.jl"]
+
+            update_cell!(s, helper.id, "read_input() = 0\nsnapshot = input")
+            @test value(s, :snapshot) == 7
+
+            save_project(s)
+            @test Sourcebooks.read_project_file(entry).includes == ["inputs.jl", "calculations.jl"]
+            plain = Base.include(Module(:PlainLoadTime), entry)
+            @test plain_value(plain, :snapshot) == value(s, :snapshot)
+        end
+    end
+
     @testset "disabled and static-error cells save as comments" begin
         root = mktempdir()
         s = new_project(root; name="ParityPartial", sheets=["main.jl"])
