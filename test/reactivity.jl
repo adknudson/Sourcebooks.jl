@@ -112,6 +112,43 @@ end
         @test_throws KeyError inspect(s, REACTIVE_INPUT_RIGHT_ID)
     end
 
+    @testset "edits clear bindings from a compiled caller" begin
+        function delete_input()
+            s = open_project(REACTIVITY_EXAMPLE_ROOT)
+            delete_cell!(s, REACTIVE_INPUT_RIGHT_ID)
+            return s
+        end
+
+        s = delete_input()
+        @test !isdefined(s.workspace, :right)
+        @test inspect(s, REACTIVE_RIGHT_SUM_ID).error isa UndefVarError
+        @test !isdefined(s.workspace, :right_sum)
+        @test !isdefined(s.workspace, :total)
+        @test value(s, :left_sum) == 5
+    end
+
+    @testset "an interrupted edit leaves consistent cell state" begin
+        s = open_project(REACTIVITY_EXAMPLE_ROOT)
+        @test_throws InterruptException update_cell!(s, REACTIVE_INPUT_WEIGHT_ID,
+            "weight = throw(InterruptException())")
+        @test inspect(s, REACTIVE_INPUT_WEIGHT_ID).error isa InterruptException
+        @test inspect(s, REACTIVE_LEFT_SUM_ID).status === :blocked
+        @test !isdefined(s.workspace, :weight)
+        @test !isdefined(s.workspace, :left_sum)
+        @test value(s, :right_sum) == 12
+
+        update_cell!(s, REACTIVE_INPUT_WEIGHT_ID, "weight = 2")
+        @test value(s, :total) == 22
+
+        s = new_project(mktempdir(); name="InterruptedSheet")
+        interrupted = Cell("input = throw(InterruptException())")
+        pending = Cell("independent = 2")
+        @test_throws InterruptException add_sheet!(s, "extra.jl"; cells=[interrupted, pending])
+        @test inspect(s, pending.id).status === :blocked
+        update_cell!(s, interrupted.id, "input = 1")
+        @test value(s, :independent) == 2
+    end
+
     @testset "deleting a sheet clears its bindings" begin
         s = open_project(REACTIVITY_EXAMPLE_ROOT)
         delete_sheet!(s, "calculations.jl")
@@ -151,6 +188,64 @@ end
         @test value(s, :point_value) == 14
         @test value(s, :point_label) == "value 14"
         @test inspect(s).stats.cells_evaluated == 3
+    end
+
+    @testset "qualified method edits remove the old method" begin
+        s = new_project(mktempdir(); name="MethodEdit")
+        point = Cell("struct Point; x::Int; end")
+        extension = Cell("Base.length(p::Point) = p.x")
+        result = Cell("point_length = Base.length(Point(4))")
+        add_cell!(s, point)
+        add_cell!(s, extension)
+        add_cell!(s, result)
+        @test value(s, :point_length) == 4
+
+        update_cell!(s, extension.id, "Base.length(p::Point) = 2 * p.x")
+        @test value(s, :point_length) == 8
+
+        delete_cell!(s, extension.id)
+        @test inspect(s, result.id).error isa MethodError
+        @test inspect(s).stats.cells_evaluated == 1
+    end
+
+    @testset "keyword method cleanup preserves other overloads" begin
+        s = new_project(mktempdir(); name="KeywordEdit")
+        fallback = Cell("label(x; prefix=\"\") = prefix * \"anything\"")
+        specific = Cell("label(x::Int; prefix=\"\") = prefix * string(x)")
+        result = Cell("caption = label(3; prefix=\"#\")")
+        foreach(cell -> add_cell!(s, cell), [fallback, specific, result])
+        @test value(s, :caption) == "#3"
+
+        delete_cell!(s, specific.id)
+        @test value(s, :caption) == "#anything"
+        @test inspect(s).stats.cells_evaluated == 1
+    end
+
+    @testset "new consumers respect existing runtime failures" begin
+        toolbox = Cell("module Toolbox; f(x) = :fallback; end"; sheet="main.jl")
+        extension = Cell("error(\"failed\"); Toolbox.f(x::String) = :specific"; sheet="main.jl")
+        reader = Cell("observed = Toolbox.f(\"x\")")
+        sheet = Sourcebooks.SheetFile("main.jl"; cells=[toolbox, extension])
+        s = open_project(write_reactivity_project([sheet]))
+        @test inspect(s, extension.id).status === :error
+
+        add_cell!(s, reader)
+        @test inspect(s, reader.id).status === :blocked
+        @test inspect(s).stats.cells_evaluated == 0
+    end
+
+    @testset "duplicate method diagnostics follow edits" begin
+        toolbox = Cell("module Toolbox; function f end; end"; sheet="main.jl")
+        extensions = [Cell("Toolbox.f(x::Int) = $number"; sheet="main.jl") for number in 1:3]
+        sheet = Sourcebooks.SheetFile("main.jl"; cells=[toolbox; extensions])
+        s = open_project(write_reactivity_project([sheet]))
+        delete_cell!(s, extensions[3].id)
+
+        for cell in extensions[1:2]
+            diagnostic = inspect(s, cell.id).error
+            @test diagnostic isa MultipleDefinitionsError
+            @test Set(other.id for other in diagnostic.cells) == Set(cell.id for cell in extensions[1:2])
+        end
     end
 
     @testset "add and update cells rerun only their branch" begin
@@ -237,6 +332,42 @@ end
         @test inspect(s).stats.cells_evaluated == 0
     end
 
+    @testset "cross-sheet moves update locations and values" begin
+        root = mktempdir()
+        s = new_project(root; name="CellMove", sheets=["a.jl", "nested/b.jl"])
+        location = Cell("location = @__FILE__"; sheet="a.jl")
+        file = Cell("filename = basename(location)"; sheet="a.jl")
+        add_cell!(s, location)
+        add_cell!(s, file)
+
+        move_cell!(s, location.id, 1; sheet="nested/b.jl")
+        @test value(s, :location) == joinpath(root, "src", "nested", "b.jl")
+        @test value(s, :filename) == "b.jl"
+        @test inspect(s).stats.cells_evaluated == 2
+
+        update_cell!(s, location.id; sheet="a.jl", code="location = @__DIR__")
+        @test value(s, :location) == joinpath(root, "src")
+        @test value(s, :filename) == "src"
+        @test Sourcebooks.same_sheet_cells(s.sheets, "a.jl").display_order == [file.id, location.id]
+        @test isempty(Sourcebooks.same_sheet_cells(s.sheets, "nested/b.jl").display_order)
+        move_cell!(s, location.id, 1)
+        @test inspect(s).stats.cells_evaluated == 0
+    end
+
+    @testset "cross-sheet moves reject cycles through top-level calls" begin
+        s = new_project(mktempdir(); name="MoveCycle", sheets=["a.jl", "b.jl"])
+        input = Cell("input = 1"; sheet="a.jl")
+        add_cell!(s, input)
+        add_cell!(s, Cell("leaf() = input"; sheet="a.jl"))
+        add_cell!(s, Cell("helper() = leaf()"; sheet="a.jl"))
+        add_cell!(s, Cell("result = helper()"; sheet="a.jl"))
+        add_cell!(s, Cell("observed = result"; sheet="b.jl"))
+
+        @test_throws SheetCycleError move_cell!(s, input.id, 1; sheet="b.jl")
+        @test inspect(s, input.id).sheet == "a.jl"
+        @test value(s, :observed) == 1
+    end
+
     @testset "set_imports reruns cells and clears stale import bindings" begin
         cell = Cell("toml_value = nameof(TOML)";
             id=UUID("84000000-0000-4000-8000-000000000001"), sheet="main.jl")
@@ -262,6 +393,46 @@ end
         @test isempty(s.project.imports)
     end
 
+    @testset "replacing imports removes old names and opens a clean workspace" begin
+        s = new_project(mktempdir(); name="ImportEdit",
+            imports=["using TOML: parsefile", "import TOML as Parser"])
+        selective = Cell("parser = parsefile")
+        alias = Cell("parser_name = nameof(Parser)")
+        exported = Cell("uuid_generator = uuid4")
+        add_cell!(s, selective)
+        add_cell!(s, alias)
+        add_cell!(s, exported)
+        @test value(s, :parser) === TOML.parsefile
+        @test value(s, :parser_name) === :TOML
+
+        set_imports!(s, ["import UUIDs as Parser"])
+        @test inspect(s, selective.id).error isa UndefVarError
+        @test value(s, :parser_name) === :UUIDs
+
+        set_imports!(s, ["using UUIDs"])
+        @test value(s, :uuid_generator) === uuid4
+        set_imports!(s, ["import UUIDs"])
+        @test inspect(s, exported.id).error isa UndefVarError
+        @test !isdefined(s.workspace, :uuid_generator)
+    end
+
+    @testset "cell-level imports affect the whole workspace" begin
+        s = new_project(mktempdir(); name="CellImport")
+        reader = Cell("uuid_generator = uuid4")
+        import_cell = Cell("using UUIDs")
+        add_cell!(s, reader)
+        @test inspect(s, reader.id).error isa UndefVarError
+
+        add_cell!(s, import_cell)
+        @test value(s, :uuid_generator) === uuid4
+        update_cell!(s, import_cell.id, "import UUIDs: uuid4")
+        @test value(s, :uuid_generator) === uuid4
+        delete_cell!(s, import_cell.id)
+
+        @test inspect(s, reader.id).error isa UndefVarError
+        @test !isdefined(s.workspace, :uuid4)
+    end
+
     @testset "mutation arguments are validated" begin
         s = open_project(REACTIVITY_EXAMPLE_ROOT)
         unknown = UUID("85000000-0000-4000-8000-000000000001")
@@ -273,6 +444,9 @@ end
         @test_throws ArgumentError add_cell!(s, "inputs.jl",
             "value = 1"; id=REACTIVE_INPUT_LEFT_ID)
         @test_throws ArgumentError add_sheet!(s, "inputs.jl")
+        @test_throws ArgumentError add_sheet!(s, "ReactiveProject")
+        @test_throws ArgumentError add_sheet!(s, "inputs.jl/nested")
+        @test_throws ArgumentError add_sheet!(s, "ReactiveProject.jl/nested")
         @test_throws ArgumentError delete_sheet!(s, "missing.jl")
         @test_throws ArgumentError move_sheet!(s, "missing.jl", 1)
         @test_throws ArgumentError move_sheet!(s, "inputs.jl", 99)
