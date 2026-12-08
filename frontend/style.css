@@ -316,11 +316,6 @@ label {
   align-items: center;
 }
 
-.form-grid > .field-label {
-  font-size: 0.88rem;
-  font-weight: 600;
-}
-
 .form-grid > .hint,
 .form-grid > .form-submit {
   grid-column: 2;
@@ -328,18 +323,6 @@ label {
 
 .form-submit {
   justify-self: start;
-}
-
-.check {
-  display: flex;
-  gap: 0.45rem;
-  align-items: flex-start;
-  font-weight: 400;
-  font-size: 0.86rem;
-}
-
-.check input {
-  margin-top: 0.2rem;
 }
 
 .hint {

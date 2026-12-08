@@ -382,22 +382,20 @@ function validate_project_folder(folder::AbstractString)
 end
 
 """
-    create_session!(state; folder, module_name, root, sheets)
+    create_session!(state; folder, module_name, root)
 
 Create a new project in a folder inside the parent directory `root`, then open
 it. `folder` keeps the user's spelling. `module_name` names the Julia module;
 when it is empty, the backend builds one from `folder` with
-`normalize_module_name`. `sheets` holds `SheetFile` values in tab order. An
-existing folder is reused only when it is empty.
+`normalize_module_name`. A new project starts with one calculation sheet,
+`sheet1.jl`. An existing folder is reused only when it is empty.
 """
 function create_session!(state::ServerState;
     folder::AbstractString,
     module_name::AbstractString = "",
     root::AbstractString,
-    sheets::Vector{SheetFile},
 )
     clean_folder = validate_project_folder(folder)
-    isempty(sheets) && throw(ArgumentError("Add at least one sheet."))
 
     parent = canonical_path(root)
     isdir(parent) || throw(ArgumentError("Parent directory not found: $parent."))
@@ -415,7 +413,7 @@ function create_session!(state::ServerState;
                 "The project folder $(repr(clean_folder)) is not empty.",
             ))
         end
-        session = new_project(path; name=module_name, sheets=sheets)
+        session = new_project(path; name=module_name)
         return register_session!(state, session)
     end
     broadcast_home!(state)

@@ -333,8 +333,11 @@ end
     end
 
     @testset "cross-sheet moves update locations and values" begin
-        root = mktempdir()
-        s = new_project(root; name="CellMove", sheets=["a.jl", "nested/b.jl"])
+        root = write_reactivity_project([
+            Sourcebooks.SheetFile("a.jl"),
+            Sourcebooks.SheetFile("nested/b.jl"),
+        ]; name="CellMove")
+        s = open_project(root)
         location = Cell("location = @__FILE__"; sheet="a.jl")
         file = Cell("filename = basename(location)"; sheet="a.jl")
         add_cell!(s, location)
@@ -355,7 +358,10 @@ end
     end
 
     @testset "cross-sheet moves reject cycles through top-level calls" begin
-        s = new_project(mktempdir(); name="MoveCycle", sheets=["a.jl", "b.jl"])
+        s = open_project(write_reactivity_project([
+            Sourcebooks.SheetFile("a.jl"),
+            Sourcebooks.SheetFile("b.jl"),
+        ]; name="MoveCycle"))
         input = Cell("input = 1"; sheet="a.jl")
         add_cell!(s, input)
         add_cell!(s, Cell("leaf() = input"; sheet="a.jl"))
@@ -375,7 +381,7 @@ end
             Sourcebooks.SheetFile("calculations.jl"; cells=[seed, helper]),
             Sourcebooks.SheetFile("inputs.jl"; cells=[Cell("input = seed")]),
         ]
-        s = new_project(mktempdir(); name="EditSheetCycle", sheets)
+        s = open_project(write_reactivity_project(sheets; name="EditSheetCycle"))
 
         @test_throws SheetCycleError update_cell!(s, helper.id, "read_input() = 0\nsnapshot = input")
         @test inspect(s, helper.id).code == helper.code

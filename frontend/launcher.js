@@ -4,7 +4,6 @@ import htm from "htm";
 import { pack, unpack } from "./msgpack.js";
 
 const html = htm.bind(h);
-const STARTER_SHEETS = "summary, inputs, calculations";
 
 // Remove the one-time token parameter once the HttpOnly cookie is set.
 if (new URLSearchParams(location.search).has("token")) {
@@ -46,10 +45,6 @@ async function requestMsgPack(url, options = {}) {
 function formatTime(value) {
   if (!value) return "never";
   return value.replace("T", " ");
-}
-
-function isSummarySheetName(name) {
-  return name === "summary" || name === "summary.jl";
 }
 
 // Mirror normalize_module_name in the backend so the preview matches what the
@@ -217,8 +212,6 @@ function NewProject({ home, onOpened, busy, setBusy, setError }) {
   const [module, setModule] = useState("");
   const [moduleEdited, setModuleEdited] = useState(false);
   const [root, setRoot] = useState(home?.default_root || "");
-  const [sheets, setSheets] = useState(STARTER_SHEETS);
-  const [starter, setStarter] = useState(true);
 
   useEffect(() => {
     if (!root && home?.default_root) setRoot(home.default_root);
@@ -226,17 +219,6 @@ function NewProject({ home, onOpened, busy, setBusy, setError }) {
 
   const derivedModule = normalizeModule(folder);
   const target = previewPath(root, folder);
-
-  function specs() {
-    return sheets
-      .split(",")
-      .map((sheet) => sheet.trim())
-      .filter(Boolean)
-      .map((sheet) => ({
-        name: sheet,
-        kind: starter && isSummarySheetName(sheet) ? "summary" : "calculation",
-      }));
-  }
 
   async function submit(event) {
     event.preventDefault();
@@ -251,7 +233,6 @@ function NewProject({ home, onOpened, busy, setBusy, setError }) {
           folder,
           module: moduleEdited ? module.trim() : "",
           root,
-          sheets: specs(),
         },
       });
       onOpened(result.session, result.home);
@@ -296,24 +277,7 @@ function NewProject({ home, onOpened, busy, setBusy, setError }) {
           autocomplete="off"
         />
         ${target ? html`<p class="hint">The project will be created in '${target}'.</p>` : null}
-        <label for="project-sheets">Sheet tabs</label>
-        <input
-          id="project-sheets"
-          placeholder="summary, inputs, calculations"
-          value=${sheets}
-          onInput=${(event) => setSheets(event.currentTarget.value)}
-          autocomplete="off"
-        />
-        <span class="field-label">Starter layout</span>
-        <label class="check">
-          <input
-            type="checkbox"
-            checked=${starter}
-            onChange=${(event) => setStarter(event.currentTarget.checked)}
-          />
-          A summary sheet named summary, plus inputs and calculations
-        </label>
-        <p class="hint">A sheet named summary becomes a Summary Sheet when the starter layout is on.</p>
+        <p class="hint">The project starts with one calculation sheet, <code>sheet1.jl</code>.</p>
         <button class="form-submit" type="submit" disabled=${busy !== "" || !folder.trim() || !root.trim()}>
           Create project
         </button>

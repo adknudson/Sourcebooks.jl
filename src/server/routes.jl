@@ -138,30 +138,6 @@ function required_string(payload, key::AbstractString)
     return String(value)
 end
 
-function sheet_specs(payload)
-    value = get(payload, "sheets", nothing)
-    value === nothing && return [SheetFile("main.jl")]
-
-    value isa AbstractVector || throw(ArgumentError("The field \"sheets\" must be a list."))
-    isempty(value) && return [SheetFile("main.jl")]
-
-    sheets = SheetFile[]
-    for item in value
-        if item isa AbstractString
-            push!(sheets, SheetFile(normalize_sheet_name(item)))
-        elseif item isa AbstractDict
-            name = required_string(item, "name")
-            raw_kind = get(item, "kind", "calculation")
-            raw_kind isa AbstractString || throw(ArgumentError("The sheet kind must be a string."))
-            kind = Symbol(raw_kind)
-            push!(sheets, SheetFile(normalize_sheet_name(name); kind=kind))
-        else
-            throw(ArgumentError("Each sheet must be a name or an object with a name."))
-        end
-    end
-    return sheets
-end
-
 function asset_file(state::ServerState, name::AbstractString)
     decoded = try
         HTTP.unescapeuri(String(name))
@@ -235,12 +211,14 @@ end
 
 function api_new(state::ServerState, req::HTTP.Request)
     payload = read_msgpack_body(req)
+    haskey(payload, "sheets") && throw(ArgumentError(
+        "A new project starts with one sheet. The \"sheets\" field is not supported.",
+    ))
     folder = required_string(payload, "folder")
     root = required_string(payload, "root")
     module_name = get(payload, "module", "")
     module_name isa AbstractString || throw(ArgumentError("The module name must be text."))
-    sheets = sheet_specs(payload)
-    id, running = create_session!(state; folder=folder, module_name=module_name, root=root, sheets=sheets)
+    id, running = create_session!(state; folder=folder, module_name=module_name, root=root)
     return msgpack_response(201, Dict(
         "session" => session_payload(id, running),
         "home" => home_payload(state),

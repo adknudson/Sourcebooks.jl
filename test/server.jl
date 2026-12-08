@@ -281,13 +281,14 @@ end
             response = server_post(base * "/api/sessions/%C3%A9/close", SERVER_TOKEN)
             @test response.status == 400
 
+            parent = mktempdir()
             response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
-                "folder" => "BadKind",
-                "module" => "BadKind",
-                "root" => mktempdir(),
-                "sheets" => [Dict("name" => "main", "kind" => ["bad"])],
+                "folder" => "SheetField",
+                "root" => parent,
+                "sheets" => ["main.jl"],
             ))
             @test response.status == 400
+            @test isempty(readdir(parent))
 
             response = HTTP.request("DELETE", base * "/api/home";
                 headers=auth_headers(),
@@ -341,29 +342,28 @@ end
             @test response.status == 404
         end
 
-        @testset "create a project with sheet kinds" begin
+        @testset "create a project with the default sheet" begin
             parent = mktempdir()
             payload = Dict(
                 "folder" => "NewBook",
                 "module" => "NewBook",
                 "root" => parent,
-                "sheets" => [
-                    Dict("name" => "summary", "kind" => "summary"),
-                    Dict("name" => "inputs", "kind" => "calculation"),
-                    Dict("name" => "calculations", "kind" => "calculation"),
-                ],
             )
             response = server_post(base * "/api/new", SERVER_TOKEN, payload)
             @test response.status == 201
             session = response_msgpack(response)["session"]
             @test session["name"] == "NewBook"
-            @test session["sheets"] == 3
+            @test session["sheets"] == 1
 
             root = joinpath(parent, "NewBook")
             source = joinpath(root, "src")
             @test isfile(joinpath(source, "NewBook.jl"))
-            @test Sourcebooks.read_sheet_file(joinpath(source, "summary.jl")).kind === :summary
-            @test Sourcebooks.read_sheet_file(joinpath(source, "inputs.jl")).kind === :calculation
+            sheet = Sourcebooks.read_sheet_file(joinpath(source, "sheet1.jl"))
+            @test sheet.kind === :calculation
+            @test isempty(sheet.cells)
+            @test !isfile(joinpath(source, "summary.jl"))
+            @test !isfile(joinpath(source, "inputs.jl"))
+            @test !isfile(joinpath(source, "calculations.jl"))
 
             id = String(session["id"])
             @test server_post(base * "/api/sessions/$id/close", SERVER_TOKEN).status == 200
@@ -374,7 +374,6 @@ end
             payload = Dict(
                 "folder" => "My Awesome Project",
                 "root" => parent,
-                "sheets" => [Dict("name" => "main", "kind" => "calculation")],
             )
             response = server_post(base * "/api/new", SERVER_TOKEN, payload)
             @test response.status == 201
@@ -393,6 +392,25 @@ end
             @test server_post(base * "/api/sessions/$id/close", SERVER_TOKEN).status == 200
         end
 
+        @testset "create a project rejects module names that conflict with the starter sheet" begin
+            parent = mktempdir()
+            payload = Dict("folder" => "sheet1", "root" => parent)
+            for module_name in ("", "sheet1")
+                response = server_post(base * "/api/new", SERVER_TOKEN,
+                    merge(payload, Dict("module" => module_name)))
+                @test response.status == 400
+                @test occursin("Choose a different module name", response_msgpack(response)["error"])
+                @test isempty(readdir(parent))
+            end
+
+            response = server_post(base * "/api/new", SERVER_TOKEN,
+                merge(payload, Dict("module" => "Sheet1Project")))
+            @test response.status == 201
+            @test isfile(joinpath(parent, "sheet1", "src", "sheet1.jl"))
+            id = String(response_msgpack(response)["session"]["id"])
+            @test server_post(base * "/api/sessions/$id/close", SERVER_TOKEN).status == 200
+        end
+
         @testset "create a project rejects bad folder names" begin
             parent = mktempdir()
             bad_folders = ["", "   ", "a/b", "..", ".", "a\\b"]
@@ -401,7 +419,6 @@ end
                     "folder" => folder,
                     "module" => "GoodName",
                     "root" => parent,
-                    "sheets" => [Dict("name" => "main", "kind" => "calculation")],
                 ))
                 @test response.status == 400
             end
@@ -411,7 +428,6 @@ end
             response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
                 "folder" => "2024 budget",
                 "root" => parent,
-                "sheets" => [Dict("name" => "main", "kind" => "calculation")],
             ))
             @test response.status == 400
             @test isempty(readdir(parent))
@@ -421,7 +437,6 @@ end
                 response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
                     "folder" => keyword,
                     "root" => parent,
-                    "sheets" => [Dict("name" => "main", "kind" => "calculation")],
                 ))
                 @test response.status == 400
             end
@@ -432,7 +447,6 @@ end
                 "folder" => "Numbered",
                 "module" => "2024Budget",
                 "root" => parent,
-                "sheets" => [Dict("name" => "main", "kind" => "calculation")],
             ))
             @test response.status == 400
             @test !ispath(joinpath(parent, "Numbered"))
@@ -444,7 +458,6 @@ end
                 "folder" => "Taken",
                 "module" => "Taken",
                 "root" => parent,
-                "sheets" => [Dict("name" => "main", "kind" => "calculation")],
             ))
             @test response.status == 400
             @test read(clash, String) == "not a folder"
@@ -456,7 +469,6 @@ end
                 "folder" => "Busy",
                 "module" => "Busy",
                 "root" => parent,
-                "sheets" => [Dict("name" => "main", "kind" => "calculation")],
             ))
             @test response.status == 400
             @test isfile(joinpath(occupied, "keep.txt"))
@@ -468,7 +480,6 @@ end
                 "folder" => "Fresh Place",
                 "module" => "FreshPlace",
                 "root" => parent,
-                "sheets" => [Dict("name" => "main", "kind" => "calculation")],
             ))
             @test response.status == 201
             @test isfile(joinpath(empty_folder, "Project.toml"))
@@ -480,7 +491,6 @@ end
                 "folder" => "Nope",
                 "module" => "Nope",
                 "root" => joinpath(parent, "missing"),
-                "sheets" => [Dict("name" => "main", "kind" => "calculation")],
             ))
             @test response.status == 400
         end
