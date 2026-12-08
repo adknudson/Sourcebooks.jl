@@ -23,7 +23,7 @@ end
 """
     LayerError
 
-A `:define` or `:transform` cell reads a value that a `:summary` cell defines.
+A `:calculation` cell reads a value that a `:summary` cell defines.
 The summary layer never feeds calculation, so this cell cannot run. `cell` is
 the offending cell and `symbols` are the summary values it reads.
 """
@@ -35,9 +35,9 @@ end
 """
     SheetLayerError
 
-A cell layer does not match its sheet kind. Calculation sheets hold `:define`
-and `:transform` cells, while summary sheets hold `:summary` cells. `cell` is
-the offending cell and `sheet_kind` is the sheet kind.
+A cell layer does not match its sheet kind. Calculation sheets hold `:calculation`
+cells, and summary sheets hold `:summary` cells. `cell` is the offending cell
+and `sheet_kind` is the sheet kind.
 """
 struct SheetLayerError <: Exception
     cell::Cell
@@ -653,7 +653,7 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
     end
     for cell in active
         haskey(diagnostics, cell.id) && continue
-        !(cell.layer in (:define, :transform)) && continue
+        cell.layer === :calculation || continue
         bad = nodes[cell].references ∩ summary_values
         if !isempty(bad)
             statuses[cell.id] = :error

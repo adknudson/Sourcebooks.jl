@@ -64,10 +64,10 @@ end
 
         index = catalog_by_name(s)
         @test index[:left].sheet == "inputs.jl"
-        @test index[:left].layer === :define
+        @test index[:left].layer === :calculation
         @test index[:left].value_type === typeof(value(s, :left))
         @test index[:left_sum].sheet == "calculations.jl"
-        @test index[:left_sum].layer === :transform
+        @test index[:left_sum].layer === :calculation
         @test index[:left_sum].value_type === Int
         @test index[:headline].sheet == "summary.jl"
         @test index[:headline].layer === :summary
@@ -141,7 +141,7 @@ end
 
         index = catalog_by_name(s)
         @test index[:left_sum].sheet == "calculations.jl"
-        @test index[:left_sum].layer === :transform
+        @test index[:left_sum].layer === :calculation
         @test index[:left_sum].status === :error
         @test index[:left_sum].value_type === nothing
         @test index[:total].cell == CATALOG_TOTAL_ID
@@ -156,13 +156,13 @@ end
     @testset "sheet and cell edits update the catalog" begin
         s = open_project(CATALOG_EXAMPLE_ROOT)
         notes_id = UUID("91000000-0000-4000-8000-000000000001")
-        notes = Cell("notes_value = 42"; id=notes_id, layer=:define)
+        notes = Cell("notes_value = 42"; id=notes_id)
 
         add_sheet!(s, "notes.jl"; cells=[notes])
 
         index = catalog_by_name(s)
         @test index[:notes_value].sheet == "notes.jl"
-        @test index[:notes_value].layer === :define
+        @test index[:notes_value].layer === :calculation
         @test index[:notes_value].status === :ok
         @test index[:notes_value].value_type === Int
         @test value(s, :notes_value) == 42

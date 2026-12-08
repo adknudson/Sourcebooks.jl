@@ -34,7 +34,7 @@ Build a multi-sheet project with one wide helper and one narrow branch.
 """
 function synthetic_sheets()
     base_cells = Cell[
-        Cell("seed_$index = $index"; sheet="base.jl", layer=:define)
+        Cell("seed_$index = $index"; sheet="base.jl")
         for index in 1:8
     ]
     push!(base_cells, Cell("scale(x, factor) = x * factor"; sheet="base.jl"))
@@ -51,7 +51,7 @@ function synthetic_sheets()
     end
 
     branch_cells = Cell[
-        Cell("branch_input = 1"; sheet="branch.jl", layer=:define),
+        Cell("branch_input = 1"; sheet="branch.jl"),
         Cell("branch_mid = branch_input + 1"; sheet="branch.jl"),
     ]
     push!(sheets, Sourcebooks.SheetFile("branch.jl"; cells=branch_cells))

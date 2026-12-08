@@ -222,9 +222,8 @@ function EditorApp() {
   }, [handleRunAllDirty]);
 
   const handleAddCell = useCallback(
-    async (sheetName, { layer, index } = {}) => {
+    async (sheetName, index) => {
       const payload = { sheet: sheetName, code: "", folded: false };
-      if (layer) payload.layer = layer;
       if (index != null) payload.index = index;
       const reply = await sendAction("add_cell", payload);
       if (reply?.cell_id) {
@@ -240,8 +239,6 @@ function EditorApp() {
       const current = sessionRef.current;
       const cell = current?.cells?.[cellId];
       if (!cell || !cell.sheet) return;
-      const sheet = (current.sheets || []).find((s) => s.name === cell.sheet);
-      if (!sheet) return;
 
       const draft = localCodesRef.current[cellId];
       if (draft !== undefined && draft !== cell.code) {
@@ -254,8 +251,7 @@ function EditorApp() {
       const latestSheet = (sessionRef.current?.sheets || []).find((s) => s.name === cell.sheet);
       const pos = latestSheet ? latestSheet.display_order.indexOf(cellId) : -1;
       const insertIndex = pos >= 0 ? pos + 2 : undefined;
-      const defaultLayer = sheet.kind === "summary" ? "summary" : "transform";
-      await handleAddCell(cell.sheet, { layer: defaultLayer, index: insertIndex });
+      await handleAddCell(cell.sheet, insertIndex);
     },
     [handleRunCell, handleAddCell],
   );
@@ -266,8 +262,7 @@ function EditorApp() {
       const pos = currentSheet.display_order.indexOf(cellId);
       if (pos === -1) return;
       const index = offset < 0 ? pos + 1 : pos + 2;
-      const layer = currentSheet.kind === "summary" ? "summary" : "transform";
-      handleAddCell(currentSheet.name, { layer, index });
+      handleAddCell(currentSheet.name, index);
     },
     [currentSheet, handleAddCell],
   );
@@ -295,13 +290,6 @@ function EditorApp() {
   const handleToggleDisabled = useCallback(
     async (cellId, disabled) => {
       await sendAction("set_disabled", { cell_id: cellId, disabled });
-    },
-    [sendAction],
-  );
-
-  const handleChangeLayer = useCallback(
-    async (cellId, layer) => {
-      await sendAction("update_cell", { cell_id: cellId, layer });
     },
     [sendAction],
   );
@@ -609,7 +597,6 @@ function EditorApp() {
 
                               <${Cell}
                                 cell=${cell}
-                                sheetKind=${currentSheet.kind}
                                 compatibleSheets=${compatibleSheets}
                                 localCode=${localCodes[cell.id] ?? cell.code}
                                 running=${Boolean(runningIds[cell.id])}
@@ -623,7 +610,6 @@ function EditorApp() {
                                 onDelete=${handleDeleteCell}
                                 onToggleFold=${handleToggleFold}
                                 onToggleDisabled=${handleToggleDisabled}
-                                onChangeLayer=${handleChangeLayer}
                                 onMoveSheet=${handleMoveCellToSheet}
                                 onMoveDelta=${handleMoveCellDelta}
                                 onFocusNeighbor=${handleFocusNeighbor}
@@ -653,32 +639,13 @@ function EditorApp() {
                     `}
 
                 <div class="sb-add-bar">
-                  ${currentSheet.kind === "calculation"
-                    ? html`
-                        <button
-                          type="button"
-                          class="secondary"
-                          onClick=${() => handleAddCell(currentSheet.name, { layer: "define" })}
-                        >
-                          + Add Define cell
-                        </button>
-                        <button
-                          type="button"
-                          class="secondary"
-                          onClick=${() => handleAddCell(currentSheet.name, { layer: "transform" })}
-                        >
-                          + Add Transform cell
-                        </button>
-                      `
-                    : html`
-                        <button
-                          type="button"
-                          class="secondary"
-                          onClick=${() => handleAddCell(currentSheet.name, { layer: "summary" })}
-                        >
-                          + Add Summary cell
-                        </button>
-                      `}
+                  <button
+                    type="button"
+                    class="secondary"
+                    onClick=${() => handleAddCell(currentSheet.name)}
+                  >
+                    + Add cell
+                  </button>
                 </div>
               `}
         </div>

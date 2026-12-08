@@ -2,15 +2,12 @@
 # v0.1.0
 
 # ╔═╡ 10000000-0000-4000-8000-000000000001
-# ╠═╡ layer = "define"
 left = TOML.parsefile(joinpath(@__DIR__, "..", "data", "left.toml"))["values"]
 
 # ╔═╡ 10000000-0000-4000-8000-000000000002
-# ╠═╡ layer = "define"
 right = [5, 7]
 
 # ╔═╡ 10000000-0000-4000-8000-000000000003
-# ╠═╡ layer = "define"
 weight = 1
 
 # ╔═╡ Cell order:

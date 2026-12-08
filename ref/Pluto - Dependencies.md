@@ -8,7 +8,7 @@ Pluto.jl lists 32 packages in `[deps]`. Sourcebooks.jl already depends on 8 of t
 
 | Package | How Pluto uses it | How Sourcebooks can use it |
 | --- | --- | --- |
-| `Tables` | Powers a lazy, paginated table viewer in `PlutoRunner` via `Tables.rows` and `Tables.schema` without forcing dependency conflicts on user code. | Drive paginated table previews in the MIME renderer (U03) and the built-in table visual editor for `:define` cells (U06). |
+| `Tables` | Powers a lazy, paginated table viewer in `PlutoRunner` via `Tables.rows` and `Tables.schema` without forcing dependency conflicts on user code. | Drive paginated table previews in the MIME renderer (U03) and the built-in table editor for eligible assignments on calculation sheets (U06). |
 | `Malt` | Runs each notebook workspace in an isolated worker process (`Malt.Worker` or `Malt.InProcessWorker`) so crashes and interrupts stay isolated. | Run each open project in its own worker process so users can interrupt long calculations and recover from crashes without stopping the launcher. |
 | `REPL` (stdlib) | Provides code and file path completions (`REPL.REPLCompletions`), docstring lookups, and trailing-semicolon output suppression (`ends_with_semicolon`). | Expand CodeMirror 6 autocomplete (U02) beyond `catalog(s)` names to full Julia expressions and paths, add docstring lookups, and hide outputs ending in `;`. |
 | `PrecompileTools` | Runs `@compile_workload` on cell parsing, topology sorting, MsgPack packing, and server setup during precompilation. | Cut startup and first-edit latency for `Sourcebooks.run()`, `open_project`, `analyze`, and `MsgPack` encoding. |

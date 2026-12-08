@@ -1,16 +1,16 @@
 """
     CELL_LAYERS
 
-The three allowed Sourcebooks cell layers. The default layer is `:transform`.
+The two allowed Sourcebooks cell layers. The default layer is `:calculation`.
 """
-const CELL_LAYERS = (:define, :transform, :summary)
+const CELL_LAYERS = (:calculation, :summary)
 
 """
-    Cell(code; id=uuid4(), sheet=nothing, layer=:transform, folded=false, disabled=false, metadata=Dict())
+    Cell(code; id=uuid4(), sheet=nothing, layer=:calculation, folded=false, disabled=false, metadata=Dict())
 
 One reactive cell loaded from a sheet file. `code` holds the exact cell source.
 `id` is the cell UUID, and `sheet` is the sheet file name when the cell belongs
-to a parsed sheet. `layer` is `:define`, `:transform`, or `:summary`. `folded`
+to a parsed sheet. `layer` is `:calculation` or `:summary`. `folded`
 and `disabled` store the UI state, while `metadata` holds any extra TOML keys.
 
 The constructor validates the layer and copies the metadata. It does not parse
@@ -29,7 +29,7 @@ end
 function Cell(code::AbstractString;
     id::Union{UUID,AbstractString}=uuid4(),
     sheet::Union{Nothing,AbstractString}=nothing,
-    layer::Union{Symbol,AbstractString}=:transform,
+    layer::Union{Symbol,AbstractString}=:calculation,
     folded::Bool=false,
     disabled::Bool=false,
     metadata::AbstractDict=Dict{String,Any}(),

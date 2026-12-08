@@ -70,7 +70,7 @@ end
         cell = inspect(s, CALC_TOTAL_ID)
         @test cell isa CellInspection
         @test cell.sheet == "calculations.jl"
-        @test cell.layer === :transform
+        @test cell.layer === :calculation
         @test cell.status === :ok
         @test cell.output == 17
         @test cell.error === nothing
@@ -81,7 +81,7 @@ end
         @test symbol isa SymbolInspection
         @test symbol.cell == CALC_TOTAL_ID
         @test symbol.sheet == "calculations.jl"
-        @test symbol.layer === :transform
+        @test symbol.layer === :calculation
         @test symbol.status === :ok
         @test symbol.value == 17
         @test symbol.value_type === Int
@@ -221,7 +221,7 @@ end
             Cell("summary_total = 41 + 1"; id=summary_id, sheet="summary.jl", layer=:summary),
         ])
         calc_sheet = Sourcebooks.SheetFile("layers.jl"; cells=[
-            Cell("define_total = summary_total"; id=bad_id, sheet="layers.jl", layer=:define),
+            Cell("calc_total = summary_total"; id=bad_id, sheet="layers.jl"),
         ])
         s = open_project(write_temp_project([summary_sheet, calc_sheet]))
         report = inspect(s)
@@ -231,14 +231,14 @@ end
         @test s.statuses[bad_id] === :error
         @test s.diagnostics[bad_id] isa LayerError
         @test inspect(s, bad_id).output === nothing
-        @test_throws ValueUnavailableError value(s, :define_total)
+        @test_throws ValueUnavailableError value(s, :calc_total)
     end
 
     @testset "hand-edited sheet layer mismatches open as partial with SheetLayerError" begin
         bad_id = UUID("72100000-0000-4000-8000-000000000001")
         good_id = UUID("72100000-0000-4000-8000-000000000002")
         sheet = Sourcebooks.SheetFile("summary.jl"; kind=:summary, cells=[
-            Cell("bad_calc = 1"; id=bad_id, sheet="summary.jl", layer=:define),
+            Cell("bad_calc = 1"; id=bad_id, sheet="summary.jl"),
             Cell("good_summary = 2"; id=good_id, sheet="summary.jl", layer=:summary),
         ])
         root = write_temp_project([sheet])
@@ -302,7 +302,7 @@ end
         @test Sourcebooks.read_sheet_file(joinpath(root, "src", "sheet1.jl")).kind === :calculation
 
         add_cell!(s, "sheet1.jl", "total = 1")
-        @test only(s.sheets[1].cells).layer === :transform
+        @test only(s.sheets[1].cells).layer === :calculation
         @test value(s, :total) == 1
 
         project_toml = TOML.parsefile(joinpath(root, "Project.toml"))
@@ -319,7 +319,7 @@ end
         add_sheet!(s, "summary.jl"; kind=:summary)
         invalid = Cell("invalid_value =")
         summary = Cell("summary_value = 7"; layer=:summary)
-        forbidden = Cell("forbidden_value = summary_value"; layer=:define)
+        forbidden = Cell("forbidden_value = summary_value")
         blocked = Cell("blocked_value = forbidden_value")
         add_cell!(s, "sheet1.jl", invalid)
         add_cell!(s, "summary.jl", summary)

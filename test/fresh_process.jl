@@ -26,7 +26,7 @@ end
     s = open_project(root)
 
     grand_total = Cell("grand_total = total * 2")
-    forbidden = Cell("forbidden = headline"; layer=:define)
+    forbidden = Cell("forbidden = headline")
     blocked = Cell("blocked = forbidden + 1")
     add_cell!(s, "calculations.jl", grand_total)
     add_cell!(s, "calculations.jl", forbidden)

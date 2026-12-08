@@ -70,9 +70,9 @@ const SUMMARY_HEADLINE_ID = UUID("30000000-0000-4000-8000-000000000002")
 
     @testset "a define cell cannot read a summary value" begin
         summary = Cell("headline_value = total_value"; id=UUID("60000000-0000-4000-8000-000000000001"), sheet="layers.jl", layer=:summary)
-        shared = Cell("total_value = 41 + 1"; id=UUID("60000000-0000-4000-8000-000000000002"), sheet="layers.jl", layer=:transform)
-        bad = Cell("flag_value = headline_value"; id=UUID("60000000-0000-4000-8000-000000000003"), sheet="layers.jl", layer=:define)
-        dependent = Cell("count_value = flag_value + 1"; id=UUID("60000000-0000-4000-8000-000000000004"), sheet="layers.jl", layer=:transform)
+        shared = Cell("total_value = 41 + 1"; id=UUID("60000000-0000-4000-8000-000000000002"), sheet="layers.jl")
+        bad = Cell("flag_value = headline_value"; id=UUID("60000000-0000-4000-8000-000000000003"), sheet="layers.jl")
+        dependent = Cell("count_value = flag_value + 1"; id=UUID("60000000-0000-4000-8000-000000000004"), sheet="layers.jl")
 
         topo = analyze([bad, dependent, summary, shared])
 
@@ -219,7 +219,7 @@ const SUMMARY_HEADLINE_ID = UUID("30000000-0000-4000-8000-000000000002")
 
     @testset "summary layer method extensions do not trigger false LayerError" begin
         summary_show = Cell("Base.show(io::IO, x::Int) = print(io, x)"; id=UUID("63200000-0000-4000-8000-000000000001"), sheet="summary.jl", layer=:summary)
-        calc_cell = Cell("formatted = sprint(show, 42)"; id=UUID("63200000-0000-4000-8000-000000000002"), sheet="calc.jl", layer=:transform)
+        calc_cell = Cell("formatted = sprint(show, 42)"; id=UUID("63200000-0000-4000-8000-000000000002"), sheet="calc.jl")
 
         topo = analyze([summary_show, calc_cell])
 
@@ -394,13 +394,13 @@ const SUMMARY_HEADLINE_ID = UUID("30000000-0000-4000-8000-000000000002")
 
     @testset "analyze rejects cells whose layer conflicts with their sheet kind" begin
         bad_summary = Cell("bad_summary = 1"; id=UUID("67000000-0000-4000-8000-000000000001"), sheet="calc.jl", layer=:summary)
-        good_calc = Cell("good_calc = 2"; id=UUID("67000000-0000-4000-8000-000000000002"), sheet="calc.jl", layer=:define)
-        bad_define = Cell("bad_define = good_calc + 1"; id=UUID("67000000-0000-4000-8000-000000000003"), sheet="report.jl", layer=:define)
-        blocked_summary = Cell("blocked_summary = bad_define + 1"; id=UUID("67000000-0000-4000-8000-000000000004"), sheet="report.jl", layer=:summary)
+        good_calc = Cell("good_calc = 2"; id=UUID("67000000-0000-4000-8000-000000000002"), sheet="calc.jl")
+        bad_calc = Cell("bad_calc = good_calc + 1"; id=UUID("67000000-0000-4000-8000-000000000003"), sheet="report.jl")
+        blocked_summary = Cell("blocked_summary = bad_calc + 1"; id=UUID("67000000-0000-4000-8000-000000000004"), sheet="report.jl", layer=:summary)
         good_summary = Cell("good_summary = good_calc * 2"; id=UUID("67000000-0000-4000-8000-000000000005"), sheet="report.jl", layer=:summary)
 
         calc_sheet = Sourcebooks.SheetFile("calc.jl"; kind=:calculation, cells=[bad_summary, good_calc])
-        report_sheet = Sourcebooks.SheetFile("report.jl"; kind=:summary, cells=[bad_define, blocked_summary, good_summary])
+        report_sheet = Sourcebooks.SheetFile("report.jl"; kind=:summary, cells=[bad_calc, blocked_summary, good_summary])
         source = Sourcebooks.ProjectSource(
             "synthetic",
             Sourcebooks.ProjectFile("SheetKinds"; includes=["calc.jl", "report.jl"]),
@@ -411,12 +411,12 @@ const SUMMARY_HEADLINE_ID = UUID("30000000-0000-4000-8000-000000000002")
         @test topo.statuses[bad_summary.id] === :error
         @test topo.diagnostics[bad_summary.id] isa SheetLayerError
         @test topo.diagnostics[bad_summary.id].sheet_kind === :calculation
-        @test topo.statuses[bad_define.id] === :error
-        @test topo.diagnostics[bad_define.id] isa SheetLayerError
-        @test topo.diagnostics[bad_define.id].sheet_kind === :summary
-        @test occursin("report.jl", sprint(showerror, topo.diagnostics[bad_define.id]))
-        @test occursin("define", sprint(showerror, topo.diagnostics[bad_define.id]))
-        @test occursin("summary", sprint(showerror, topo.diagnostics[bad_define.id]))
+        @test topo.statuses[bad_calc.id] === :error
+        @test topo.diagnostics[bad_calc.id] isa SheetLayerError
+        @test topo.diagnostics[bad_calc.id].sheet_kind === :summary
+        @test occursin("report.jl", sprint(showerror, topo.diagnostics[bad_calc.id]))
+        @test occursin("calculation", sprint(showerror, topo.diagnostics[bad_calc.id]))
+        @test occursin("summary", sprint(showerror, topo.diagnostics[bad_calc.id]))
         @test topo.statuses[blocked_summary.id] === :blocked
         @test topo.statuses[good_calc.id] === :ok
         @test topo.statuses[good_summary.id] === :ok

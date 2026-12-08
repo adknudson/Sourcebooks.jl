@@ -6,8 +6,8 @@ This document is the UI implementation plan. All initial design decisions are se
 
 ## Settled decisions
 
-1. Layer rules: `:define` cells remain free to call helper functions from `:transform`. Only `:summary` is blocked from feeding `:define` or `:transform` (`LayerError`).
-2. Dedicated sheet types: projects have two sheet types. Calculation sheets hold `:define` and `:transform` cells in a vertical Pluto-style layout. Summary sheets hold only `:summary` cells. Adding a new tab offers `Add Calculation Sheet` or `Add Summary Sheet`.
+1. Layer rules: `:calculation` cells can depend on other calculation cells. A calculation cell that reads a binding from a `:summary` cell gets a `LayerError`.
+2. Dedicated sheet types: Calculation sheets hold `:calculation` cells in a vertical Pluto-style layout. Summary sheets hold `:summary` cells. Adding a new tab offers `Add Calculation Sheet` or `Add Summary Sheet`.
 3. Summary sheet layout: summary sheets render cells in vertical order first, with optional card widths (`"full"`, `"half"`, `"third"`) in `Cell.metadata`. A 2D drag-and-drop dashboard grid layout is tracked for the `v1` release in issue #18.
 4. Save behavior: Pluto-style auto-save calls `save_project(s)` after every cell, sheet, layout, or import mutation so disk and memory stay in sync.
 5. Packaging: follow Pluto.jl and ship the local server and `frontend/` assets inside `Sourcebooks.jl` so `using Sourcebooks; Sourcebooks.run()` works from one package. Saved user projects never depend on `Sourcebooks.jl`.
@@ -16,22 +16,21 @@ This document is the UI implementation plan. All initial design decisions are se
 
 ## Layer and sheet semantics
 
-### Three cell layers
+### Two cell layers
 
-`src/cells.jl` defines three cell layers: `:define`, `:transform` (default), and `:summary`. `src/topology.jl` blocks any `:define` or `:transform` cell from reading a global defined in a `:summary` cell (`LayerError`).
+`src/cells.jl` defines two cell layers. The default layer is `:calculation`.
 
-- `:define` holds authoritative inputs (scalars, vectors, dicts, tables, and domain structs) that can attach opt-in visual editors through `has_visual_editor(T)`.
-- `:transform` holds pure functions and derived calculations.
+- `:calculation` holds inputs, functions, and derived values.
 - `:summary` holds read-only views, summaries, tables, and charts that never feed calculation.
 
 ### Two sheet types
 
 Sheets split into two explicit types:
 
-1. Calculation sheet (`:calculation`, default): holds `:define` and `:transform` cells in a vertical Pluto-style list. Diagnostic plots, tables, and Markdown notes (`md"..."`) render inline above their cell code as ordinary `:transform` cells.
+1. Calculation sheet (`:calculation`, default): holds `:calculation` cells in a vertical Pluto-style list. Diagnostic plots, tables, and Markdown notes (`md"..."`) render inline above their cell code.
 2. Summary sheet (`:summary`): holds only `:summary` cells. Cards render output first with code folded by default and read-only display. Clicking a value can jump to its defining cell, and it never mutates inputs in place. Because `:summary` cells cannot feed calculation, every summary sheet is guaranteed to be a sink in the sheet include graph and can sit first in UI tab order (matching `summary.jl` in `examples/reactive_project/`).
 
-To persist empty summary sheets on disk and enforce this split statically, the backend adds a `kind::Symbol` field (`:calculation` or `:summary`) to `SheetFile` in `src/format.jl`, persists it in the sheet header, updates `add_sheet!` to accept `kind`, and validates cell layers against sheet kind in `src/topology.jl`. Existing sheet files without a header marker default to `:calculation` (or `:summary` if every cell is `:summary` during migration).
+`SheetFile` in `src/format.jl` stores the sheet kind. The sheet header records `kind = "summary"`, including on empty sheets. A file with no kind marker defaults to `:calculation`. Cells inherit the sheet's layer by default. `src/topology.jl` reports a `SheetLayerError` if a cell's layer differs from its sheet kind.
 
 ## Launch and home screen
 
@@ -57,24 +56,24 @@ The home screen shows four areas:
 |                                                      | Variable Explorer     |
 |  Active sheet canvas (cells in display order)        | [Search symbols...]   |
 |                                                      | [All|Sheet] [Layers]  |
-|  Calculation sheet example (vertical Pluto flow):    |                       |
-|  +-----------------------------------------------+   | DEFINE                |
-|  | [Define] weight                 [:ok] [0.1ms] |   |  left      Vector     |
-|  |   1                              [Edit Value] |   |  right     Vector     |
-|  |   +-----------------------------------------+ |   |  weight    Int64  [E] |
+|  Calculation sheet example (vertical Pluto flow):    | CALCULATION           |
+|  +-----------------------------------------------+   |  left      Vector     |
+|  | weight                          [:ok] [0.1ms] |   |  right     Vector     |
+|  |   1                              [Edit Value] |   |  weight    Int64  [E] |
+|  |   +-----------------------------------------+ |   |                       |
 |  |   | weight = 1                              | |   |                       |
-|  |   +-----------------------------------------+ |   | TRANSFORM             |
-|  +-----------------------------------------------+   |  weighted_sum  Fn     |
-|                                                      |  left_sum  Int64      |
-|  +-----------------------------------------------+   |  right_sum Int64      |
-|  | [Transform] total               [:ok] [0.2ms] |   |  total     Int64      |
+|  |   +-----------------------------------------+ |   |  weighted_sum  Fn     |
+|  +-----------------------------------------------+   |  left_sum  Int64      |
+|                                                      |  right_sum Int64      |
+|  +-----------------------------------------------+   |  total     Int64      |
+|  | total                           [:ok] [0.2ms] |   |                       |
 |  |   17                                          |   |                       |
 |  |   +-----------------------------------------+ |   | SUMMARY               |
 |  |   | total = left_sum + right_sum            | |   |  headline  String     |
 |  |   +-----------------------------------------+ |   |  summary_table  NT    |
 |  +-----------------------------------------------+   |                       |
 |                                                      |                       |
-|  [+ Add cell: Define | Transform]                    |                       |
+|  [+ Add cell]                                        |                       |
 +------------------------------------------------------+-----------------------+
 ```
 
@@ -99,12 +98,12 @@ Cells appear in `sheet.display_order` with layout and controls matching their sh
 
 | Sheet type | Allowed layers | Layout | Default cell state and controls |
 | --- | --- | --- | --- |
-| Calculation Sheet | `:define`, `:transform` | Vertical list (Pluto-style) | Code unfolded, output above. `:define` cards show a visual editor button when `has_visual_editor(T)` is `true`. `:transform` cards highlight upstream references and downstream dependents on focus. |
+| Calculation Sheet | `:calculation` | Vertical list (Pluto-style) | Code unfolded, output above. Eligible values show an Edit Value button. The editor highlights upstream references and downstream dependents on focus. |
 | Summary Sheet | `:summary` | Vertical order initially (optional card widths in `Cell.metadata`, 2D grid in `v1`) | Code folded, output first, minimal chrome, read-only badge, print-friendly report view. |
 
 Every cell card supports:
 
-- Switching between `:define` and `:transform` on a Calculation Sheet (`update_cell!(s, id; layer=...)`), folding (`set_folded!`), disabling (`set_disabled!`), deleting (`delete_cell!`), dragging to reorder (`move_cell!`), and moving to another sheet of the same type.
+- Folding (`set_folded!`), disabling (`set_disabled!`), deleting (`delete_cell!`), dragging to reorder (`move_cell!`), and moving to another sheet of the same type.
 - Editing Julia source with syntax highlighting, autocomplete for workspace bindings from `catalog(s)`, and `Shift+Enter` to run.
 - Inline diagnostics for `:error` and `:blocked` cells. Error cards link directly to the offending or blocking cells across sheets (`LayerError`, `CyclicReferenceError`, `MultipleDefinitionsError`, `CellParseError`, and runtime exceptions). When an edit throws `SheetCycleError`, the server rejects the change, keeps the last valid session state, and displays the cycle path in a banner.
 
@@ -112,11 +111,11 @@ Every cell card supports:
 
 The collapsible right sidebar reads from `catalog(s)` and `inspect(s)`:
 
-- Filters symbols by layer (`:define`, `:transform`, `:summary`), scope (current sheet or whole project), status (all or failing/blocked), and search text.
+- Filters symbols by layer (`:calculation`, `:summary`), scope (current sheet or whole project), status (all or failing/blocked), and search text.
 - Lists each symbol's name, runtime type (`value_type`), compact single-line value preview, sheet name, and status dot.
 - Clicking a symbol switches to its sheet and scrolls to its defining cell.
 - A trace action highlights upstream inputs and downstream dependents using `CellInspection.definitions` and `CellInspection.references`.
-- Symbols where `has_visual_editor` is `true` show an Edit button that opens the visual editor for that cell.
+- A symbol shows an Edit button when its type has an editor and the editor can rewrite its source assignment.
 
 ## Package dependencies
 
@@ -161,7 +160,7 @@ U03 needs these packages. Add them in the U03 commit, not before.
 - Julia server: `HTTP.jl` serves static frontend assets and manages one WebSocket connection per open `Session`. State updates flow over WebSockets using structured messages (`MsgPack.jl`), secured with a random session token in the URL. Every mutating action auto-saves through `save_project(s)`.
 - Output serializer: a Julia renderer converts cell outputs using `Base.invokelatest` and standard `showable`/`show` priority (`text/html`, `image/svg+xml`, `image/png`, `text/markdown`, `text/plain`). Large collections truncate on the server so big arrays or tables do not stall the browser. Code that ends in `;` produces no output. The renderer uses `Tables` for paginated tables, `Base64` for images, `Markdown` for `md"..."` cells, and `HypertextLiteral` for escaped HTML.
 - Frontend (matching Pluto.jl): buildless JavaScript ES modules in `frontend/` (with JSDoc types), built with Preact, `htm` (no JSX transpiler needed in development), CodeMirror 6 for cell editors, and vanilla CSS with JuliaMono. Editing `frontend/` files and refreshing the browser works without a build step, while releases can ship a prebundled `frontend-dist/` directory for offline use without CDNs.
-- Visual editors: built-in editors for scalars, vectors, dicts, and Tables.jl tables persist edits as valid Julia source through `update_cell!`. Domain packages (such as `CasinoSlots.jl`) opt in through `has_visual_editor(T)` and an editor payload protocol.
+- Visual editors: built-in editors for scalars, vectors, dicts, and Tables.jl tables persist edits as valid Julia source through `update_cell!`. `has_visual_editor(T)` reports whether a type has an editor. The editor also checks the parsed assignment before it offers write-back. Domain editors can support constructor calls with literal arguments when they know how to rewrite those arguments.
 
 ## Phased implementation roadmap
 
@@ -172,7 +171,7 @@ U03 needs these packages. Add them in the U03 commit, not before.
 5. U03. Rich MIME output renderer built on `Tables`, `Base64`, `Markdown`, and `HypertextLiteral`, truncated previews, and cross-sheet error and cycle diagnostics.
 6. U04. Variable explorer sidebar backed by `catalog(s)` with search, filters, jump-to-cell, and dependency highlighting.
 7. U05. Distinct Calculation Sheet and Summary Sheet styling, output-first vertical summary cards with optional width metadata, and print-friendly summary sheet output.
-8. U06. Built-in visual editors for core data types on `:define` cells and the extension hook for `has_visual_editor(T)`.
+8. U06. Built-in visual editors for eligible assignments on calculation sheets, with an extension hook for domain editors.
 
 ## Future milestones
 
