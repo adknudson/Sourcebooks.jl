@@ -313,7 +313,7 @@ end
         @test success(addenv(cmd, "JULIA_LOAD_PATH" => load_path))
     end
 
-    @testset "new_project comments out cells that cannot run" begin
+    @testset "saving comments out cells that cannot run" begin
         root = mktempdir()
         s = new_project(root; name="PartialProject")
         add_sheet!(s, "summary.jl"; kind=:summary)
@@ -378,7 +378,7 @@ end
         @test_throws ArgumentError Sourcebooks.normalize_module_name("public")
     end
 
-    @testset "new_project preserves unterminated block comments" begin
+    @testset "saving preserves unterminated block comments" begin
         root = mktempdir()
         invalid = Cell("#= unfinished comment")
 
@@ -401,13 +401,14 @@ end
         @test !ispath(joinpath(src, "NewName.jl"))
         @test !ispath(joinpath(root, "Project.toml"))
 
+        rm(sheet)
         metadata = joinpath(root, "Project.toml")
         write(metadata, "name = \"OldName\"\n")
         @test_throws ArgumentError new_project(root; name="AnotherName")
         @test read(metadata, String) == "name = \"OldName\"\n"
         @test !ispath(joinpath(src, "AnotherName.jl"))
+        @test !ispath(sheet)
 
-        rm(sheet)
         original = "name = \"OldName\"\nuuid = \"$(uuid4())\"\nversion = \"1.2.3\"\n"
         write(metadata, original)
         s = new_project(root; name="OldName")
