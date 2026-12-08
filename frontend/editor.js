@@ -1,10 +1,11 @@
 import { h, render } from "preact";
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { createSessionConnection } from "./common/Connection.js";
 import { prettytime } from "./common/TimeFormat.js";
 import { SheetTabs } from "./components/SheetTabs.js";
 import { Cell } from "./components/Cell.js";
+import { DiagnosticLinks } from "./components/DiagnosticLinks.js";
 import { ImportsDrawer } from "./components/ImportsDrawer.js";
 
 const html = htm.bind(h);
@@ -29,6 +30,7 @@ function formatActionError(err) {
       kind: "cycle",
       title: "Sheet dependency cycle rejected",
       message: `Your last valid session state was kept. Cycle: ${cyclePath}. ${symbols}`.trim(),
+      cells: Array.isArray(err.cells) ? err.cells : [],
     };
   }
   return {
@@ -47,10 +49,11 @@ function EditorApp() {
   const [connected, setConnected] = useState(false);
   const [closed, setClosed] = useState(false);
   const [fatalError, setFatalError] = useState("");
-  const [banner, setBanner] = useState(/** @type {{ kind: string, title?: string, message: string } | null} */ (null));
+  const [banner, setBanner] = useState(/** @type {{ kind: string, title?: string, message: string, cells?: string[] } | null} */ (null));
   const [importsOpen, setImportsOpen] = useState(false);
   const [importsSaving, setImportsSaving] = useState(false);
   const [focusCellId, setFocusCellId] = useState(/** @type {string | null} */ (null));
+  const [jumpCellId, setJumpCellId] = useState(/** @type {string | null} */ (null));
   const [dragCellId, setDragCellId] = useState(/** @type {string | null} */ (null));
   const [dropSlot, setDropSlot] = useState(/** @type {number | null} */ (null));
 
@@ -131,6 +134,29 @@ function EditorApp() {
       throw err;
     }
   }, []);
+
+  const handleOutputPage = useCallback(async (cellId, page) => {
+    const conn = connectionRef.current;
+    if (!conn) throw new Error("Not connected to the server.");
+    const reply = await conn.send("get_output_page", { cell_id: cellId, page });
+    return reply.output.body;
+  }, []);
+
+  const handleJumpToCell = useCallback((cellId) => {
+    const cell = sessionRef.current?.cells?.[cellId];
+    if (!cell) return;
+    setFocusCellId(null);
+    setActiveSheet(cell.sheet);
+    setJumpCellId(cellId);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!jumpCellId) return;
+    const cell = document.getElementById(`cell-${jumpCellId}`);
+    cell?.focus({ preventScroll: true });
+    cell?.scrollIntoView({ block: "center" });
+    setJumpCellId(null);
+  }, [jumpCellId, activeSheet]);
 
   const currentSheet = useMemo(() => {
     if (!session || !activeSheet) return null;
@@ -524,6 +550,7 @@ function EditorApp() {
               <div>
                 ${banner.title ? html`<strong>${banner.title}: </strong>` : null}
                 ${banner.message}
+                <${DiagnosticLinks} cellIds=${banner.cells} cells=${session.cells} onJump=${handleJumpToCell} />
               </div>
               <button
                 type="button"
@@ -597,6 +624,7 @@ function EditorApp() {
 
                               <${Cell}
                                 cell=${cell}
+                                cells=${session.cells}
                                 compatibleSheets=${compatibleSheets}
                                 localCode=${localCodes[cell.id] ?? cell.code}
                                 running=${Boolean(runningIds[cell.id])}
@@ -613,6 +641,8 @@ function EditorApp() {
                                 onMoveSheet=${handleMoveCellToSheet}
                                 onMoveDelta=${handleMoveCellDelta}
                                 onFocusNeighbor=${handleFocusNeighbor}
+                                onJump=${handleJumpToCell}
+                                onOutputPage=${handleOutputPage}
                                 onDragStart=${handleCellDragStart}
                                 onDragEnd=${() => {
                                   setDragCellId(null);

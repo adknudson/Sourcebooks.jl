@@ -1,7 +1,8 @@
-const MAX_PLAIN_OUTPUT_CHARS = 8_000
+const MAX_DIAGNOSTIC_CHARS = 8_000
 
 const EDITOR_MESSAGE_TYPES = Set((
     "subscribe",
+    "get_output_page",
     "add_cell",
     "update_cell",
     "run_multiple_cells",
@@ -16,7 +17,7 @@ const EDITOR_MESSAGE_TYPES = Set((
     "set_imports",
 ))
 
-function truncate_text(text::AbstractString, limit::Int=MAX_PLAIN_OUTPUT_CHARS)
+function truncate_text(text::AbstractString, limit::Int=MAX_DIAGNOSTIC_CHARS)
     length(text) <= limit && return String(text)
     return first(text, limit) * "\n… (truncated)"
 end
@@ -29,29 +30,26 @@ the trailing semicolon, so read the raw source instead of the parsed expression.
 """
 suppresses_output(code::AbstractString) = REPL.ends_with_semicolon(code)
 
-"""
-    render_plain_output(value)
-
-Format one cell result as plain text for U02. Returns `nothing` for `nothing`
-results so empty or side-effect cells stay quiet. Truncates long text to keep
-the browser responsive.
-"""
-function render_plain_output(value)
-    value === nothing && return nothing
-    text = try
-        Base.invokelatest() do
-            io = IOBuffer()
-            ctx = IOContext(io, :limit => true, :compact => true, :displaysize => (24, 80))
-            show(ctx, MIME"text/plain"(), value)
-            return String(take!(io))
-        end
-    catch err
-        "Error showing value: " * sprint(showerror, err)
+function diagnostic_cells(session::Session, cell::Cell, err)
+    if err isa Union{CyclicReferenceError,MultipleDefinitionsError}
+        return err.cells
+    elseif err isa LayerError
+        sources = PlutoDependencyExplorer.where_assigned(session.topology.topology, Set(err.symbols))
+        return sorted_cells(filter(source -> source.layer === :summary, sources))
     end
-    return Dict(
-        "mime" => "text/plain",
-        "body" => truncate_text(text),
-    )
+    return [cell]
+end
+
+function blocking_cells(session::Session, cell::Cell)
+    topology = session.topology.topology
+    refs = topology.nodes[cell].references
+    return sorted_cells(filter(PlutoDependencyExplorer.all_cells(topology)) do source
+        source.id != cell.id && session.statuses[source.id] in (:error, :blocked) || return false
+        node = topology.nodes[source]
+        # Match the dependency edges that the evaluator uses to block cells.
+        return !(isdisjoint(refs, node.definitions) && isdisjoint(refs, node.soft_definitions) &&
+            isdisjoint(refs, node.funcdefs_without_signatures))
+    end)
 end
 
 function cell_error_payload(session::Session, cell::Cell, status::Symbol)
@@ -65,6 +63,7 @@ function cell_error_payload(session::Session, cell::Cell, status::Symbol)
         return Dict(
             "type" => string(nameof(typeof(err))),
             "message" => truncate_text(message),
+            "cells" => [string(source.id) for source in diagnostic_cells(session, cell, err)],
         )
     elseif status === :blocked
         if session.import_error !== nothing
@@ -76,6 +75,7 @@ function cell_error_payload(session::Session, cell::Cell, status::Symbol)
         return Dict(
             "type" => "Blocked",
             "message" => "Blocked by an upstream error.",
+            "cells" => [string(source.id) for source in blocking_cells(session, cell)],
         )
     end
     return nothing
@@ -101,6 +101,12 @@ function ordered_sheets(session::Session)
     return ordered
 end
 
+function visible_cell_output(session::Session, cell::Cell)
+    get(session.statuses, cell.id, :error) === :ok || return nothing
+    suppresses_output(cell.code) && return nothing
+    return get(session.outputs, cell.id, nothing)
+end
+
 function cell_state_payload(session::Session, cell::Cell)
     status = get(session.statuses, cell.id, :error)
     definitions = sorted_symbols(get(session.definitions, cell.id, Set{Symbol}()))
@@ -109,11 +115,7 @@ function cell_state_payload(session::Session, cell::Cell)
     else
         Symbol[]
     end
-    output = if status === :ok && haskey(session.outputs, cell.id) && !suppresses_output(cell.code)
-        render_plain_output(session.outputs[cell.id])
-    else
-        nothing
-    end
+    output = render_cell_output(visible_cell_output(session, cell))
     runtime_ns = haskey(session.runtimes, cell.id) ? round(Int64, session.runtimes[cell.id] * 1e9) : nothing
 
     return Dict(
@@ -339,7 +341,25 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
 
     session_id = resolve_session_id(client, data)
 
-    if kind == "add_cell"
+    if kind == "get_output_page"
+        cell_id = parse_uuid_value(get(data, "cell_id", nothing), "cell id")
+        page = required_int_field(data, "page")
+        0 <= page <= div(typemax(Int), TABLE_PAGE_ROWS) || throw(ArgumentError("Invalid page index."))
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        output = lock(running.lock) do
+            session = running.session
+            value = visible_cell_output(session, get_cell(session, cell_id))
+            return Base.invokelatest() do
+                value !== nothing && Tables.istable(value) || throw(ArgumentError("Cell has no table output."))
+                return table_output(value, page)
+            end
+        end
+        return with_request_id(Dict{String,Any}(
+            "type" => "output_page",
+            "output" => output,
+        ), request_id)
+    elseif kind == "add_cell"
         sheet = required_string(data, "sheet")
         code = something(optional_string_field(data, "code"), "")
         layer = optional_string_field(data, "layer")
