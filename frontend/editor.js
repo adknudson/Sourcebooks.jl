@@ -2,11 +2,13 @@ import { h, render } from "preact";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { createSessionConnection } from "./common/Connection.js";
+import { dependencyGraph, dependencyMarks } from "./common/Dependencies.js";
 import { prettytime } from "./common/TimeFormat.js";
 import { SheetTabs } from "./components/SheetTabs.js";
 import { Cell } from "./components/Cell.js";
 import { DiagnosticLinks } from "./components/DiagnosticLinks.js";
 import { ImportsDrawer } from "./components/ImportsDrawer.js";
+import { VariableExplorer } from "./components/VariableExplorer.js";
 
 const html = htm.bind(h);
 
@@ -56,6 +58,9 @@ function EditorApp() {
   const [jumpCellId, setJumpCellId] = useState(/** @type {string | null} */ (null));
   const [dragCellId, setDragCellId] = useState(/** @type {string | null} */ (null));
   const [dropSlot, setDropSlot] = useState(/** @type {number | null} */ (null));
+  const [explorerOpen, setExplorerOpen] = useState(() => !window.matchMedia("(max-width: 720px)").matches);
+  const [focusedCell, setFocusedCell] = useState(/** @type {string | null} */ (null));
+  const [traceCell, setTraceCell] = useState(/** @type {string | null} */ (null));
 
   const connectionRef = useRef(/** @type {ReturnType<typeof createSessionConnection> | null} */ (null));
   const sessionRef = useRef(session);
@@ -162,6 +167,12 @@ function EditorApp() {
     if (!session || !activeSheet) return null;
     return (session.sheets || []).find((sheet) => sheet.name === activeSheet) || null;
   }, [session, activeSheet]);
+
+  const graph = useMemo(() => dependencyGraph(session?.cells ?? {}), [session?.cells]);
+  const tracedCell = traceCell && graph.upstream.has(traceCell) ? traceCell : null;
+  const focusedHere = focusedCell && session?.cells?.[focusedCell]?.sheet === activeSheet ? focusedCell : null;
+  const marks = useMemo(() => dependencyMarks(graph, tracedCell ?? focusedHere, tracedCell !== null),
+    [graph, tracedCell, focusedHere]);
 
   const activeCells = useMemo(() => {
     if (!session || !currentSheet) return [];
@@ -489,6 +500,13 @@ function EditorApp() {
                 : null}
             </button>
 
+            <button type="button" class="secondary sb-topbar-btn"
+              aria-expanded=${explorerOpen} aria-controls="sb-variable-explorer"
+              onClick=${() => {
+                if (explorerOpen) setTraceCell(null);
+                setExplorerOpen(!explorerOpen);
+              }}>Variables</button>
+
             <span class="sb-save-indicator ${saveState}" title=${`Last saved ${session.last_saved || ""}`}>
               ${saveState === "saving" ? "Saving…" : saveState === "error" ? "Save failed" : "Saved"}
             </span>
@@ -509,6 +527,7 @@ function EditorApp() {
         <${SheetTabs}
           sheets=${session.sheets || []}
           activeSheet=${activeSheet}
+          marks=${marks}
           onSelectSheet=${(name) => {
             setFocusCellId(null);
             setActiveSheet(name);
@@ -564,7 +583,12 @@ function EditorApp() {
           `
         : null}
 
-      <main class="sb-canvas-scroll">
+      <div class="sb-workspace">
+      <main class="sb-canvas-scroll"
+        onFocusIn=${(event) => setFocusedCell(event.target.closest(".sb-cell")?.dataset.cellId ?? null)}
+        onFocusOut=${(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setFocusedCell(null);
+        }}>
         <div class="sb-canvas ${currentSheet?.kind === "summary" ? "sheet-summary" : "sheet-calculation"}">
           ${!currentSheet
             ? html`
@@ -630,6 +654,7 @@ function EditorApp() {
                                 running=${Boolean(runningIds[cell.id])}
                                 focusAfterCreation=${focusCellId === cell.id}
                                 isFirst=${index === 0}
+                                dependency=${marks.get(cell.id)}
                                 onChangeCode=${handleChangeCode}
                                 onRunCell=${handleRunCell}
                                 onRunAndAdd=${handleRunAndAdd}
@@ -680,6 +705,16 @@ function EditorApp() {
               `}
         </div>
       </main>
+      <${VariableExplorer}
+        open=${explorerOpen}
+        entries=${session.catalog ?? []}
+        activeSheet=${currentSheet}
+        marks=${marks}
+        tracedCell=${tracedCell}
+        onJump=${handleJumpToCell}
+        onTrace=${setTraceCell}
+      />
+      </div>
 
       <${ImportsDrawer}
         open=${importsOpen}

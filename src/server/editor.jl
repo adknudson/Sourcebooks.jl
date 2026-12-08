@@ -1,4 +1,5 @@
 const MAX_DIAGNOSTIC_CHARS = 8_000
+const MAX_CATALOG_PREVIEW_BYTES = 120
 
 const EDITOR_MESSAGE_TYPES = Set((
     "subscribe",
@@ -108,13 +109,7 @@ function visible_cell_output(session::Session, cell::Cell)
 end
 
 function cell_state_payload(session::Session, cell::Cell)
-    status = get(session.statuses, cell.id, :error)
-    definitions = sorted_symbols(get(session.definitions, cell.id, Set{Symbol}()))
-    references = if haskey(session.topology.topology.nodes, cell)
-        sorted_symbols(session.topology.topology.nodes[cell].references)
-    else
-        Symbol[]
-    end
+    inspected = inspect(session, cell.id)
     output = render_cell_output(visible_cell_output(session, cell))
     runtime_ns = haskey(session.runtimes, cell.id) ? round(Int64, session.runtimes[cell.id] * 1e9) : nothing
 
@@ -125,13 +120,35 @@ function cell_state_payload(session::Session, cell::Cell)
         "code" => cell.code,
         "folded" => cell.folded,
         "disabled" => cell.disabled,
-        "status" => string(status),
-        "definitions" => [string(sym) for sym in definitions],
-        "references" => [string(sym) for sym in references],
+        "status" => string(inspected.status),
+        "definitions" => [string(sym) for sym in inspected.definitions],
+        "references" => [string(sym) for sym in inspected.references],
         "runtime_ns" => runtime_ns,
         "output" => output,
-        "error" => cell_error_payload(session, cell, status),
+        "error" => cell_error_payload(session, cell, inspected.status),
     )
+end
+
+function catalog_preview(value)
+    try
+        preview = Base.invokelatest(compact_value_preview, value, MAX_CATALOG_PREVIEW_BYTES)
+        return String(strip(replace(preview, r"\s+" => " ")))
+    catch err
+        err isa InterruptException && rethrow()
+        return nothing
+    end
+end
+
+function catalog_state_payload(session::Session)
+    return [Dict(
+        "name" => string(entry.name),
+        "cell" => string(entry.cell),
+        "sheet" => entry.sheet,
+        "layer" => string(entry.layer),
+        "status" => string(entry.status),
+        "value_type" => isnothing(entry.value_type) ? nothing : catalog_preview(entry.value_type),
+        "preview" => isnothing(entry.value_type) ? nothing : catalog_preview(value(session, entry.name)),
+    ) for entry in catalog(session)]
 end
 
 function session_state_payload_unlocked(id::UUID, running::RunningSession)
@@ -167,6 +184,7 @@ function session_state_payload_unlocked(id::UUID, running::RunningSession)
         "include_order" => copy(session.project.includes),
         "sheets" => sheets,
         "cells" => cells,
+        "catalog" => catalog_state_payload(session),
         "stats" => Dict(
             "cells_analyzed" => session.stats.cells_analyzed,
             "cells_evaluated" => session.stats.cells_evaluated,

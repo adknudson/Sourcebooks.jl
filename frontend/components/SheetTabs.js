@@ -12,6 +12,7 @@ const html = htm.bind(h);
  * @param {{
  *   sheets: Array<{ name: string, kind: "calculation" | "summary", status: string, display_order: string[] }>,
  *   activeSheet: string | null,
+ *   marks: Map<string, import("../common/Dependencies.js").DependencyRole>,
  *   onSelectSheet: (name: string) => void,
  *   onAddSheet: (name: string, kind: "calculation" | "summary") => Promise<void>,
  *   onRenameSheet: (name: string, newName: string) => Promise<void>,
@@ -22,6 +23,7 @@ const html = htm.bind(h);
 export function SheetTabs({
   sheets,
   activeSheet,
+  marks,
   onSelectSheet,
   onAddSheet,
   onRenameSheet,
@@ -128,6 +130,9 @@ export function SheetTabs({
           const active = sheet.name === activeSheet;
           const isSummary = sheet.kind === "summary";
           const hasProblem = sheet.status === "error" || sheet.status === "blocked";
+          const relations = new Set(sheet.display_order.map((id) => marks.get(id)));
+          const upstream = relations.has("upstream") || relations.has("both");
+          const downstream = relations.has("downstream") || relations.has("both");
           return html`
             <div
               key=${sheet.name}
@@ -164,6 +169,8 @@ export function SheetTabs({
                   ? html`<span class="sb-tab-kind-icon" aria-label="Summary sheet">▤</span>`
                   : html`<span class="sb-tab-kind-icon calc" aria-label="Calculation sheet">ƒ</span>`}
                 <span class="sb-tab-name">${sheet.name}</span>
+                ${upstream ? html`<span class="sb-trace-tag" data-dependency="upstream" title="Has upstream cells">↑</span>` : null}
+                ${downstream ? html`<span class="sb-trace-tag" data-dependency="downstream" title="Has downstream cells">↓</span>` : null}
                 ${hasProblem
                   ? html`<span
                       class="sb-tab-dot ${sheet.status}"

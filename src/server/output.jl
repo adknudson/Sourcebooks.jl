@@ -49,8 +49,8 @@ function preview_text(bytes::Vector{UInt8})
     return isvalid(text) ? text : join(isvalid(c) ? c : '?' for c in text)
 end
 
-function table_field(value)
-    bytes, truncated = capture_preview(TABLE_FIELD_BYTES) do io
+function compact_value_preview(value, limit::Int)
+    bytes, truncated = capture_preview(limit) do io
         value isa AbstractString ? print(io, value) : show(io, value)
     end
     text = preview_text(bytes)
@@ -70,10 +70,11 @@ function table_output(value, page::Int)
         end
         isnothing(names) && (names = Tables.columnnames(row))
         column_count = min(length(names), TABLE_PREVIEW_COLUMNS)
-        push!(data, [table_field(Tables.getcolumn(row, col)) for col in 1:column_count])
+        push!(data, [compact_value_preview(Tables.getcolumn(row, col), TABLE_FIELD_BYTES) for col in 1:column_count])
     end
     names = something(names, ())
-    columns = [table_field(string(names[col])) for col in 1:min(length(names), TABLE_PREVIEW_COLUMNS)]
+    columns = [compact_value_preview(string(names[col]), TABLE_FIELD_BYTES)
+        for col in 1:min(length(names), TABLE_PREVIEW_COLUMNS)]
     return Dict("mime" => TABLE_MIME, "body" => Dict(
         "columns" => columns,
         "columns_truncated" => length(names) > TABLE_PREVIEW_COLUMNS,
