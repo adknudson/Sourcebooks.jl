@@ -224,7 +224,7 @@ function NewProject({ home, onOpened, busy, setBusy, setError }) {
     if (!root && home?.default_root) setRoot(home.default_root);
   }, [home]);
 
-  const effectiveModule = moduleEdited ? module.trim() : normalizeModule(folder);
+  const derivedModule = normalizeModule(folder);
   const target = previewPath(root, folder);
 
   function specs() {
@@ -243,12 +243,21 @@ function NewProject({ home, onOpened, busy, setBusy, setError }) {
     setBusy("new");
     setError("");
     try {
+      // Leave module empty unless the user edited it, so the backend runs
+      // normalize_module_name and rejects bare keywords.
       const result = await requestMsgPack("/api/new", {
         method: "POST",
-        payload: { folder, module: effectiveModule, root, sheets: specs() },
+        payload: {
+          folder,
+          module: moduleEdited ? module.trim() : "",
+          root,
+          sheets: specs(),
+        },
       });
       onOpened(result.session, result.home);
       setFolder("");
+      setModule("");
+      setModuleEdited(false);
     } catch (error) {
       setError(error.message);
     } finally {
@@ -268,7 +277,7 @@ function NewProject({ home, onOpened, busy, setBusy, setError }) {
       />
       <input
         placeholder="Module name, for example MyWorkbook (derived from the folder name)"
-        value=${moduleEdited ? module : effectiveModule}
+        value=${moduleEdited ? module : derivedModule}
         onInput=${(event) => {
           setModule(event.currentTarget.value);
           setModuleEdited(true);

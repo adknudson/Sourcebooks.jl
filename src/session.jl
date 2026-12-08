@@ -522,9 +522,9 @@ whitespace and punctuation, capitalize the first letter of each word, and join
 the words. `my workbook` becomes `MyWorkbook`, and `myWorkbook` becomes
 `MyWorkbook` as well.
 
-The result must be a valid Julia identifier. An empty result and a name that
-starts with a digit throw `ArgumentError`. Capitalizing each word also turns a
-Julia keyword into a safe module name, so `end` becomes `End`.
+Reject an empty result, a bare Julia keyword such as `end`, `true`, or
+`module`, a name that starts with a digit, and any result that is not a valid
+Julia identifier.
 """
 function normalize_module_name(name::AbstractString)
     text = String(name)
@@ -532,15 +532,25 @@ function normalize_module_name(name::AbstractString)
     isempty(words) && throw(ArgumentError(
         "Enter letters or digits to build a module name from $(repr(text)).",
     ))
+    # Reject a bare keyword before capitalization turns it into an identifier
+    # such as `End`.
+    if length(words) == 1
+        validate_module_name(String(words[1]); context="module name from $(repr(text))")
+    end
     module_name = join(Iterators.map(word -> string(uppercasefirst(word)), words))
     validate_module_name(module_name; context="module name from $(repr(text))")
     return module_name
 end
 
+function is_valid_module_name(name::Union{AbstractString,Symbol})
+    text = string(name)
+    Base.isidentifier(text) || return false
+    tokens = Base.JuliaSyntax.tokenize(text)
+    return length(tokens) == 1 && Base.JuliaSyntax.kind(tokens[1]) == Base.JuliaSyntax.K"Identifier"
+end
+
 function validate_module_name(name::AbstractString; context="module name")
-    declaration = Meta.parse("module $name\nend"; raise=false)
-    (Base.isidentifier(name) && declaration isa Expr && declaration.head === :module &&
-     declaration.args[2] === Symbol(name)) || throw(ArgumentError(
+    is_valid_module_name(name) || throw(ArgumentError(
         "Invalid Julia $context $(repr(name)).",
     ))
     return name

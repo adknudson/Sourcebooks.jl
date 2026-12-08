@@ -416,6 +416,17 @@ end
             @test response.status == 400
             @test isempty(readdir(parent))
 
+            # A bare Julia keyword is rejected when the module name comes from the folder.
+            for keyword in ("end", "true", "module")
+                response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
+                    "folder" => keyword,
+                    "root" => parent,
+                    "sheets" => [Dict("name" => "main", "kind" => "calculation")],
+                ))
+                @test response.status == 400
+            end
+            @test isempty(readdir(parent))
+
             # An explicit module name must also be a valid Julia identifier.
             response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
                 "folder" => "Numbered",
