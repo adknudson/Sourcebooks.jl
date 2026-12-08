@@ -26,6 +26,7 @@ export Cell
 export ProjectTopology, analyze
 export CyclicReferenceError, MultipleDefinitionsError, LayerError, SheetLayerError, SheetCycleError, CellParseError
 export Session, SessionStats, open_project, new_project, save_project, inspect, value
+export normalize_module_name
 export add_cell!, update_cell!, delete_cell!, move_cell!, set_disabled!, set_folded!
 export add_sheet!, delete_sheet!, move_sheet!, set_imports!
 export ProjectInspection, CellInspection, SymbolInspection, ValueUnavailableError

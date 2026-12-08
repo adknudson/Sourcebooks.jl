@@ -515,6 +515,35 @@ static_comment_ids(topology::ProjectTopology) =
     Set(id for (id, status) in topology.statuses if status in (:error, :blocked))
 
 """
+    normalize_module_name(name)
+
+Build a Julia module name from a project folder name. Trim the name, split on
+whitespace and punctuation, capitalize the first letter of each word, and join
+the words. `my workbook` becomes `MyWorkbook`, and `myWorkbook` becomes
+`MyWorkbook` as well. Reject an empty result, a name that starts with a digit,
+a Julia keyword, and any name that is not a valid Julia identifier.
+"""
+function normalize_module_name(name::AbstractString)
+    text = String(name)
+    words = filter(!isempty, split(strip(text), r"[^\w]+"; keepempty=false))
+    isempty(words) && throw(ArgumentError(
+        "Enter letters or digits to build a module name from $(repr(text)).",
+    ))
+    module_name = join(Iterators.map(word -> string(uppercasefirst(word)), words))
+    validate_module_name(module_name; context="module name from $(repr(text))")
+    return module_name
+end
+
+function validate_module_name(name::AbstractString; context="module name")
+    declaration = Meta.parse("module $name\nend"; raise=false)
+    (Base.isidentifier(name) && declaration isa Expr && declaration.head === :module &&
+     declaration.args[2] === Symbol(name)) || throw(ArgumentError(
+        "Invalid Julia $context $(repr(name)).",
+    ))
+    return name
+end
+
+"""
     new_project(root; name, imports=String[], sheets=["main.jl"])
 
 Create a new Sourcebooks package at `root` and open it. `imports` holds the
@@ -528,12 +557,7 @@ refuses to overwrite the project entry file or any sheet file.
 """
 function new_project(root::AbstractString; name::AbstractString, imports=String[],
     sheets=["main.jl"])
-    project_name = String(name)
-    declaration = Meta.parse("module $project_name\nend"; raise=false)
-    (Base.isidentifier(project_name) && declaration isa Expr && declaration.head === :module &&
-     declaration.args[2] === Symbol(project_name)) || throw(ArgumentError(
-        "Invalid Julia module name $(repr(project_name)).",
-    ))
+    project_name = validate_module_name(String(name))
 
     root = dirname(joinpath(abspath(root), "Project.toml"))
     sheet_files = SheetFile[]

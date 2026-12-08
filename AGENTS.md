@@ -65,7 +65,7 @@ The backend contract is implemented. The short version:
 | Function | Purpose |
 | --- | --- |
 | `Cell(code; id, sheet, layer, folded, disabled, metadata)` | Construct one reactive cell (`:define`, `:transform`, or `:summary`). |
-| `open_project(root)` and `new_project(root; name, imports, sheets)` | Load or create a multi-sheet package and evaluate runnable cells once. |
+| `open_project(root)` and `new_project(root; name, imports, sheets)` | Load or create a multi-sheet package and evaluate runnable cells once. `normalize_module_name(name)` builds a Julia module name from a project folder name. |
 | `save_project(s, root=s.root)` | Save `src/<Name>.jl` and sheet `.jl` files in topological execution order with display-order footers. |
 | `add_sheet!`, `delete_sheet!`, `move_sheet!`, `set_imports!` | Manage sheet tabs and module-level `using`/`import` statements. |
 | `add_cell!`, `update_cell!`, `delete_cell!`, `move_cell!`, `set_disabled!`, `set_folded!` | Edit or reorder cells and recompute only affected dependents. |

@@ -364,6 +364,21 @@ end
         @test_throws ArgumentError new_project(root; name="OnceOnly")
     end
 
+    @testset "normalize_module_name builds a module name" begin
+        @test Sourcebooks.normalize_module_name("my workbook") == "MyWorkbook"
+        @test Sourcebooks.normalize_module_name("  my   workbook  ") == "MyWorkbook"
+        @test Sourcebooks.normalize_module_name("myWorkbook") == "MyWorkbook"
+        @test Sourcebooks.normalize_module_name("my-workbook.v2") == "MyWorkbookV2"
+        @test Sourcebooks.normalize_module_name("my_project") == "My_project"
+        # Capitalizing a keyword makes it safe to use as a module name.
+        @test Sourcebooks.normalize_module_name("end") == "End"
+
+        @test_throws ArgumentError Sourcebooks.normalize_module_name("")
+        @test_throws ArgumentError Sourcebooks.normalize_module_name("   ")
+        @test_throws ArgumentError Sourcebooks.normalize_module_name("...")
+        @test_throws ArgumentError Sourcebooks.normalize_module_name("2024 budget")
+    end
+
     @testset "new_project preserves unterminated block comments" begin
         root = mktempdir()
         invalid = Cell("#= unfinished comment")
