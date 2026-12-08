@@ -420,6 +420,8 @@ end
             @test !isfile(joinpath(source, "calculations.jl"))
 
             id = String(session["id"])
+            snap = response_msgpack(server_get(base * "/api/sessions/$id"))
+            @test snap["imports"] == ["using Markdown"]
             @test server_post(base * "/api/sessions/$id/close", SERVER_TOKEN).status == 200
         end
 
