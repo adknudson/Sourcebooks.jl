@@ -424,6 +424,8 @@ function EditorApp() {
   const totalNs =
     ((session.stats?.topology_time || 0) + (session.stats?.evaluation_time || 0)) * 1e9;
   const evaluatedCount = session.stats?.cells_evaluated ?? 0;
+  // An existing project can use sheet1.jl as its module entry file.
+  const firstCalculationSheet = session.name.toLowerCase() === "sheet1" ? "sheet2.jl" : "sheet1.jl";
 
   return html`
     <div class="sb-editor-shell">
@@ -548,7 +550,7 @@ function EditorApp() {
                 <div class="sb-empty-sheet">
                   <p>This project has no sheets yet.</p>
                   <div class="sb-add-bar">
-                    <button type="button" onClick=${() => handleAddSheet("sheet1.jl", "calculation")}>
+                    <button type="button" onClick=${() => handleAddSheet(firstCalculationSheet, "calculation")}>
                       + Add Calculation Sheet
                     </button>
                     <button

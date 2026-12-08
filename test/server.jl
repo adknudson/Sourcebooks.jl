@@ -392,6 +392,25 @@ end
             @test server_post(base * "/api/sessions/$id/close", SERVER_TOKEN).status == 200
         end
 
+        @testset "create a project rejects module names that conflict with the starter sheet" begin
+            parent = mktempdir()
+            payload = Dict("folder" => "sheet1", "root" => parent)
+            for module_name in ("", "sheet1")
+                response = server_post(base * "/api/new", SERVER_TOKEN,
+                    merge(payload, Dict("module" => module_name)))
+                @test response.status == 400
+                @test occursin("Choose a different module name", response_msgpack(response)["error"])
+                @test isempty(readdir(parent))
+            end
+
+            response = server_post(base * "/api/new", SERVER_TOKEN,
+                merge(payload, Dict("module" => "Sheet1Project")))
+            @test response.status == 201
+            @test isfile(joinpath(parent, "sheet1", "src", "sheet1.jl"))
+            id = String(response_msgpack(response)["session"]["id"])
+            @test server_post(base * "/api/sessions/$id/close", SERVER_TOKEN).status == 200
+        end
+
         @testset "create a project rejects bad folder names" begin
             parent = mktempdir()
             bad_folders = ["", "   ", "a/b", "..", ".", "a\\b"]

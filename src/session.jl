@@ -566,13 +566,17 @@ the live `Session`. New metadata lists dependencies for imports that Julia can
 find in the caller's environment.
 
 The function keeps existing `Project.toml` metadata if the name matches. It
-refuses to overwrite the project entry file or `sheet1.jl`.
+refuses to overwrite the project entry file or `sheet1.jl`. The module name
+cannot be `sheet1`, regardless of letter case.
 """
 function new_project(root::AbstractString; name::AbstractString, imports=String[])
     project_name = validate_module_name(String(name))
 
     root = dirname(joinpath(abspath(root), "Project.toml"))
     sheet = SheetFile("sheet1.jl")
+    lowercase(project_name) * ".jl" == sheet.name && throw(ArgumentError(
+        "Module name $(repr(project_name)) conflicts with the starter sheet $(repr(sheet.name)). Choose a different module name.",
+    ))
 
     import_lines = normalize_import_lines(imports)
     dependencies = Dict{String,String}()
