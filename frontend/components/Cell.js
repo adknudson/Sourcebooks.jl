@@ -5,6 +5,7 @@ import { CellInput } from "./CellInput.js";
 import { CellOutput } from "./CellOutput.js";
 import { DiagnosticLinks } from "./DiagnosticLinks.js";
 import { RunArea } from "./RunArea.js";
+import { dependencyLabels } from "../common/Dependencies.js";
 
 const html = htm.bind(h);
 
@@ -19,6 +20,7 @@ const html = htm.bind(h);
  *   running: boolean,
  *   focusAfterCreation: boolean,
  *   isFirst: boolean,
+ *   dependency?: import("../common/Dependencies.js").DependencyRole,
  *   onChangeCode: (cellId: string, code: string) => void,
  *   onRunCell: (cellId: string) => void,
  *   onRunAndAdd: (cellId: string) => void,
@@ -44,6 +46,7 @@ export function Cell({
   running,
   focusAfterCreation,
   isFirst,
+  dependency,
   onChangeCode,
   onRunCell,
   onRunAndAdd,
@@ -95,7 +98,7 @@ export function Cell({
     .join(" ");
 
   return html`
-    <article class=${cardClasses} id=${`cell-${cell.id}`} data-cell-id=${cell.id} tabIndex=${-1}>
+    <article class=${cardClasses} id=${`cell-${cell.id}`} data-cell-id=${cell.id} data-dependency=${dependency} tabIndex=${-1}>
       <button
         type="button"
         class="sb-add-cell before"
@@ -150,6 +153,7 @@ export function Cell({
         <div class="sb-cell-toolbar">
           <div class="sb-cell-meta">
             ${cell.layer === "summary" ? html`<span class="sb-summary-pill">Summary</span>` : null}
+            ${dependency ? html`<span class="sb-trace-tag">${dependencyLabels[dependency]}</span>` : null}
 
             ${cell.definitions?.length
               ? html`<span class="sb-defs" title="Defined symbols">

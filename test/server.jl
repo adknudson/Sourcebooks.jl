@@ -83,6 +83,17 @@ Base.show(io::IO, ::MIME"text/plain", ::ServerPlainPreview) = print(io, "x", rep
 struct ServerBrokenPreview end
 Base.show(::IO, ::MIME"text/plain", ::ServerBrokenPreview) = error("Cannot format preview")
 
+struct ServerCatalogPreview end
+Base.show(io::IO, ::ServerCatalogPreview) = print(io, "first\nsecond\t", repeat("α", 1_000))
+
+@testset "compact catalog previews" begin
+    preview = Sourcebooks.catalog_preview(ServerCatalogPreview())
+    @test startswith(preview, "first second ")
+    @test !occursin('\n', preview)
+    @test endswith(preview, "…")
+    @test ncodeunits(preview) <= 123
+end
+
 struct ServerSVGPreview end
 Base.show(io::IO, ::MIME"image/svg+xml", ::ServerSVGPreview) = print(io, "<svg/>")
 Base.show(io::IO, ::MIME"image/png", ::ServerSVGPreview) = write(io, zeros(UInt8, 3))
@@ -664,6 +675,14 @@ end
             @test weight_cell["output"]["body"] == "1"
             @test weight_cell["runtime_ns"] isa Integer
 
+            entries = Dict(entry["name"] => entry for entry in snap["catalog"])
+            @test entries["weight"] == Dict(
+                "name" => "weight", "cell" => weight_cell["id"], "sheet" => "inputs.jl",
+                "layer" => "calculation", "status" => "ok", "value_type" => string(Int), "preview" => "1",
+            )
+            @test entries["headline"]["layer"] == "summary"
+            @test entries["headline"]["preview"] == "Total across branches: 17"
+
             @test server_get("$base/api/sessions/not-a-uuid").status == 400
             @test server_get("$base/api/sessions/$(uuid4())").status == 404
         end
@@ -687,6 +706,7 @@ end
                 @test ack["type"] == "ack"
                 @test ack["session"]["cells"]["20000000-0000-4000-8000-000000000004"]["output"]["body"] == "22"
                 @test ack["session"]["stats"]["cells_evaluated"] == 5
+                @test only(entry for entry in ack["session"]["catalog"] if entry["name"] == "weight")["preview"] == "2"
 
                 reloaded = open_project(root)
                 @test value(reloaded, :total) == 22
@@ -723,6 +743,7 @@ end
                 @test silent["session"]["cells"][silent_id]["status"] == "ok"
                 @test silent["session"]["cells"][silent_id]["output"] === nothing
                 @test silent["session"]["cells"][silent_id]["definitions"] == ["silent"]
+                @test only(entry for entry in silent["session"]["catalog"] if entry["name"] == "silent")["preview"] == "5"
                 @test ws_send_action(ws, "delete_cell", Dict("cell_id" => silent_id))["type"] == "ack"
 
                 unchanged_layer = ws_send_action(ws, "update_cell", Dict(
@@ -751,6 +772,7 @@ end
                 @test disabled["type"] == "ack"
                 @test disabled["session"]["cells"][new_id]["disabled"] === true
                 @test disabled["session"]["cells"][new_id]["status"] == "disabled"
+                @test all(entry -> entry["name"] != "doubled", disabled["session"]["catalog"])
                 @test occursin("#=╠═╡", read(joinpath(root, "src", "calculations.jl"), String))
 
                 enabled = ws_send_action(ws, "set_disabled", Dict("cell_id" => new_id, "disabled" => false))
@@ -885,12 +907,17 @@ end
                 ))
                 runtime_id = runtime["cell_id"]
                 blocked = ws_send_action(ws, "add_cell", Dict(
-                    "sheet" => "calculations.jl", "code" => "broken_input + 1",
+                    "sheet" => "calculations.jl", "code" => "broken_result = broken_input + 1",
                 ))
                 cells = blocked["session"]["cells"]
                 @test cells[runtime_id]["error"]["cells"] == [runtime_id]
                 @test cells[blocked["cell_id"]]["status"] == "blocked"
                 @test cells[blocked["cell_id"]]["error"]["cells"] == [runtime_id]
+                entries = Dict(entry["name"] => entry for entry in blocked["session"]["catalog"])
+                @test entries["broken_input"]["status"] == "error"
+                @test entries["broken_result"]["status"] == "blocked"
+                @test all(entries[name]["preview"] === nothing && entries[name]["value_type"] === nothing
+                    for name in ("broken_input", "broken_result"))
                 @test ws_send_action(ws, "delete_cell", Dict("cell_id" => blocked["cell_id"]))["type"] == "ack"
                 @test ws_send_action(ws, "delete_cell", Dict("cell_id" => runtime_id))["type"] == "ack"
 
