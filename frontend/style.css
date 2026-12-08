@@ -309,10 +309,25 @@ label {
   flex: 1;
 }
 
-.grid-two {
+.form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.5rem;
+  grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr);
+  gap: 0.55rem 0.85rem;
+  align-items: center;
+}
+
+.form-grid > .field-label {
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.form-grid > .hint,
+.form-grid > .form-submit {
+  grid-column: 2;
+}
+
+.form-submit {
+  justify-self: start;
 }
 
 .check {
@@ -374,8 +389,13 @@ label {
     grid-template-columns: 1fr;
   }
 
-  .grid-two {
+  .form-grid {
     grid-template-columns: 1fr;
+  }
+
+  .form-grid > .hint,
+  .form-grid > .form-submit {
+    grid-column: 1;
   }
 
   .project-row,

@@ -267,48 +267,57 @@ function NewProject({ home, onOpened, busy, setBusy, setError }) {
 
   return html`
     <form class="stack" onSubmit=${submit}>
-      <label for="project-folder">New project</label>
-      <input
-        id="project-folder"
-        placeholder="Project folder name, for example My Workbook"
-        value=${folder}
-        onInput=${(event) => setFolder(event.currentTarget.value)}
-        autocomplete="off"
-      />
-      <input
-        placeholder="Module name, for example MyWorkbook (derived from the folder name)"
-        value=${moduleEdited ? module : derivedModule}
-        onInput=${(event) => {
-          setModule(event.currentTarget.value);
-          setModuleEdited(true);
-        }}
-        autocomplete="off"
-      />
-      <input
-        placeholder="Parent directory"
-        value=${root}
-        onInput=${(event) => setRoot(event.currentTarget.value)}
-        autocomplete="off"
-      />
-      ${target ? html`<p class="hint">The project will be created in '${target}'.</p>` : null}
-      <input
-        placeholder="Sheet tabs, separated by commas"
-        value=${sheets}
-        onInput=${(event) => setSheets(event.currentTarget.value)}
-        autocomplete="off"
-      />
-      <label class="check">
+      <div class="form-grid">
+        <label for="project-folder">Project folder</label>
         <input
-          type="checkbox"
-          checked=${starter}
-          onChange=${(event) => setStarter(event.currentTarget.checked)}
+          id="project-folder"
+          placeholder="My Workbook"
+          value=${folder}
+          onInput=${(event) => setFolder(event.currentTarget.value)}
+          autocomplete="off"
         />
-        Starter layout: a summary sheet named summary, plus inputs and calculations
-      </label>
-      <p class="hint">A sheet named summary becomes a Summary Sheet when the starter layout is on.</p>
-      <button type="submit" disabled=${busy !== "" || !folder.trim() || !root.trim()}>
-        Create project
-      </button>
+        <label for="project-module">Module name</label>
+        <input
+          id="project-module"
+          placeholder="MyWorkbook (derived from the folder name)"
+          value=${moduleEdited ? module : derivedModule}
+          onInput=${(event) => {
+            setModule(event.currentTarget.value);
+            setModuleEdited(true);
+          }}
+          autocomplete="off"
+        />
+        <label for="project-root">Parent directory</label>
+        <input
+          id="project-root"
+          placeholder="/path/to/dir"
+          value=${root}
+          onInput=${(event) => setRoot(event.currentTarget.value)}
+          autocomplete="off"
+        />
+        ${target ? html`<p class="hint">The project will be created in '${target}'.</p>` : null}
+        <label for="project-sheets">Sheet tabs</label>
+        <input
+          id="project-sheets"
+          placeholder="summary, inputs, calculations"
+          value=${sheets}
+          onInput=${(event) => setSheets(event.currentTarget.value)}
+          autocomplete="off"
+        />
+        <span class="field-label">Starter layout</span>
+        <label class="check">
+          <input
+            type="checkbox"
+            checked=${starter}
+            onChange=${(event) => setStarter(event.currentTarget.checked)}
+          />
+          A summary sheet named summary, plus inputs and calculations
+        </label>
+        <p class="hint">A sheet named summary becomes a Summary Sheet when the starter layout is on.</p>
+        <button class="form-submit" type="submit" disabled=${busy !== "" || !folder.trim() || !root.trim()}>
+          Create project
+        </button>
+      </div>
     </form>
   `;
 }
