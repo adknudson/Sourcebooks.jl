@@ -548,7 +548,7 @@ function EditorApp() {
                 <div class="sb-empty-sheet">
                   <p>This project has no sheets yet.</p>
                   <div class="sb-add-bar">
-                    <button type="button" onClick=${() => handleAddSheet("main.jl", "calculation")}>
+                    <button type="button" onClick=${() => handleAddSheet("sheet1.jl", "calculation")}>
                       + Add Calculation Sheet
                     </button>
                     <button

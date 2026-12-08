@@ -166,11 +166,26 @@ function print_row(label::AbstractString, summary)
         lpad(string(summary.evaluated), 10))
 end
 
+function write_benchmark_project(root::AbstractString, sheets)
+    project = Sourcebooks.ProjectFile("ReactivityBenchmark";
+        includes=[sheet.name for sheet in sheets],
+        sheet_order=[sheet.name for sheet in sheets],
+    )
+    Sourcebooks.write_project_files(Sourcebooks.ProjectSource(root, project, sheets))
+    write(joinpath(root, "Project.toml"), """
+        name = "ReactivityBenchmark"
+        uuid = "00000000-0000-4000-8000-000000000000"
+        version = "0.1.0"
+        """)
+    return root
+end
+
 function main()
     sheets = synthetic_sheets()
     root = mktempdir(; prefix="sourcebooks-benchmark-")
     build_started = time_ns()
-    s = new_project(root; name="ReactivityBenchmark", sheets=sheets)
+    write_benchmark_project(root, sheets)
+    s = open_project(root)
     build_time = (time_ns() - build_started) / 1e9
     total_cells = length(Sourcebooks.all_cells(s))
     println("Built synthetic project in ", format_time(build_time), ".")

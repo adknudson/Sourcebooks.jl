@@ -92,29 +92,28 @@ end
     end
 
     @testset "edits that move a function read to load time reorder saved sheets" begin
-        mktempdir() do root
-            helper = Cell("read_input() = input\nsnapshot = 0")
-            sheets = [
-                Sourcebooks.SheetFile("calculations.jl"; cells=[helper]),
-                Sourcebooks.SheetFile("inputs.jl"; cells=[Cell("input = 7")]),
-            ]
-            s = new_project(root; name="ParityLoadTime", sheets)
-            entry = joinpath(root, "src", "ParityLoadTime.jl")
-            @test Sourcebooks.read_project_file(entry).includes == ["calculations.jl", "inputs.jl"]
+        helper = Cell("read_input() = input\nsnapshot = 0")
+        sheets = [
+            Sourcebooks.SheetFile("calculations.jl"; cells=[helper]),
+            Sourcebooks.SheetFile("inputs.jl"; cells=[Cell("input = 7")]),
+        ]
+        root = write_temp_project(sheets; name="ParityLoadTime")
+        s = open_project(root)
+        entry = joinpath(root, "src", "ParityLoadTime.jl")
+        @test Sourcebooks.read_project_file(entry).includes == ["calculations.jl", "inputs.jl"]
 
-            update_cell!(s, helper.id, "read_input() = 0\nsnapshot = input")
-            @test value(s, :snapshot) == 7
+        update_cell!(s, helper.id, "read_input() = 0\nsnapshot = input")
+        @test value(s, :snapshot) == 7
 
-            save_project(s)
-            @test Sourcebooks.read_project_file(entry).includes == ["inputs.jl", "calculations.jl"]
-            plain = Base.include(Module(:PlainLoadTime), entry)
-            @test plain_value(plain, :snapshot) == value(s, :snapshot)
-        end
+        save_project(s)
+        @test Sourcebooks.read_project_file(entry).includes == ["inputs.jl", "calculations.jl"]
+        plain = Base.include(Module(:PlainLoadTime), entry)
+        @test plain_value(plain, :snapshot) == value(s, :snapshot)
     end
 
     @testset "disabled and static-error cells save as comments" begin
         root = mktempdir()
-        s = new_project(root; name="ParityPartial", sheets=["main.jl"])
+        s = new_project(root; name="ParityPartial")
         add_sheet!(s, "summary.jl"; kind=:summary)
 
         good = Cell("good_value = 7"; layer=:define)
@@ -122,17 +121,17 @@ end
         summary = Cell("summary_value = 3"; layer=:summary)
         forbidden = Cell("forbidden_value = summary_value"; layer=:define)
         blocked = Cell("blocked_value = forbidden_value")
-        add_cell!(s, "main.jl", good)
-        add_cell!(s, "main.jl", hidden)
+        add_cell!(s, "sheet1.jl", good)
+        add_cell!(s, "sheet1.jl", hidden)
         add_cell!(s, "summary.jl", summary)
-        add_cell!(s, "main.jl", forbidden)
-        add_cell!(s, "main.jl", blocked)
+        add_cell!(s, "sheet1.jl", forbidden)
+        add_cell!(s, "sheet1.jl", blocked)
         @test inspect(s, forbidden.id).status === :error
         @test inspect(s, blocked.id).status === :blocked
         @test inspect(s, hidden.id).status === :disabled
 
         save_project(s)
-        text = read(joinpath(root, "src", "main.jl"), String)
+        text = read(joinpath(root, "src", "sheet1.jl"), String)
         @test count("#=╠═╡", text) == 3
 
         entry = joinpath(root, "src", "ParityPartial.jl")
@@ -153,14 +152,16 @@ end
 
     @testset "a blocked destination preserves the previously saved project" begin
         mktempdir() do root
+            s = new_project(root; name="ParityRetry")
             original = Cell("saved_value = 1")
-            sheet = Sourcebooks.SheetFile("main.jl"; cells=[original])
-            s = new_project(root; name="ParityRetry", sheets=[sheet])
+            add_cell!(s, "sheet1.jl", original)
+            save_project(s)
+
             src = joinpath(root, "src")
             entry = joinpath(src, "ParityRetry.jl")
-            main = joinpath(src, "main.jl")
+            sheet_path = joinpath(src, "sheet1.jl")
             old_entry = read(entry, String)
-            old_main = read(main, String)
+            old_sheet = read(sheet_path, String)
 
             update_cell!(s, original.id, "saved_value = 2")
             add_sheet!(s, "notes.jl")
@@ -168,12 +169,12 @@ end
 
             @test_throws ArgumentError save_project(s)
             @test read(entry, String) == old_entry
-            @test read(main, String) == old_main
+            @test read(sheet_path, String) == old_sheet
 
             rm(obstruction)
             @test save_project(s) === s
             reopened = open_project(root)
-            @test inspect(reopened).sheets == ["main.jl", "notes.jl"]
+            @test inspect(reopened).sheets == ["sheet1.jl", "notes.jl"]
             @test value(reopened, :saved_value) == 2
         end
     end
@@ -215,8 +216,8 @@ end
 
     @testset "empty and populated summary sheets persist their kind across saves" begin
         mktempdir() do root
-            s = new_project(root; name="ParityKinds", sheets=["calc.jl"])
-            add_cell!(s, "calc.jl", "base_value = 9"; layer=:define)
+            s = new_project(root; name="ParityKinds")
+            add_cell!(s, "sheet1.jl", "base_value = 9"; layer=:define)
             add_sheet!(s, "empty_report.jl"; kind=:summary)
             add_sheet!(s, "filled_report.jl"; kind=:summary)
             add_cell!(s, "filled_report.jl", "banner = \"value=\$(base_value)\"")
@@ -228,7 +229,7 @@ end
 
             reopened = open_project(root)
             @test inspect(reopened).sheet_kinds == Dict(
-                "calc.jl" => :calculation,
+                "sheet1.jl" => :calculation,
                 "empty_report.jl" => :summary,
                 "filled_report.jl" => :summary,
             )

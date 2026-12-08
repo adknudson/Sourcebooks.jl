@@ -285,19 +285,25 @@ end
         @test_throws ValueUnavailableError value(s, :imported_value)
     end
 
-    @testset "new_project creates and opens a package" begin
+    @testset "new_project creates one calculation sheet" begin
         root = mktempdir()
-        s = new_project(root; name="FreshProject", imports=["using TOML"], sheets=["main.jl"])
+        s = new_project(root; name="FreshProject", imports=["using TOML"])
         report = inspect(s)
 
         @test isfile(joinpath(root, "Project.toml"))
         @test isfile(joinpath(root, "src", "FreshProject.jl"))
-        @test isfile(joinpath(root, "src", "main.jl"))
+        @test isfile(joinpath(root, "src", "sheet1.jl"))
+        @test !isfile(joinpath(root, "src", "main.jl"))
         @test report.status == :ready
-        @test report.sheets == ["main.jl"]
+        @test report.sheets == ["sheet1.jl"]
         @test isempty(report.cells)
         @test report.stats.cells_analyzed == 0
         @test isdefined(s.workspace, :TOML)
+        @test Sourcebooks.read_sheet_file(joinpath(root, "src", "sheet1.jl")).kind === :calculation
+
+        add_cell!(s, "sheet1.jl", "total = 1")
+        @test only(s.sheets[1].cells).layer === :transform
+        @test value(s, :total) == 1
 
         project_toml = TOML.parsefile(joinpath(root, "Project.toml"))
         @test project_toml["name"] == "FreshProject"
@@ -307,42 +313,28 @@ end
         @test success(addenv(cmd, "JULIA_LOAD_PATH" => load_path))
     end
 
-    @testset "new_project accepts ready-made sheets" begin
-        root = mktempdir()
-        result = Cell("result_value = base_value + offset")
-        base = Cell("base_value = 41")
-        notes = Sourcebooks.SheetFile("notes.jl"; cells=[result, base])
-        inputs = Sourcebooks.SheetFile("inputs.jl"; cells=[Cell("offset = 1")])
-        s = new_project(root; name="SheetProject", sheets=[notes, inputs])
-
-        @test isfile(joinpath(root, "src", "notes.jl"))
-        @test value(s, :result_value) == 42
-        @test inspect(s).sheets == ["notes.jl", "inputs.jl"]
-        @test [cell.id for cell in inspect(s).cells][1:2] == [result.id, base.id]
-        entry = joinpath(root, "src", "SheetProject.jl")
-        @test Sourcebooks.read_project_file(entry).includes == ["inputs.jl", "notes.jl"]
-        saved = Sourcebooks.read_sheet_file(joinpath(root, "src", "notes.jl"))
-        @test [cell.id for cell in saved.cells] == [base.id, result.id]
-        plain = Base.include(Module(:Plain), entry)
-        @test Base.invokelatest(getproperty, plain, :result_value) == 42
-    end
-
     @testset "new_project comments out cells that cannot run" begin
         root = mktempdir()
+        s = new_project(root; name="PartialProject")
+        add_sheet!(s, "summary.jl"; kind=:summary)
         invalid = Cell("invalid_value =")
         summary = Cell("summary_value = 7"; layer=:summary)
         forbidden = Cell("forbidden_value = summary_value"; layer=:define)
         blocked = Cell("blocked_value = forbidden_value")
-        calc_sheet = Sourcebooks.SheetFile("main.jl"; cells=[invalid, forbidden, blocked])
-        summary_sheet = Sourcebooks.SheetFile("summary.jl"; kind=:summary, cells=[summary])
-        s = new_project(root; name="PartialProject", sheets=[calc_sheet, summary_sheet])
+        add_cell!(s, "sheet1.jl", invalid)
+        add_cell!(s, "summary.jl", summary)
+        add_cell!(s, "sheet1.jl", forbidden)
+        add_cell!(s, "sheet1.jl", blocked)
 
         @test inspect(s, invalid.id).status === :error
         @test inspect(s, forbidden.id).status === :error
         @test inspect(s, blocked.id).status === :blocked
+        save_project(s)
         entry = joinpath(root, "src", "PartialProject.jl")
         plain = Base.include(Module(:Plain), entry)
         @test Base.invokelatest(getproperty, plain, :summary_value) == value(s, :summary_value)
+        @test !isdefined(plain, :invalid_value)
+        @test !isdefined(plain, :forbidden_value)
         @test !isdefined(plain, :blocked_value)
     end
 
@@ -355,11 +347,7 @@ end
         @test_throws ArgumentError new_project(root; name="module")
         @test_throws ArgumentError new_project(root; name="public")
         @test_throws ArgumentError new_project(root; name="+")
-        @test_throws ArgumentError new_project(root; name="GoodName", sheets=["a.jl", "a.jl"])
-        @test_throws ArgumentError new_project(root; name="GoodName", sheets=["GoodName"])
-        @test_throws ArgumentError new_project(root; name="GoodName", sheets=["nested/../a"])
-        @test_throws ArgumentError new_project(root; name="GoodName", sheets=["a.jl", "a.jl/b.jl"])
-        @test_throws ArgumentError new_project(root; name="GoodName", sheets=[:main])
+        @test_throws MethodError new_project(root; name="GoodName", sheets=["a.jl"])
         @test_throws ArgumentError new_project(root; name="GoodName", imports=[1])
         @test_throws ArgumentError new_project(root; name="GoodName", imports=["x = 1"])
         @test isempty(readdir(root))
@@ -393,9 +381,10 @@ end
     @testset "new_project preserves unterminated block comments" begin
         root = mktempdir()
         invalid = Cell("#= unfinished comment")
-        sheet = Sourcebooks.SheetFile("main.jl"; cells=[invalid])
 
-        new_project(root; name="InvalidComment", sheets=[sheet])
+        s = new_project(root; name="InvalidComment")
+        add_cell!(s, "sheet1.jl", invalid)
+        save_project(s)
         reopened = open_project(root)
         @test inspect(reopened, invalid.id).code == invalid.code
         @test inspect(reopened, invalid.id).error isa CellParseError
@@ -404,7 +393,7 @@ end
     @testset "new_project preserves existing files" begin
         root = mktempdir()
         src = mkpath(joinpath(root, "src"))
-        sheet = joinpath(src, "main.jl")
+        sheet = joinpath(src, "sheet1.jl")
         write(sheet, "Keep this sheet")
 
         @test_throws ArgumentError new_project(root; name="NewName")
@@ -414,13 +403,14 @@ end
 
         metadata = joinpath(root, "Project.toml")
         write(metadata, "name = \"OldName\"\n")
-        @test_throws ArgumentError new_project(root; name="AnotherName", sheets=["other.jl"])
+        @test_throws ArgumentError new_project(root; name="AnotherName")
         @test read(metadata, String) == "name = \"OldName\"\n"
         @test !ispath(joinpath(src, "AnotherName.jl"))
 
+        rm(sheet)
         original = "name = \"OldName\"\nuuid = \"$(uuid4())\"\nversion = \"1.2.3\"\n"
         write(metadata, original)
-        s = new_project(root; name="OldName", sheets=["other.jl"])
+        s = new_project(root; name="OldName")
         @test inspect(s).status === :ready
         @test read(metadata, String) == original
     end
@@ -433,9 +423,5 @@ end
             Sourcebooks.SheetFile("two.jl"; cells=[second_cell]),
         ]
         @test_throws ArgumentError open_project(write_temp_project(sheets))
-
-        root = mktempdir()
-        @test_throws ArgumentError new_project(root; name="DuplicateCells", sheets=sheets)
-        @test isempty(readdir(root))
     end
 end

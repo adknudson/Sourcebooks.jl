@@ -557,32 +557,22 @@ function validate_module_name(name::AbstractString; context="module name")
 end
 
 """
-    new_project(root; name, imports=String[], sheets=["main.jl"])
+    new_project(root; name, imports=String[])
 
-Create a new Sourcebooks package at `root` and open it. `imports` holds the
-module-level `using` and `import` lines. `sheets` holds sheet file names, with
-or without the `.jl` extension, or ready-made `SheetFile` values. The function
-writes `Project.toml` and `src/`, then returns the live `Session`. New metadata
-lists dependencies for imports that Julia can find in the caller's environment.
+Create a new Sourcebooks package at `root` and open it. The project starts with
+one calculation sheet, `sheet1.jl`. `imports` holds the module-level `using`
+and `import` lines. The function writes `Project.toml` and `src/`, then returns
+the live `Session`. New metadata lists dependencies for imports that Julia can
+find in the caller's environment.
 
 The function keeps existing `Project.toml` metadata if the name matches. It
-refuses to overwrite the project entry file or any sheet file.
+refuses to overwrite the project entry file or `sheet1.jl`.
 """
-function new_project(root::AbstractString; name::AbstractString, imports=String[],
-    sheets=["main.jl"])
+function new_project(root::AbstractString; name::AbstractString, imports=String[])
     project_name = validate_module_name(String(name))
 
     root = dirname(joinpath(abspath(root), "Project.toml"))
-    sheet_files = SheetFile[]
-    for sheet in sheets
-        if sheet isa SheetFile
-            push!(sheet_files, sheet)
-        elseif sheet isa AbstractString
-            push!(sheet_files, SheetFile(normalize_sheet_name(sheet)))
-        else
-            throw(ArgumentError("sheets must hold file names or SheetFile values"))
-        end
-    end
+    sheet = SheetFile("sheet1.jl")
 
     import_lines = normalize_import_lines(imports)
     dependencies = Dict{String,String}()
@@ -596,21 +586,12 @@ function new_project(root::AbstractString; name::AbstractString, imports=String[
         end
     end
 
-    names = [sheet.name for sheet in sheet_files]
-    length(unique(names)) == length(names) || throw(ArgumentError(
-        "sheet names must be unique",
-    ))
-    for (index, sheet) in enumerate(sheet_files)
-        validate_sheet_path(sheet.name)
-        sheet_files[index] = parse_sheet(format_sheet(sheet); name=sheet.name)
-    end
-
     project = ProjectFile(project_name;
         imports=import_lines,
-        includes=names,
-        sheet_order=names,
+        includes=[sheet.name],
+        sheet_order=[sheet.name],
     )
-    source = ProjectSource(root, project, sheet_files)
+    source = ProjectSource(root, project, [sheet])
     cells = index_project_cells(source.sheets)
     topology_started = time_ns()
     topology = analyze(source)
