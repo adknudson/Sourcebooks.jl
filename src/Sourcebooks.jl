@@ -35,7 +35,7 @@ export CatalogEntry, catalog, has_visual_editor
     # Keep this workload free of side effects. It precompiles the parser, the
     # topology analysis, and the wire format. Starting a server would bind a port.
     cells = [
-        Cell("x = 1"; sheet="sheet1.jl", layer=:define),
+        Cell("x = 1"; sheet="sheet1.jl"),
         Cell("y = x + 1"; sheet="sheet1.jl"),
         Cell("table = (left = [1, 2], right = [3, 4])"; sheet="report.jl", layer=:summary),
     ]

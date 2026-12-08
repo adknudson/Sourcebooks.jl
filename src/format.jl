@@ -31,20 +31,19 @@ end
 """
     SHEET_KINDS
 
-The two allowed Sourcebooks sheet types. Calculation sheets hold `:define` and
-`:transform` cells, while summary sheets hold `:summary` cells.
+The two allowed Sourcebooks sheet types. Calculation sheets hold `:calculation`
+cells, and summary sheets hold `:summary` cells.
 """
 const SHEET_KINDS = (:calculation, :summary)
 
 function allowed_layers(kind::Symbol)
-    kind === :calculation && return (:define, :transform)
-    kind === :summary && return (:summary,)
-    throw(ArgumentError(
+    kind in SHEET_KINDS || throw(ArgumentError(
         "sheet kind must be one of $(join(SHEET_KINDS, ", ")), got $(repr(kind))",
     ))
+    return (kind,)
 end
 
-default_cell_layer(kind::Symbol) = kind === :summary ? :summary : :transform
+default_cell_layer(kind::Symbol) = only(allowed_layers(kind))
 
 """
     SheetFile
@@ -441,9 +440,9 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
         display_order=display_order)
 end
 
-function cell_metadata_lines(cell::Cell)
+function cell_metadata_lines(cell::Cell, default_layer::Symbol)
     metadata = Dict{String,Any}()
-    cell.layer === :transform || (metadata["layer"] = String(cell.layer))
+    cell.layer === default_layer || (metadata["layer"] = String(cell.layer))
     cell.disabled && (metadata["disabled"] = true)
     for (key, value) in cell.metadata
         key in ("layer", "disabled") && continue
@@ -492,9 +491,10 @@ function format_sheet(sheet::SheetFile; commented=())
     sheet.kind === :calculation || push!(lines, "# ╠═╡ kind = \"$(sheet.kind)\"")
     push!(lines, "")
 
+    default_layer = default_cell_layer(sheet.kind)
     for cell in sheet.cells
         push!(lines, "# ╔═╡ $(cell.id)")
-        append!(lines, cell_metadata_lines(cell))
+        append!(lines, cell_metadata_lines(cell, default_layer))
 
         if cell.disabled || cell.id in commented
             body = isempty(cell.code) ? "" : cell.code * "\n"

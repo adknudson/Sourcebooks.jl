@@ -98,11 +98,11 @@ end
 
     @testset "a wide helper edit reruns every consumer" begin
         inputs = Sourcebooks.SheetFile("inputs.jl"; cells=[
-            Cell("seed = 1"; layer=:define),
-            Cell("helper(x) = x + 1"; layer=:transform),
+            Cell("seed = 1"),
+            Cell("helper(x) = x + 1"),
         ])
         values = Sourcebooks.SheetFile("values.jl"; cells=[
-            Cell("value_$(index) = helper(seed + $index)"; layer=:transform)
+            Cell("value_$(index) = helper(seed + $index)")
             for index in 1:20
         ])
         s = open_project(write_statistics_project([inputs, values]))

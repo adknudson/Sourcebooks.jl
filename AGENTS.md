@@ -10,9 +10,9 @@ tab order. Code saves in dependency order so `using <Name>` and `Pkg.test()`
 run in plain Julia without Sourcebooks installed. When a cell changes in a live
 session, the engine reruns only that cell and its dependents.
 
-The design is a domain-agnostic reactive workbook kernel with three layers:
-Define (typed data), Transform (pure functions and calculations), and Summary
-(layout and reporting only). Summary code never feeds calculation. A browser UI
+The design is a domain-agnostic reactive workbook kernel with two layers.
+Calculation holds inputs, functions, and derived values. Summary holds layout
+and reporting code. Summary code never feeds calculation. A browser UI
 and a local server sit on top of this backend. A standalone desktop app is a
 later option, and the first domain plugin will cover casino and slot math. See
 `ref/` for the design history.
@@ -64,7 +64,7 @@ The backend contract is implemented. The short version:
 
 | Function | Purpose |
 | --- | --- |
-| `Cell(code; id, sheet, layer, folded, disabled, metadata)` | Construct one reactive cell (`:define`, `:transform`, or `:summary`). |
+| `Cell(code; id, sheet, layer, folded, disabled, metadata)` | Construct one reactive cell (`:calculation` or `:summary`). |
 | `open_project(root)` and `new_project(root; name, imports)` | Load or create a package and evaluate runnable cells once. A new project starts with one calculation sheet, `sheet1.jl`. `normalize_module_name(name)` builds a Julia module name from a project folder name. |
 | `save_project(s, root=s.root)` | Save `src/<Name>.jl` and sheet `.jl` files in topological execution order with display-order footers. |
 | `add_sheet!`, `delete_sheet!`, `move_sheet!`, `set_imports!` | Manage sheet tabs and module-level `using`/`import` statements. |

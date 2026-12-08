@@ -492,12 +492,11 @@ end
         @test value(s, :report_total) == 170
 
         @test_throws ArgumentError add_cell!(s, "calculations.jl", "bad_summary = 1"; layer=:summary)
-        @test_throws ArgumentError add_cell!(s, "report.jl", "bad_define = 1"; layer=:define)
-        @test_throws ArgumentError add_cell!(s, "report.jl", "bad_transform = 1"; layer=:transform)
-        @test_throws ArgumentError add_sheet!(s, "bad_summary.jl"; kind=:summary, cells=[Cell("x = 1"; layer=:define)])
+        @test_throws ArgumentError add_cell!(s, "report.jl", "bad_calculation = 1"; layer=:calculation)
+        @test_throws ArgumentError add_sheet!(s, "bad_summary.jl"; kind=:summary, cells=[Cell("x = 1")])
         @test_throws ArgumentError add_sheet!(s, "bad_calc.jl"; kind=:calculation, cells=[Cell("x = 1"; layer=:summary)])
         @test_throws ArgumentError update_cell!(s, REACTIVE_TOTAL_ID; layer=:summary)
-        @test_throws ArgumentError update_cell!(s, summary_id; layer=:transform)
+        @test_throws ArgumentError update_cell!(s, summary_id; layer=:calculation)
         @test_throws ArgumentError move_cell!(s, REACTIVE_TOTAL_ID, 1; sheet="report.jl")
         @test_throws ArgumentError move_cell!(s, summary_id, 1; sheet="calculations.jl")
 
@@ -506,9 +505,9 @@ end
         @test inspect(s, summary_id).sheet == "summary.jl"
         @test value(s, :report_total) == 170
 
-        update_cell!(s, summary_id; sheet="calculations.jl", layer=:transform)
+        update_cell!(s, summary_id; sheet="calculations.jl", layer=:calculation)
         @test inspect(s, summary_id).sheet == "calculations.jl"
-        @test inspect(s, summary_id).layer === :transform
+        @test inspect(s, summary_id).layer === :calculation
         @test value(s, :report_total) == 170
     end
 end

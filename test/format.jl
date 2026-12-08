@@ -13,7 +13,7 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
         @test cell.id isa UUID
         @test cell.sheet === nothing
         @test cell.code == "x = 1"
-        @test cell.layer === :transform
+        @test cell.layer === :calculation
         @test !cell.folded
         @test !cell.disabled
         @test isempty(cell.metadata)
@@ -21,18 +21,18 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
 
     @testset "Cell accepts every keyword" begin
         id = UUID("10000000-0000-4000-8000-000000000001")
-        cell = Cell("left = [1]";
+        cell = Cell("headline = 1";
             id=id,
-            sheet="inputs.jl",
-            layer=:define,
+            sheet="summary.jl",
+            layer=:summary,
             folded=true,
             disabled=true,
             metadata=Dict("note" => "kept"),
         )
 
         @test cell.id == id
-        @test cell.sheet == "inputs.jl"
-        @test cell.layer === :define
+        @test cell.sheet == "summary.jl"
+        @test cell.layer === :summary
         @test cell.folded
         @test cell.disabled
         @test cell.metadata == Dict("note" => "kept")
@@ -43,8 +43,22 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
 
         @test Cell("x = 2"; id="10000000-0000-4000-8000-000000000002").id == id
         @test_throws ArgumentError Cell("x = 2"; layer=:unknown)
-        @test_throws ArgumentError Cell("x = 2"; metadata=Dict("layer" => "define"))
+        @test_throws ArgumentError Cell("x = 2"; metadata=Dict("layer" => "calculation"))
         @test_throws ArgumentError Cell("x = 2"; metadata=Dict("disabled" => true))
+    end
+
+    @testset "removed layers are rejected in cells and sheet files" begin
+        for layer in ("define", "transform")
+            @test_throws ArgumentError Cell("x = 1"; layer)
+
+            text = """
+            ### A Sourcebooks.jl sheet ###
+            # ╔═╡ 10000000-0000-4000-8000-000000000004
+            # ╠═╡ layer = "$layer"
+            x = 1
+            """
+            @test_throws ArgumentError Sourcebooks.parse_sheet(text; name="inputs.jl")
+        end
     end
 
     @testset "equal values hash alike" begin
@@ -72,15 +86,15 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
         original_hash = hash(cell)
 
         cell.code = "x = 2"
-        cell.sheet = "calculations.jl"
-        cell.layer = :define
+        cell.sheet = "summary.jl"
+        cell.layer = :summary
         cell.folded = true
         cell.disabled = true
         cell.metadata["note"] = "edited"
 
         @test cell.code == "x = 2"
-        @test cell.sheet == "calculations.jl"
-        @test cell.layer === :define
+        @test cell.sheet == "summary.jl"
+        @test cell.layer === :summary
         @test cell.folded
         @test cell.disabled
         @test cell.metadata == Dict("note" => "edited")
@@ -114,7 +128,7 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
             "right = [5, 7]",
             "weight = 1",
         ]
-        @test [cell.layer for cell in inputs.cells] == [:define, :define, :define]
+        @test all(cell -> cell.layer === :calculation, inputs.cells)
         @test [cell.id for cell in inputs.cells] == [
             UUID("10000000-0000-4000-8000-000000000001"),
             UUID("10000000-0000-4000-8000-000000000002"),
@@ -131,8 +145,7 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
             "right_sum = sum(right)",
             "total = left_sum + right_sum",
         ]
-        @test [cell.layer for cell in calculations.cells] ==
-              [:transform, :transform, :transform, :transform]
+        @test all(cell -> cell.layer === :calculation, calculations.cells)
         @test [cell.folded for cell in calculations.cells] ==
               [true, false, false, false]
         @test calculations.display_order == [
@@ -197,7 +210,7 @@ const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
         @test first_cell.disabled
         @test first_cell.folded
         @test first_cell.code == "error(\"this code must not run\")"
-        @test second_cell.layer === :transform
+        @test second_cell.layer === :calculation
         @test !second_cell.disabled
         @test !second_cell.folded
         @test second_cell.metadata == Dict("note" => "keep me")

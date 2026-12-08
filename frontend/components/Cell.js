@@ -11,7 +11,6 @@ const html = htm.bind(h);
  *
  * @param {{
  *   cell: any,
- *   sheetKind: "calculation" | "summary",
  *   compatibleSheets: Array<{ name: string, kind: string }>,
  *   localCode: string,
  *   running: boolean,
@@ -25,7 +24,6 @@ const html = htm.bind(h);
  *   onDelete: (cellId: string) => void,
  *   onToggleFold: (cellId: string, folded: boolean) => void,
  *   onToggleDisabled: (cellId: string, disabled: boolean) => void,
- *   onChangeLayer: (cellId: string, layer: string) => void,
  *   onMoveSheet: (cellId: string, targetSheet: string) => void,
  *   onMoveDelta: (cellId: string, delta: number) => void,
  *   onFocusNeighbor: (cellId: string, delta: number, atEnd?: boolean) => void,
@@ -35,7 +33,6 @@ const html = htm.bind(h);
  */
 export function Cell({
   cell,
-  sheetKind,
   compatibleSheets,
   localCode,
   running,
@@ -49,7 +46,6 @@ export function Cell({
   onDelete,
   onToggleFold,
   onToggleDisabled,
-  onChangeLayer,
   onMoveSheet,
   onMoveDelta,
   onFocusNeighbor,
@@ -82,7 +78,6 @@ export function Cell({
   const cardClasses = [
     "sb-cell",
     `status-${cell.status}`,
-    `layer-${cell.layer}`,
     cell.folded ? "folded" : "unfolded",
     cell.disabled ? "disabled" : "",
     codeDiffers ? "code-differs" : "",
@@ -145,26 +140,7 @@ export function Cell({
 
         <div class="sb-cell-toolbar">
           <div class="sb-cell-meta">
-            ${sheetKind === "calculation"
-              ? html`
-                  <div class="sb-layer-switch" role="group" aria-label="Cell layer">
-                    <button
-                      type="button"
-                      class="sb-layer-btn ${cell.layer === "define" ? "active define" : ""}"
-                      onClick=${() => cell.layer !== "define" && onChangeLayer(cell.id, "define")}
-                    >
-                      Define
-                    </button>
-                    <button
-                      type="button"
-                      class="sb-layer-btn ${cell.layer === "transform" ? "active transform" : ""}"
-                      onClick=${() => cell.layer !== "transform" && onChangeLayer(cell.id, "transform")}
-                    >
-                      Transform
-                    </button>
-                  </div>
-                `
-              : html`<span class="sb-layer-pill summary">Summary</span>`}
+            ${cell.layer === "summary" ? html`<span class="sb-summary-pill">Summary</span>` : null}
 
             ${cell.definitions?.length
               ? html`<span class="sb-defs" title="Defined symbols">

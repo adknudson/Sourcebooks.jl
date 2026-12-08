@@ -94,7 +94,7 @@ end
     @testset "rename preserves sheet order and updates file locations" begin
         mktempdir() do root
             s = new_project(root; name="ParityRename")
-            add_cell!(s, "sheet1.jl", "base_value = 9"; layer=:define)
+            add_cell!(s, "sheet1.jl", "base_value = 9")
             add_sheet!(s, "report.jl"; kind=:summary, index=1)
             location = Cell("report_path = (@__FILE__, @__DIR__, base_value)";
                 layer=:summary, folded=true)
@@ -196,10 +196,10 @@ end
         s = new_project(root; name="ParityPartial")
         add_sheet!(s, "summary.jl"; kind=:summary)
 
-        good = Cell("good_value = 7"; layer=:define)
+        good = Cell("good_value = 7")
         hidden = Cell("hidden_value = 1"; disabled=true)
         summary = Cell("summary_value = 3"; layer=:summary)
-        forbidden = Cell("forbidden_value = summary_value"; layer=:define)
+        forbidden = Cell("forbidden_value = summary_value")
         blocked = Cell("blocked_value = forbidden_value")
         add_cell!(s, "sheet1.jl", good)
         add_cell!(s, "sheet1.jl", hidden)
@@ -297,7 +297,7 @@ end
     @testset "empty and populated summary sheets persist their kind across saves" begin
         mktempdir() do root
             s = new_project(root; name="ParityKinds")
-            add_cell!(s, "sheet1.jl", "base_value = 9"; layer=:define)
+            add_cell!(s, "sheet1.jl", "base_value = 9")
             add_sheet!(s, "empty_report.jl"; kind=:summary)
             add_sheet!(s, "filled_report.jl"; kind=:summary)
             add_cell!(s, "filled_report.jl", "banner = \"value=\$(base_value)\"")

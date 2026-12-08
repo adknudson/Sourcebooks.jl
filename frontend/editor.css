@@ -8,10 +8,8 @@
   --sb-runarea-ink: #6a666d;
   --sb-dirty-accent: #d97706;
   --sb-dirty-gutter: rgb(214 172 35 / 18%);
-  --sb-define-bg: #eef4ff;
-  --sb-define-ink: #2748b8;
-  --sb-transform-bg: #f2f4f7;
-  --sb-transform-ink: #344054;
+  --sb-calculation-bg: #eef4ff;
+  --sb-calculation-ink: #2748b8;
   --sb-summary-bg: #f4f0ff;
   --sb-summary-ink: #5925dc;
   --sb-ok: #12b76a;
@@ -50,10 +48,8 @@
     --sb-runarea-ink: #a2a7b4;
     --sb-dirty-accent: #f59e0b;
     --sb-dirty-gutter: rgb(235 213 28 / 14%);
-    --sb-define-bg: #1d2846;
-    --sb-define-ink: #9cb4ff;
-    --sb-transform-bg: #252a36;
-    --sb-transform-ink: #cdd5e3;
+    --sb-calculation-bg: #1d2846;
+    --sb-calculation-ink: #9cb4ff;
     --sb-summary-bg: #292044;
     --sb-summary-ink: #c6b0ff;
     --sb-disabled-bg: rgb(139 139 139 / 18%);
@@ -267,8 +263,8 @@
 }
 
 .sb-tab-kind-icon.calc {
-  background: var(--sb-define-bg);
-  color: var(--sb-define-ink);
+  background: var(--sb-calculation-bg);
+  color: var(--sb-calculation-ink);
 }
 
 .sb-tab-name {
@@ -358,8 +354,8 @@
 }
 
 .sb-add-kind-tag.calculation {
-  background: var(--sb-define-bg);
-  color: var(--sb-define-ink);
+  background: var(--sb-calculation-bg);
+  color: var(--sb-calculation-ink);
 }
 
 .sb-add-kind-tag.summary {
@@ -495,8 +491,8 @@
 }
 
 .sb-sheet-kind-badge.calculation {
-  background: var(--sb-define-bg);
-  color: var(--sb-define-ink);
+  background: var(--sb-calculation-bg);
+  color: var(--sb-calculation-ink);
 }
 
 .sb-sheet-kind-badge.summary {
@@ -687,46 +683,11 @@
   min-width: 0;
 }
 
-.sb-layer-switch {
-  display: inline-flex;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  overflow: hidden;
-}
-
-.sb-layer-btn {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--muted);
-  padding: 0.14rem 0.48rem;
-  font-size: 0.72rem;
-  font-weight: 600;
-}
-
-.sb-layer-btn:hover:not(:disabled) {
-  filter: none;
-  color: var(--ink);
-}
-
-.sb-layer-btn.active.define {
-  background: var(--sb-define-bg);
-  color: var(--sb-define-ink);
-}
-
-.sb-layer-btn.active.transform {
-  background: var(--sb-transform-bg);
-  color: var(--sb-transform-ink);
-}
-
-.sb-layer-pill {
+.sb-summary-pill {
   font-size: 0.72rem;
   font-weight: 700;
   padding: 0.14rem 0.5rem;
   border-radius: 6px;
-}
-
-.sb-layer-pill.summary {
   background: var(--sb-summary-bg);
   color: var(--sb-summary-ink);
 }

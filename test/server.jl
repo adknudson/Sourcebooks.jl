@@ -600,7 +600,7 @@ end
 
             weight_cell = snap["cells"]["10000000-0000-4000-8000-000000000003"]
             @test weight_cell["code"] == "weight = 1"
-            @test weight_cell["layer"] == "define"
+            @test weight_cell["layer"] == "calculation"
             @test weight_cell["status"] == "ok"
             @test weight_cell["folded"] === false
             @test weight_cell["disabled"] === false
@@ -644,15 +644,14 @@ end
                 @test rerun["type"] == "ack"
                 @test rerun["session"]["stats"]["cells_evaluated"] >= 1
 
-                # Add a cell, change its layer, fold it, disable it, move it, then delete it.
                 added = ws_send_action(ws, "add_cell", Dict(
                     "sheet" => "calculations.jl",
                     "code" => "doubled = total * 2",
-                    "layer" => "transform",
                     "index" => 1,
                 ))
                 @test added["type"] == "ack"
                 new_id = String(added["cell_id"])
+                @test added["session"]["cells"][new_id]["layer"] == "calculation"
                 @test added["session"]["cells"][new_id]["output"]["body"] == "44"
                 calc_sheet = only(filter(s -> s["name"] == "calculations.jl", added["session"]["sheets"]))
                 @test first(calc_sheet["display_order"]) == new_id
@@ -661,7 +660,7 @@ end
                 silent = ws_send_action(ws, "add_cell", Dict(
                     "sheet" => "calculations.jl",
                     "code" => "silent = 5;",
-                    "layer" => "transform",
+                    "layer" => "calculation",
                 ))
                 @test silent["type"] == "ack"
                 silent_id = String(silent["cell_id"])
@@ -670,13 +669,12 @@ end
                 @test silent["session"]["cells"][silent_id]["definitions"] == ["silent"]
                 @test ws_send_action(ws, "delete_cell", Dict("cell_id" => silent_id))["type"] == "ack"
 
-                # Layer switch on calculation sheet succeeds; summary layer on calculation sheet fails.
-                re_layered = ws_send_action(ws, "update_cell", Dict(
+                unchanged_layer = ws_send_action(ws, "update_cell", Dict(
                     "cell_id" => new_id,
-                    "layer" => "define",
+                    "layer" => "calculation",
                 ))
-                @test re_layered["type"] == "ack"
-                @test re_layered["session"]["cells"][new_id]["layer"] == "define"
+                @test unchanged_layer["type"] == "ack"
+                @test unchanged_layer["session"]["stats"]["cells_evaluated"] == 0
 
                 bad_layer = ws_send_action(ws, "update_cell", Dict(
                     "cell_id" => new_id,
@@ -738,12 +736,11 @@ end
                 @test add_sum["sheet"] == "report.jl"
                 @test Sourcebooks.read_sheet_file(joinpath(root, "src", "report.jl")).kind === :summary
 
-                # Adding a cell to a summary sheet defaults to summary layer and rejects define.
                 sum_cell = ws_send_action(ws, "add_cell", Dict("sheet" => "report.jl", "code" => "report_total = total"))
                 @test sum_cell["type"] == "ack"
                 @test sum_cell["session"]["cells"][String(sum_cell["cell_id"])]["layer"] == "summary"
 
-                bad_sum = ws_send_action(ws, "add_cell", Dict("sheet" => "report.jl", "code" => "k = 1", "layer" => "define"))
+                bad_sum = ws_send_action(ws, "add_cell", Dict("sheet" => "report.jl", "code" => "k = 1", "layer" => "calculation"))
                 @test bad_sum["type"] == "error"
 
                 # Move sheet without running code.
