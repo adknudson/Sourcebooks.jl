@@ -235,10 +235,12 @@ end
 
 function api_new(state::ServerState, req::HTTP.Request)
     payload = read_msgpack_body(req)
-    name = required_string(payload, "name")
+    folder = required_string(payload, "folder")
     root = required_string(payload, "root")
+    module_name = get(payload, "module", "")
+    module_name isa AbstractString || throw(ArgumentError("The module name must be text."))
     sheets = sheet_specs(payload)
-    id, running = create_session!(state; name=name, root=root, sheets=sheets)
+    id, running = create_session!(state; folder=folder, module_name=module_name, root=root, sheets=sheets)
     return msgpack_response(201, Dict(
         "session" => session_payload(id, running),
         "home" => home_payload(state),

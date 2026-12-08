@@ -351,6 +351,10 @@ end
 
         @test_throws ArgumentError new_project(root; name="not an identifier")
         @test_throws ArgumentError new_project(root; name="end")
+        @test_throws ArgumentError new_project(root; name="true")
+        @test_throws ArgumentError new_project(root; name="module")
+        @test_throws ArgumentError new_project(root; name="public")
+        @test_throws ArgumentError new_project(root; name="+")
         @test_throws ArgumentError new_project(root; name="GoodName", sheets=["a.jl", "a.jl"])
         @test_throws ArgumentError new_project(root; name="GoodName", sheets=["GoodName"])
         @test_throws ArgumentError new_project(root; name="GoodName", sheets=["nested/../a"])
@@ -362,6 +366,28 @@ end
 
         new_project(root; name="OnceOnly")
         @test_throws ArgumentError new_project(root; name="OnceOnly")
+    end
+
+    @testset "normalize_module_name builds a module name" begin
+        @test Sourcebooks.normalize_module_name("my workbook") == "MyWorkbook"
+        @test Sourcebooks.normalize_module_name("  my   workbook  ") == "MyWorkbook"
+        @test Sourcebooks.normalize_module_name("myWorkbook") == "MyWorkbook"
+        @test Sourcebooks.normalize_module_name("my-workbook.v2") == "MyWorkbookV2"
+        @test Sourcebooks.normalize_module_name("my_project") == "My_project"
+        @test Sourcebooks.normalize_module_name("end of year") == "EndOfYear"
+        @test Sourcebooks.normalize_module_name("End") == "End"
+
+        @test_throws ArgumentError Sourcebooks.normalize_module_name("")
+        @test_throws ArgumentError Sourcebooks.normalize_module_name("   ")
+        @test_throws ArgumentError Sourcebooks.normalize_module_name("...")
+        @test_throws ArgumentError Sourcebooks.normalize_module_name("2024 budget")
+        @test_throws ArgumentError Sourcebooks.normalize_module_name("end")
+        @test_throws ArgumentError Sourcebooks.normalize_module_name("  end  ")
+        @test_throws ArgumentError Sourcebooks.normalize_module_name("true")
+        @test_throws ArgumentError Sourcebooks.normalize_module_name("false")
+        @test_throws ArgumentError Sourcebooks.normalize_module_name("module")
+        @test_throws ArgumentError Sourcebooks.normalize_module_name("function")
+        @test_throws ArgumentError Sourcebooks.normalize_module_name("public")
     end
 
     @testset "new_project preserves unterminated block comments" begin
