@@ -91,6 +91,86 @@ end
               "Total across branches: 17"
     end
 
+    @testset "rename preserves sheet order and updates file locations" begin
+        mktempdir() do root
+            s = new_project(root; name="ParityRename")
+            add_cell!(s, "sheet1.jl", "base_value = 9"; layer=:define)
+            add_sheet!(s, "report.jl"; kind=:summary, index=1)
+            location = Cell("report_path = (@__FILE__, @__DIR__, base_value)";
+                layer=:summary, folded=true)
+            dependent = Cell("report_location = join(report_path[1:2], \" | \")"; layer=:summary)
+            add_cell!(s, "report.jl", location)
+            add_sheet!(s, "details.jl"; kind=:summary)
+            add_cell!(s, "details.jl", dependent)
+            add_cell!(s, "report.jl", "headline = \"Report\""; index=1)
+            original_order = Sourcebooks.same_sheet_cells(s.sheets, "report.jl").display_order
+            save_project(s)
+
+            src = joinpath(root, "src")
+            old_path = joinpath(src, "report.jl")
+            new_path = joinpath(src, "reports", "overview.jl")
+            unrelated = joinpath(src, "manual.jl")
+            write(unrelated, "manual code")
+            @test value(s, :report_path) == (old_path, src, 9)
+            @test_throws ArgumentError rename_sheet!(s, "missing.jl", "overview")
+            for invalid in ("", "../overview", "sheet1", "ParityRename", "sheet1.jl/nested", "manual")
+                @test_throws ArgumentError rename_sheet!(s, "report.jl", invalid)
+            end
+            @test rename_sheet!(s, "report.jl", "report") === s
+            @test inspect(s).sheets == ["report.jl", "sheet1.jl", "details.jl"]
+
+            @test rename_sheet!(s, "report.jl", "reports/overview") === s
+            @test inspect(s).sheets == ["reports/overview.jl", "sheet1.jl", "details.jl"]
+            @test inspect(s).sheet_kinds["reports/overview.jl"] === :summary
+            @test inspect(s, location.id).sheet == "reports/overview.jl"
+            @test Sourcebooks.get_cell(s, location.id).folded
+            @test Sourcebooks.same_sheet_cells(s.sheets, "reports/overview.jl").display_order == original_order
+            @test inspect(s).stats.cells_evaluated == 3
+            @test value(s, :report_path) == (new_path, dirname(new_path), 9)
+            @test value(s, :report_location) == "$new_path | $(dirname(new_path))"
+            @test isfile(old_path)
+
+            mktempdir() do export_root
+                save_project(s, export_root)
+                @test isfile(old_path)
+                @test isfile(joinpath(export_root, "src", "reports", "overview.jl"))
+            end
+
+            obstruction = mkpath(new_path)
+            entry = joinpath(src, "ParityRename.jl")
+            @test_throws ArgumentError save_project(s)
+            @test "report.jl" in Sourcebooks.read_project_file(entry).includes
+            @test isfile(old_path)
+            rm(obstruction)
+
+            save_project(s, root * "/")
+            @test !ispath(old_path)
+            @test read(unrelated, String) == "manual code"
+            @test Sourcebooks.read_sheet_file(new_path).display_order == original_order
+            plain = Base.include(Module(:PlainRename), entry)
+            reopened = open_project(root)
+            @test inspect(reopened).sheets == inspect(s).sheets
+            @test plain_value(plain, :report_path) == value(reopened, :report_path) == value(s, :report_path)
+            @test plain_value(plain, :report_location) == value(reopened, :report_location)
+        end
+    end
+
+    @testset "save removes deleted sheets and keeps reused paths" begin
+        mktempdir() do root
+            s = new_project(root; name="ParityCleanup")
+            add_sheet!(s, "remove.jl")
+            save_project(s)
+            rename_sheet!(s, "sheet1.jl", "temporary")
+            rename_sheet!(s, "temporary.jl", "sheet1")
+            delete_sheet!(s, "remove.jl")
+            @test isfile(joinpath(root, "src", "remove.jl"))
+            save_project(s)
+            @test !ispath(joinpath(root, "src", "remove.jl"))
+            @test !ispath(joinpath(root, "src", "temporary.jl"))
+            @test inspect(open_project(root)).sheets == ["sheet1.jl"]
+        end
+    end
+
     @testset "edits that move a function read to load time reorder saved sheets" begin
         helper = Cell("read_input() = input\nsnapshot = 0")
         sheets = [

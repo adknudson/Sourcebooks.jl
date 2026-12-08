@@ -14,6 +14,7 @@ const html = htm.bind(h);
  *   activeSheet: string | null,
  *   onSelectSheet: (name: string) => void,
  *   onAddSheet: (name: string, kind: "calculation" | "summary") => Promise<void>,
+ *   onRenameSheet: (name: string, newName: string) => Promise<void>,
  *   onDeleteSheet: (name: string) => Promise<void>,
  *   onMoveSheet: (name: string, index: number) => Promise<void>,
  * }} props
@@ -23,6 +24,7 @@ export function SheetTabs({
   activeSheet,
   onSelectSheet,
   onAddSheet,
+  onRenameSheet,
   onDeleteSheet,
   onMoveSheet,
 }) {
@@ -30,18 +32,29 @@ export function SheetTabs({
   const [addingKind, setAddingKind] = useState(/** @type {"calculation" | "summary" | null} */ (null));
   const [newName, setNewName] = useState("");
   const [tabMenuFor, setTabMenuFor] = useState(/** @type {string | null} */ (null));
+  const [renamingSheet, setRenamingSheet] = useState(/** @type {string | null} */ (null));
+  const [renameName, setRenameName] = useState("");
+  const [renamePending, setRenamePending] = useState(false);
   const [draggedSheet, setDraggedSheet] = useState(/** @type {string | null} */ (null));
   const [dropTarget, setDropTarget] = useState(/** @type {string | null} */ (null));
 
   const addRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const inputRef = useRef(/** @type {HTMLInputElement | null} */ (null));
   const tabMenuRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const renameInputRef = useRef(/** @type {HTMLInputElement | null} */ (null));
 
   useEffect(() => {
     if (addingKind) {
       requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [addingKind]);
+
+  useEffect(() => {
+    if (renamingSheet) {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    }
+  }, [renamingSheet]);
 
   useEffect(() => {
     if (!addMenuOpen && !tabMenuFor) return;
@@ -82,6 +95,21 @@ export function SheetTabs({
     }
   }
 
+  async function submitRename(event) {
+    event.preventDefault();
+    const trimmed = renameName.trim();
+    if (!trimmed || !renamingSheet || renamePending) return;
+    setRenamePending(true);
+    try {
+      await onRenameSheet(renamingSheet, trimmed);
+      setRenamingSheet(null);
+    } catch {
+      // Keep the input open so the user can correct the name.
+    } finally {
+      setRenamePending(false);
+    }
+  }
+
   function handleTabDrop(targetName, event) {
     event.preventDefault();
     const source = draggedSheet || event.dataTransfer?.getData("text/x-sb-sheet");
@@ -104,7 +132,7 @@ export function SheetTabs({
             <div
               key=${sheet.name}
               class="sb-tab-wrap ${active ? "active" : ""} ${isSummary ? "summary" : "calculation"} ${dropTarget === sheet.name ? "drop-target" : ""}"
-              draggable="true"
+              draggable=${renamingSheet !== sheet.name}
               onDragStart=${(event) => {
                 setDraggedSheet(sheet.name);
                 event.dataTransfer?.setData("text/x-sb-sheet", sheet.name);
@@ -149,6 +177,7 @@ export function SheetTabs({
                 class="sb-tab-menu-trigger"
                 title="Sheet actions"
                 aria-label=${`Actions for ${sheet.name}`}
+                disabled=${renamePending}
                 onClick=${(event) => {
                   event.stopPropagation();
                   setTabMenuFor((current) => (current === sheet.name ? null : sheet.name));
@@ -163,6 +192,17 @@ export function SheetTabs({
                       <div class="sb-menu-label">
                         ${isSummary ? "Summary Sheet" : "Calculation Sheet"}
                       </div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick=${() => {
+                          setTabMenuFor(null);
+                          setRenameName(sheet.name);
+                          setRenamingSheet(sheet.name);
+                        }}
+                      >
+                        Rename sheet
+                      </button>
                       <button
                         type="button"
                         role="menuitem"
@@ -205,6 +245,36 @@ export function SheetTabs({
                     </div>
                   `
                 : null}
+              ${renamingSheet === sheet.name
+                ? html`
+                    <form
+                      class="sb-sheet-name-form"
+                      onSubmit=${submitRename}
+                      onKeyDown=${(event) => {
+                        if (event.key === "Escape" && !renamePending) setRenamingSheet(null);
+                      }}
+                    >
+                      <input
+                        ref=${renameInputRef}
+                        type="text"
+                        aria-label="New sheet name"
+                        value=${renameName}
+                        onInput=${(event) => setRenameName(event.currentTarget.value)}
+                        autocomplete="off"
+                        readOnly=${renamePending}
+                      />
+                      <button type="submit" disabled=${renamePending || !renameName.trim()}>Rename</button>
+                      <button
+                        type="button"
+                        class="secondary"
+                        disabled=${renamePending}
+                        onClick=${() => setRenamingSheet(null)}
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  `
+                : null}
             </div>
           `;
         })}
@@ -212,7 +282,7 @@ export function SheetTabs({
         <div class="sb-add-sheet" ref=${addRef}>
           ${addingKind
             ? html`
-                <form class="sb-add-sheet-form" onSubmit=${submitNewSheet}>
+                <form class="sb-sheet-name-form" onSubmit=${submitNewSheet}>
                   <span class="sb-add-kind-tag ${addingKind}">
                     ${addingKind === "summary" ? "Summary" : "Calculation"}
                   </span>

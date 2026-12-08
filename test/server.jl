@@ -771,6 +771,7 @@ end
                 del_notes = ws_send_action(ws, "delete_sheet", Dict("name" => "notes.jl"))
                 @test del_notes["type"] == "ack"
                 @test !("notes.jl" in del_notes["session"]["sheet_order"])
+                @test !ispath(joinpath(root, "src", "notes.jl"))
 
                 del_report = ws_send_action(ws, "delete_sheet", Dict("name" => "report.jl"))
                 @test del_report["type"] == "ack"
@@ -811,14 +812,35 @@ end
                     sub2 = ws_send_action(ws2, "subscribe", Dict("session_id" => session_id))
                     @test sub2["type"] == "session"
 
-                    ack = ws_send_action(ws1, "set_folded", Dict(
+                    folded = ws_send_action(ws1, "set_folded", Dict(
                         "cell_id" => "10000000-0000-4000-8000-000000000003",
                         "folded" => true,
                     ))
-                    @test ack["type"] == "ack"
-
+                    @test folded["type"] == "ack"
                     pushed = ws_receive_until(ws2, msg -> msg["type"] == "session")
                     @test pushed["session"]["cells"]["10000000-0000-4000-8000-000000000003"]["folded"] === true
+
+                    invalid = ws_send_action(ws1, "rename_sheet", Dict(
+                        "name" => "summary.jl",
+                        "new_name" => "inputs",
+                    ))
+                    @test invalid["type"] == "error"
+                    @test invalid["code"] == "invalid_argument"
+
+                    ack = ws_send_action(ws1, "rename_sheet", Dict(
+                        "name" => "summary.jl",
+                        "new_name" => " Overview ",
+                    ))
+                    @test ack["type"] == "ack"
+                    @test ack["sheet"] == "Overview.jl"
+                    @test ack["session"]["sheet_order"] == ["Overview.jl", "inputs.jl", "calculations.jl"]
+                    @test first(ack["session"]["sheets"])["kind"] == "summary"
+                    @test ack["session"]["cells"]["30000000-0000-4000-8000-000000000002"]["sheet"] == "Overview.jl"
+                    @test !ispath(joinpath(root, "src", "summary.jl"))
+                    @test isfile(joinpath(root, "src", "Overview.jl"))
+
+                    pushed = ws_receive_until(ws2, msg -> msg["type"] == "session")
+                    @test pushed["session"]["sheet_order"] == ack["session"]["sheet_order"]
 
                     close_resp = server_post(base * "/api/sessions/$session_id/close", SERVER_TOKEN)
                     @test close_resp.status == 200

@@ -10,6 +10,7 @@ const EDITOR_MESSAGE_TYPES = Set((
     "set_folded",
     "set_disabled",
     "add_sheet",
+    "rename_sheet",
     "delete_sheet",
     "move_sheet",
     "set_imports",
@@ -448,6 +449,17 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
             add_sheet!(session, sheet_name; kind=Symbol(raw_kind), index=index)
             return sheet_name
+        end
+        return with_request_id(Dict{String,Any}(
+            "type" => "ack",
+            "sheet" => sheet_name,
+            "session" => snapshot,
+        ), request_id)
+    elseif kind == "rename_sheet"
+        name = required_string(data, "name")
+        sheet_name = normalize_sheet_name(strip(required_string(data, "new_name")))
+        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+            rename_sheet!(session, name, sheet_name)
         end
         return with_request_id(Dict{String,Any}(
             "type" => "ack",

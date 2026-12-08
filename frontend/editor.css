@@ -328,7 +328,7 @@
   color: var(--accent);
 }
 
-.sb-add-sheet-form {
+.sb-sheet-name-form {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
@@ -338,14 +338,14 @@
   padding: 0.2rem 0.35rem;
 }
 
-.sb-add-sheet-form input {
+.sb-sheet-name-form input {
   width: 11rem;
   padding: 0.24rem 0.45rem;
   font-family: var(--mono);
   font-size: 0.82rem;
 }
 
-.sb-add-sheet-form button {
+.sb-sheet-name-form button {
   padding: 0.25rem 0.55rem;
   font-size: 0.8rem;
 }

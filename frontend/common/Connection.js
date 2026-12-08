@@ -16,7 +16,7 @@ function uniqueRequestId() {
  *
  * @param {{
  *   sessionId: string,
- *   onSession: (session: any) => void,
+ *   onSession: (session: any, selectedSheet?: string) => void,
  *   onSessionClosed: (sessionId: string) => void,
  *   onError: (error: any) => void,
  *   onConnectionChange: (connected: boolean) => void,
@@ -65,7 +65,7 @@ export function createSessionConnection({
         const err = Object.assign(new Error(message.message || "Request failed."), message);
         entry.reject(err);
       } else {
-        if (message.session) onSession(message.session);
+        if (message.session) onSession(message.session, message.sheet);
         entry.resolve(message);
       }
       return;
