@@ -612,16 +612,16 @@ function project_file_contents(source::ProjectSource, root::AbstractString; comm
     return files
 end
 
-function validate_write_paths(files, root)
-    paths = Set(first.(files))
-    length(paths) == length(files) || throw(ArgumentError("Project files share a path."))
+function validate_write_paths(paths, root)
+    unique_paths = Set(paths)
+    length(unique_paths) == length(paths) || throw(ArgumentError("Project files share a path."))
     for path in paths
         if islink(path) || (ispath(path) && !(isfile(path) && iswritable(path)))
             throw(ArgumentError("Cannot write project file at $path."))
         end
         parent = dirname(path)
         while parent != root
-            if parent in paths || islink(parent) || (ispath(parent) && !isdir(parent))
+            if parent in unique_paths || islink(parent) || (ispath(parent) && !isdir(parent))
                 throw(ArgumentError("Cannot write a project file under $parent."))
             end
             parent = dirname(parent)
@@ -629,35 +629,39 @@ function validate_write_paths(files, root)
     end
 end
 
-function replace_project_files(files)
-    staged = Tuple{String,String,Bool}[]
+function replace_project_files(changes)
+    staged = Tuple{String,String,Bool,Bool}[]
     published = 0
     retained = Set{String}()
     try
-        # Replace the entry file last so it only names sheets that already exist.
-        for (path, text) in Iterators.reverse(files)
+        for (path, text) in changes
             existing = isfile(path)
+            removing = text === nothing
             parent = mkpath(dirname(path))
             staging = mktempdir(parent; prefix=".sourcebooks-", cleanup=false)
-            push!(staged, (path, staging, existing))
+            push!(staged, (path, staging, existing, removing))
             next = joinpath(staging, "next")
-            write(next, text)
+            removing || write(next, text)
             if existing
                 previous = joinpath(staging, "previous")
                 cp(path, previous)
                 mode = filemode(path) & 0o777
                 chmod(previous, mode)
-                chmod(next, mode)
+                removing || chmod(next, mode)
             end
         end
-        for (path, staging) in staged
-            Base.rename(joinpath(staging, "next"), path)
+        for (path, staging, _, removing) in staged
+            if removing
+                Base.Filesystem.unlink(path)
+            else
+                Base.rename(joinpath(staging, "next"), path)
+            end
             published += 1
         end
     catch err
         failures = CompositeException()
         push!(failures, err)
-        for (path, staging, existing) in Iterators.reverse(@view staged[1:published])
+        for (path, staging, existing, _) in Iterators.reverse(@view staged[1:published])
             try
                 if existing
                     Base.rename(joinpath(staging, "previous"), path)
@@ -681,18 +685,28 @@ end
 const PROJECT_WRITE_LOCK = ReentrantLock()
 
 """
-    write_project_files(source, root=source.root; commented=())
+    write_project_files(source, root=source.root; commented=(), removed=())
 
 Write the entry file and every parsed sheet under `root/src`. Wrap cell IDs in
-`commented` in block comments. Prepare every file before replacing any file.
+`commented` in block comments. Remove the obsolete sheets named in `removed`.
+Prepare every change before publishing any of them.
 """
 function write_project_files(source::ProjectSource, root::AbstractString=source.root;
-    commented=())
+    commented=(), removed=())
     target = dirname(joinpath(abspath(root), "src"))
     files = project_file_contents(source, target; commented)
     lock(PROJECT_WRITE_LOCK) do
-        validate_write_paths(files, target)
-        replace_project_files(files)
+        # The entry file must name existing sheets throughout the save.
+        changes = Pair{String,Union{String,Nothing}}[file for file in Iterators.reverse(files)]
+        for name in removed
+            validate_sheet_path(name)
+            path = joinpath(target, "src", name)
+            if ispath(path) || islink(path)
+                push!(changes, path => nothing)
+            end
+        end
+        validate_write_paths(first.(changes), target)
+        replace_project_files(changes)
     end
     return target
 end

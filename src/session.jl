@@ -116,6 +116,7 @@ mutable struct Session
     symbol_links::Dict{Symbol,UUID}
     import_error::Union{Nothing,Exception}
     stats::SessionStats
+    saved_sheets::Set{String}
 end
 
 """
@@ -420,6 +421,7 @@ function evaluate_project(source::ProjectSource, cells::Dict{UUID,Cell},
         Dict{Symbol,UUID}(),
         nothing,
         stats,
+        Set(source.project.includes),
     )
     evaluation_started = time_ns()
     session.import_error = evaluate_imports!(session)
@@ -984,13 +986,22 @@ order, wraps disabled cells and static-error cells in block comments, and keeps
 display order in its `# ╔═╡ Cell order:` footer.
 
 The destination must supply the package metadata and any data files. This
-function leaves the live session unchanged and runs no cells.
-Runtime errors can still stop a plain Julia load.
+function runs no cells. When saving to the session's root, it removes files for
+previously saved sheets that were renamed or deleted. Runtime errors can still
+stop a plain Julia load.
 """
 function save_project(s::Session, root::AbstractString=s.root)
-    source = ProjectSource(abspath(root), s.project, s.sheets)
+    target = dirname(joinpath(abspath(root), "src"))
+    source = ProjectSource(target, s.project, s.sheets)
     ordered = topological_project_source(source, s.topology)
-    write_project_files(ordered; commented=static_comment_ids(s.topology))
+    saving_in_place = target == dirname(joinpath(abspath(s.root), "src"))
+    lock(PROJECT_WRITE_LOCK) do
+        removed = saving_in_place ? setdiff(s.saved_sheets, ordered.project.includes) : ()
+        write_project_files(ordered; commented=static_comment_ids(s.topology), removed)
+        if saving_in_place
+            s.saved_sheets = Set(ordered.project.includes)
+        end
+    end
     return s
 end
 
@@ -1249,6 +1260,16 @@ end
 set_folded!(s::Session, cell::Cell, folded::Bool=true) =
     set_folded!(s, cell.id, folded)
 
+function validate_new_sheet_name(s::Session, name::String)
+    validate_sheet_path(name)
+    for path in [s.project.name * ".jl"; s.project.includes]
+        existing = normpath(path)
+        if name == existing || startswith(name, existing * "/") || startswith(existing, name * "/")
+            throw(ArgumentError("Sheet $(repr(name)) conflicts with source file $(repr(path))."))
+        end
+    end
+end
+
 """
     add_sheet!(s, sheet; index=nothing)
 
@@ -1259,13 +1280,7 @@ function add_sheet!(s::Session, sheet::SheetFile;
     index::Union{Nothing,Integer}=nothing,
 )
     name = normalize_sheet_name(sheet.name)
-    validate_sheet_path(name)
-    for path in [s.project.name * ".jl"; s.project.includes]
-        existing = normpath(path)
-        if name == existing || startswith(name, existing * "/") || startswith(existing, name * "/")
-            throw(ArgumentError("Sheet $(repr(name)) conflicts with source file $(repr(path))."))
-        end
-    end
+    validate_new_sheet_name(s, name)
 
     cells = Cell[copy_cell(cell; sheet=name) for cell in sheet.cells]
     ids = Set{UUID}(cell.id for cell in cells)
@@ -1308,10 +1323,43 @@ add_sheet!(s::Session, name::AbstractString, cells::Vector{Cell}; kwargs...) =
     add_sheet!(s, name; cells=cells, kwargs...)
 
 """
+    rename_sheet!(s, old_name, new_name)
+
+Rename a sheet and keep its tab position and cell order. The sheet's cells and
+their dependents rerun with the new file path. `save_project(s)` writes the new
+sheet file and removes the old one.
+"""
+function rename_sheet!(s::Session, old_name::AbstractString, new_name::AbstractString)
+    index = sheet_index(s, old_name)
+    name = normalize_sheet_name(new_name)
+    name == old_name && return s
+    validate_new_sheet_name(s, name)
+
+    root = dirname(joinpath(abspath(s.root), "src"))
+    path = joinpath(root, "src", name)
+    validate_write_paths([path], root)
+    if isfile(path) && !(name in s.saved_sheets)
+        throw(ArgumentError("Cannot rename to $(repr(name)). The destination file already exists."))
+    end
+
+    old_sheet = s.sheets[index]
+    cells = Cell[copy_cell(cell; sheet=name) for cell in old_sheet.cells]
+    sheets = copy(s.sheets)
+    sheets[index] = SheetFile(name; version=old_sheet.version, kind=old_sheet.kind,
+        cells, display_order=old_sheet.display_order)
+    project = project_with(s.project;
+        includes=replace(s.project.includes, old_sheet.name => name),
+        sheet_order=replace(s.project.sheet_order, old_sheet.name => name),
+    )
+    return apply_change!(s; project, sheets)
+end
+
+"""
     delete_sheet!(s, name)
 
 Remove one sheet and its cells. Bindings that only those cells defined are
-cleared, and cells in other sheets that read them fail cleanly.
+cleared, and cells in other sheets that read them fail cleanly. The next
+`save_project(s)` removes the sheet file.
 """
 function delete_sheet!(s::Session, name::AbstractString)
     index = sheet_index(s, name)

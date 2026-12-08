@@ -37,7 +37,9 @@ end
     @test inspect(s, forbidden.id).status === :error
     @test inspect(s, forbidden.id).error isa LayerError
     @test inspect(s, blocked.id).status === :blocked
+    rename_sheet!(s, "calculations.jl", "sheets/calculations")
     @test save_project(s) === s
+    @test !ispath(joinpath(root, "src", "calculations.jl"))
 
     # Static-error and blocked cells save as comments. A plain Julia process
     # must load the module, define the valid cells, and skip the broken ones.

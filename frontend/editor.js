@@ -60,7 +60,7 @@ function EditorApp() {
   const localCodesRef = useRef(localCodes);
   localCodesRef.current = localCodes;
 
-  const applySessionSnapshot = useCallback((nextSession) => {
+  const applySessionSnapshot = useCallback((nextSession, selectedSheet) => {
     setSession(nextSession);
     setFatalError("");
     setClosed(false);
@@ -82,6 +82,7 @@ function EditorApp() {
 
     setActiveSheet((current) => {
       const order = nextSession.sheet_order || [];
+      if (selectedSheet && order.includes(selectedSheet)) return selectedSheet;
       if (current && order.includes(current)) return current;
       return order[0] || null;
     });
@@ -369,10 +370,14 @@ function EditorApp() {
 
   const handleAddSheet = useCallback(
     async (name, kind) => {
-      const reply = await sendAction("add_sheet", { name, kind });
-      if (reply?.sheet) {
-        setActiveSheet(reply.sheet);
-      }
+      await sendAction("add_sheet", { name, kind });
+    },
+    [sendAction],
+  );
+
+  const handleRenameSheet = useCallback(
+    async (name, newName) => {
+      await sendAction("rename_sheet", { name, new_name: newName });
     },
     [sendAction],
   );
@@ -495,6 +500,7 @@ function EditorApp() {
             setActiveSheet(name);
           }}
           onAddSheet=${handleAddSheet}
+          onRenameSheet=${handleRenameSheet}
           onDeleteSheet=${handleDeleteSheet}
           onMoveSheet=${handleMoveSheet}
         />
