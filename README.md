@@ -71,3 +71,87 @@ Run the package tests from the repository root:
 ```sh
 julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 ```
+
+## Design
+
+### Why not a spreadsheet
+
+Spreadsheets put a value and an editor in the same place. That is why they win
+for quick modeling, and it is also why they fail under review. Formulas hide in
+cells, ranges drift when rows move, named ranges accumulate, layout and logic
+share one surface, and the finished workbook is hard to diff, test, or read as
+a program.
+
+Sourcebooks keeps the direct editing and drops the grid as the computation
+model.
+
+### The workbook is a Julia package
+
+A workbook is a normal package, not a custom file format. `src/<Name>.jl`
+includes the sheet files, so the whole calculation runs with `using <Name>` and
+`Pkg.test()` in plain Julia. Git diffs show real code. Tests run without the
+editor. A reviewer can clone the repository and reproduce the result without
+installing Sourcebooks.
+
+### Two layers
+
+Calculation sheets hold inputs, functions, and derived values. Summary sheets
+hold tables, charts, report text, and layout. Summary code never feeds
+calculation. The engine enforces that rule, which keeps presentation changes
+from moving the numbers and guarantees that summary sheets are sinks in the
+include order.
+
+The split also matches how the work is reviewed. One part defines the model.
+The other explains it.
+
+### Reactivity with no hidden state
+
+Editing a cell reruns that cell and the cells that depend on it. Dependencies
+come from the Julia syntax through `ExpressionExplorer.jl`, not from a manual
+graph. The saved files are the state. There is no kernel dict that can diverge
+from what is on disk, and no results are cached between sessions.
+
+This is the Pluto.jl model, applied to a package instead of a script.
+
+### Values with editors, not cells with formulas
+
+Every input is a named, typed value. The editor for a value comes from its type.
+Scalars, vectors, and dicts get built-in forms, and table editing follows. A
+domain package can opt in with one trait method and a descriptor. Until then,
+the value is written in code like any other Julia binding.
+
+A visual edit writes valid Julia source and reruns the cell. There is no
+editor-only shadow value, so the visual editor and a hand-written constructor
+produce the same artifact.
+
+### Domain plugins
+
+The core is domain agnostic. Types, transforms, property checks, and optional
+editors live in ordinary packages that the workbook depends on. The first
+domain package covers casino and slot math, where a small change to a weight
+table must be auditable and where a closed-form result and a simulation must
+agree.
+
+### Reproducibility as a review property
+
+Two runs of the same commit should produce the same numbers. That means a
+committed `Manifest.toml`, plain source for every input, deterministic test
+runs, and a clear path from a value in the UI to the line of source that defines
+it. The same properties that make a workbook reproducible also make it
+reviewable.
+
+### Prior art
+
+- Pluto.jl, for the reactive notebook with no hidden workspace.
+- Functional reactive programming and Salsa, for incremental computation over a
+  dependency graph.
+- Workflow tools such as Make, Snakemake, and dbt, for treating a pipeline as
+  source.
+- Model risk management guidance such as FRB SR 11-7, and gaming device
+  standards such as GLI-11, for the review vocabulary this work has to satisfy.
+
+### What it is not
+
+- A general replacement for Excel in office work.
+- A game client or a slot machine implementation.
+- A regulatory submission tool.

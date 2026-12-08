@@ -14,8 +14,8 @@ The design is a domain-agnostic reactive workbook kernel with two layers.
 Calculation holds inputs, functions, and derived values. Summary holds layout
 and reporting code. Summary code never feeds calculation. A browser UI
 and a local server sit on top of this backend. A standalone desktop app is a
-later option, and the first domain plugin will cover casino and slot math. See
-`ref/` for the design history.
+later option, and the first domain plugin will cover casino and slot math. Read
+`README.md` for the design rationale.
 
 ## Status
 
@@ -32,17 +32,16 @@ unless Sourcebooks has a concrete reason to differ. Parity matters most for the
 server model, the frontend architecture, session actions, the notebook file
 format, reactivity, and package environment handling.
 
-`ref/PLUTO_MODEL.md` maps Pluto's model and names the files that implement each
-part. Read it before you change the server, the frontend, the WebSocket
+`.agents/PLUTO_MODEL.md` maps Pluto's model and names the files that implement
+each part. Read it before you change the server, the frontend, the WebSocket
 protocol, or the saved file format.
 
 ## Where to look
 
 | Path | Holds |
 | --- | --- |
-| `UI_PLAN.md` | Current implementation scope, settled decisions, package rules, and the U00 to U06 roadmap. Read this before starting a task. |
-| `ref/PLUTO_MODEL.md` | Overview of Pluto.jl internals: reactivity, workspaces, server, frontend, and file format. Read before a parity decision. |
-| `ref/` | Original design documents and review. They explain intent but do not set scope. |
+| `README.md` | What the project is, the design rationale, and how to run it. |
+| `.agents/PLUTO_MODEL.md` | Overview of Pluto.jl internals: reactivity, workspaces, server, frontend, and file format. Read before a parity decision. |
 | `src/` | Engine code. The module entry point is `src/Sourcebooks.jl`. |
 | `src/server/` | Local HTTP and WebSocket launcher, token auth, and recent projects store. |
 | `frontend/` | Buildless browser assets served by the launcher. |
@@ -54,9 +53,9 @@ protocol, or the saved file format.
 ## Current state
 
 The reactive backend queue is complete. The engine, local server, editor shell,
-and U02.1 dependency work are in place. Work now follows the phased roadmap in
-`UI_PLAN.md`. `examples/reactive_project/` remains the reference package. Use
-Julia 1.13.4 for the reference run.
+and dependency prep are in place. Work follows the open issues on GitHub.
+`examples/reactive_project/` remains the reference package. Use Julia 1.13.4 for
+the reference run.
 
 ## Public API
 
@@ -76,6 +75,13 @@ The backend contract is implemented. The short version:
 
 Project status is `:ready`, `:partial`, or `:invalid`.
 Cell status is `:ok`, `:error`, `:blocked`, or `:disabled`.
+
+## UI model
+
+- The editor auto-saves through `save_project(s)` after every cell, sheet, import, or layout change.
+- Tabs are Calculation Sheets or Summary Sheets. A summary sheet holds only summary cells and can print as a report.
+- The frontend is buildless ES modules with Preact, `htm`, and CodeMirror 6, served by the local server.
+- The variable explorer reads `catalog(s)` and jumps to the cell that defines a symbol.
 
 ## Commands
 
@@ -115,8 +121,8 @@ in the pull request.
 
 - Start from an up-to-date `main`:
   `git switch main && git pull --ff-only`
-- Create one branch per distinct feature or plan phase:
-  `git switch -c feat/U03-output-renderer`
+- Create one branch per distinct feature or issue:
+  `git switch -c feat/output-renderer`
 - Commit each distinct group of edits as its own commit. Keep a test and the
   code it covers in the same commit when they form one change. Do not bundle
   unrelated edits.
@@ -139,10 +145,9 @@ branch.
 
 ### Scope
 
-Take one phase from the `UI_PLAN.md` roadmap at a time. Keep changes inside the
-files that the phase lists, unless a small supporting change is needed. Follow
-the settled decisions in `UI_PLAN.md`. Do not add a domain plugin or a parallel
-graph executor.
+Take one open issue at a time. Keep changes inside the files the issue lists,
+unless a small supporting change is needed. Do not add a domain plugin or a
+parallel graph executor.
 
 ## Code and documentation style
 
@@ -164,6 +169,7 @@ that only restate the code.
 
 - Keep code, commands, paths, identifiers, numbers, and units exact.
 - Prefer one term for one thing across a file.
+- Add a package only when the change that needs it lands. Do not add a dependency for a future feature.
 - Do not commit generated files. `Manifest*.toml` stays ignored, except
   `examples/reactive_project/Manifest.toml` under its narrow `.gitignore`
   exception.
