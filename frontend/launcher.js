@@ -52,6 +52,23 @@ function isSummarySheetName(name) {
   return name === "summary" || name === "summary.jl";
 }
 
+// Mirror normalize_module_name in the backend so the preview matches what the
+// server will build. Julia \w covers Unicode letters, digits, and underscore.
+function normalizeModule(folder) {
+  const words = String(folder)
+    .trim()
+    .split(/[^\p{L}\p{N}_]+/u)
+    .filter(Boolean);
+  return words.map((word) => word[0].toUpperCase() + word.slice(1)).join("");
+}
+
+function previewPath(root, folder) {
+  const base = String(root).trim().replace(/\/+$/, "");
+  const name = String(folder).trim();
+  if (!base || !name) return "";
+  return `${base}/${name}`;
+}
+
 function StatusDot({ status }) {
   return html`<span class="status-dot ${status}" title=${status}></span>`;
 }
@@ -192,7 +209,10 @@ function OpenProject({ onOpened, busy, setBusy, setError }) {
 }
 
 function NewProject({ home, onOpened, busy, setBusy, setError }) {
-  const [name, setName] = useState("");
+  const [folder, setFolder] = useState("");
+  // The module field tracks whether the user typed a name of their own.
+  const [module, setModule] = useState("");
+  const [moduleEdited, setModuleEdited] = useState(false);
   const [root, setRoot] = useState(home?.default_root || "");
   const [sheets, setSheets] = useState(STARTER_SHEETS);
   const [starter, setStarter] = useState(true);
@@ -200,6 +220,9 @@ function NewProject({ home, onOpened, busy, setBusy, setError }) {
   useEffect(() => {
     if (!root && home?.default_root) setRoot(home.default_root);
   }, [home]);
+
+  const effectiveModule = moduleEdited ? module.trim() : normalizeModule(folder);
+  const target = previewPath(root, folder);
 
   function specs() {
     return sheets
@@ -219,10 +242,10 @@ function NewProject({ home, onOpened, busy, setBusy, setError }) {
     try {
       const result = await requestMsgPack("/api/new", {
         method: "POST",
-        payload: { name, root, sheets: specs() },
+        payload: { folder, module: effectiveModule, root, sheets: specs() },
       });
       onOpened(result.session, result.home);
-      setName("");
+      setFolder("");
     } catch (error) {
       setError(error.message);
     } finally {
@@ -232,22 +255,30 @@ function NewProject({ home, onOpened, busy, setBusy, setError }) {
 
   return html`
     <form class="stack" onSubmit=${submit}>
-      <label for="project-name">New project</label>
-      <div class="grid-two">
-        <input
-          id="project-name"
-          placeholder="Project name, for example MyWorkbook"
-          value=${name}
-          onInput=${(event) => setName(event.currentTarget.value)}
-          autocomplete="off"
-        />
-        <input
-          placeholder="Target directory"
-          value=${root}
-          onInput=${(event) => setRoot(event.currentTarget.value)}
-          autocomplete="off"
-        />
-      </div>
+      <label for="project-folder">New project</label>
+      <input
+        id="project-folder"
+        placeholder="Project folder name, for example My Workbook"
+        value=${folder}
+        onInput=${(event) => setFolder(event.currentTarget.value)}
+        autocomplete="off"
+      />
+      <input
+        placeholder="Module name, for example MyWorkbook (derived from the folder name)"
+        value=${moduleEdited ? module : effectiveModule}
+        onInput=${(event) => {
+          setModule(event.currentTarget.value);
+          setModuleEdited(true);
+        }}
+        autocomplete="off"
+      />
+      <input
+        placeholder="Parent directory"
+        value=${root}
+        onInput=${(event) => setRoot(event.currentTarget.value)}
+        autocomplete="off"
+      />
+      ${target ? html`<p class="hint">The project will be created in '${target}'.</p>` : null}
       <input
         placeholder="Sheet tabs, separated by commas"
         value=${sheets}
@@ -263,7 +294,7 @@ function NewProject({ home, onOpened, busy, setBusy, setError }) {
         Starter layout: a summary sheet named summary, plus inputs and calculations
       </label>
       <p class="hint">A sheet named summary becomes a Summary Sheet when the starter layout is on.</p>
-      <button type="submit" disabled=${busy !== "" || !name.trim() || !root.trim()}>
+      <button type="submit" disabled=${busy !== "" || !folder.trim() || !root.trim()}>
         Create project
       </button>
     </form>

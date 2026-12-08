@@ -42,7 +42,7 @@ The home screen shows four areas:
 - Recent projects list stored in a local config file, displaying project name, directory path, and last opened time.
 - Running sessions list showing projects already loaded in this Julia process, with actions to reopen or shut down each session.
 - Open project input accepting a local directory path with path autocomplete.
-- New project form asking for project name, target directory, initial sheet tabs, and an optional starter layout (`summary.jl` as a summary sheet, plus `inputs.jl` and `calculations.jl` as calculation sheets).
+- New project form asking for a project folder name, a module name that starts from the normalized folder name, a parent directory, initial sheet tabs, and an optional starter layout (`summary.jl` as a summary sheet, plus `inputs.jl` and `calculations.jl` as calculation sheets). The form previews the folder the project will be created in. See https://github.com/adknudson/Sourcebooks.jl/issues/24
 
 ## Editor workspace layout
 

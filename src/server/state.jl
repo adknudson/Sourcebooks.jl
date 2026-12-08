@@ -363,23 +363,58 @@ function open_session!(state::ServerState, root::AbstractString)
 end
 
 """
-    create_session!(state; name, root, sheets)
+    validate_project_folder(folder)
 
-Create a new project, open it, and register it. `sheets` holds `SheetFile`
-values in tab order.
+Clean a project folder name. Reject an empty name, any name with a path
+separator, and the folder names `.` and `..` so the project stays inside the
+parent directory. Return the trimmed name with the user's spelling kept.
+"""
+function validate_project_folder(folder::AbstractString)
+    text = String(strip(folder))
+    isempty(text) && throw(ArgumentError("Enter a project folder name."))
+    any(sep -> occursin(sep, text), ('/', '\\')) && throw(ArgumentError(
+        "The project folder name cannot contain a path separator.",
+    ))
+    text in (".", "..") && throw(ArgumentError(
+        "The project folder name cannot be $(repr(text)).",
+    ))
+    return text
+end
+
+"""
+    create_session!(state; folder, module_name, root, sheets)
+
+Create a new project folder inside the parent directory `root` and open it.
+`folder` keeps the user's spelling. `module_name` names the Julia module; when
+it is empty, the backend builds one from `folder` with `normalize_module_name`.
+`sheets` holds `SheetFile` values in tab order. The function refuses an
+existing folder that already holds files.
 """
 function create_session!(state::ServerState;
-    name::AbstractString,
+    folder::AbstractString,
+    module_name::AbstractString = "",
     root::AbstractString,
     sheets::Vector{SheetFile},
 )
-    path = canonical_path(root)
-    clean_name = String(strip(name))
-    isempty(clean_name) && throw(ArgumentError("Enter a project name."))
+    clean_folder = validate_project_folder(folder)
     isempty(sheets) && throw(ArgumentError("Add at least one sheet."))
 
+    parent = canonical_path(root)
+    isdir(parent) || throw(ArgumentError("Parent directory not found: $parent."))
+
+    path = joinpath(parent, clean_folder)
+    if ispath(path)
+        isdir(path) || throw(ArgumentError("$(repr(clean_folder)) is not a directory."))
+        isempty(readdir(path)) || throw(ArgumentError(
+            "The project folder $(repr(clean_folder)) is not empty.",
+        ))
+    end
+
+    clean_module = strip(module_name)
+    module_name = isempty(clean_module) ? normalize_module_name(clean_folder) : clean_module
+
     result = lock(state.load_lock) do
-        session = new_project(path; name=clean_name, sheets=sheets)
+        session = new_project(path; name=module_name, sheets=sheets)
         return register_session!(state, session)
     end
     broadcast_home!(state)

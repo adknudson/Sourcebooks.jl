@@ -281,8 +281,9 @@ end
             @test response.status == 400
 
             response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
-                "name" => "BadKind",
-                "root" => joinpath(mktempdir(), "BadKind"),
+                "folder" => "BadKind",
+                "module" => "BadKind",
+                "root" => mktempdir(),
                 "sheets" => [Dict("name" => "main", "kind" => ["bad"])],
             ))
             @test response.status == 400
@@ -340,10 +341,11 @@ end
         end
 
         @testset "create a project with sheet kinds" begin
-            root = joinpath(mktempdir(), "NewBook")
+            parent = mktempdir()
             payload = Dict(
-                "name" => "NewBook",
-                "root" => root,
+                "folder" => "NewBook",
+                "module" => "NewBook",
+                "root" => parent,
                 "sheets" => [
                     Dict("name" => "summary", "kind" => "summary"),
                     Dict("name" => "inputs", "kind" => "calculation"),
@@ -356,6 +358,7 @@ end
             @test session["name"] == "NewBook"
             @test session["sheets"] == 3
 
+            root = joinpath(parent, "NewBook")
             source = joinpath(root, "src")
             @test isfile(joinpath(source, "NewBook.jl"))
             @test Sourcebooks.read_sheet_file(joinpath(source, "summary.jl")).kind === :summary
@@ -363,6 +366,87 @@ end
 
             id = String(session["id"])
             @test server_post(base * "/api/sessions/$id/close", SERVER_TOKEN).status == 200
+        end
+
+        @testset "create a project keeps the folder spelling and normalizes the module" begin
+            parent = mktempdir()
+            payload = Dict(
+                "folder" => "My Awesome Project",
+                "root" => parent,
+                "sheets" => [Dict("name" => "main", "kind" => "calculation")],
+            )
+            response = server_post(base * "/api/new", SERVER_TOKEN, payload)
+            @test response.status == 201
+            session = response_msgpack(response)["session"]
+            @test session["name"] == "MyAwesomeProject"
+
+            root = joinpath(parent, "My Awesome Project")
+            @test isdir(root)
+            @test isfile(joinpath(root, "Project.toml"))
+            @test isfile(joinpath(root, "src", "MyAwesomeProject.jl"))
+            @test TOML.parsefile(joinpath(root, "Project.toml"))["name"] == "MyAwesomeProject"
+
+            id = String(session["id"])
+            @test server_post(base * "/api/sessions/$id/close", SERVER_TOKEN).status == 200
+        end
+
+        @testset "create a project rejects bad folder names" begin
+            parent = mktempdir()
+            bad_folders = ["", "   ", "a/b", "..", ".", "a\\b"]
+            for folder in bad_folders
+                response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
+                    "folder" => folder,
+                    "module" => "GoodName",
+                    "root" => parent,
+                    "sheets" => [Dict("name" => "main", "kind" => "calculation")],
+                ))
+                @test response.status == 400
+            end
+            @test isempty(readdir(parent))
+
+            # A module name that starts with a digit is not a valid Julia identifier.
+            response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
+                "folder" => "2024 budget",
+                "root" => parent,
+                "sheets" => [Dict("name" => "main", "kind" => "calculation")],
+            ))
+            @test response.status == 400
+            @test isempty(readdir(parent))
+
+            # An existing non-empty folder stays untouched.
+            occupied = mkpath(joinpath(parent, "Busy"))
+            write(joinpath(occupied, "keep.txt"), "hello")
+            response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
+                "folder" => "Busy",
+                "module" => "Busy",
+                "root" => parent,
+                "sheets" => [Dict("name" => "main", "kind" => "calculation")],
+            ))
+            @test response.status == 400
+            @test isfile(joinpath(occupied, "keep.txt"))
+            @test !isfile(joinpath(occupied, "Project.toml"))
+
+            # An existing empty folder is accepted.
+            empty_folder = mkpath(joinpath(parent, "Fresh Place"))
+            response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
+                "folder" => "Fresh Place",
+                "module" => "FreshPlace",
+                "root" => parent,
+                "sheets" => [Dict("name" => "main", "kind" => "calculation")],
+            ))
+            @test response.status == 201
+            @test isfile(joinpath(empty_folder, "Project.toml"))
+            id = String(response_msgpack(response)["session"]["id"])
+            @test server_post(base * "/api/sessions/$id/close", SERVER_TOKEN).status == 200
+
+            # A missing parent directory is rejected.
+            response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
+                "folder" => "Nope",
+                "module" => "Nope",
+                "root" => joinpath(parent, "missing"),
+                "sheets" => [Dict("name" => "main", "kind" => "calculation")],
+            ))
+            @test response.status == 400
         end
 
         @testset "websocket messages" begin
