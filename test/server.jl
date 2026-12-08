@@ -1,6 +1,7 @@
 using Test
 using Dates
 using HTTP
+using TOML
 using UUIDs
 using Sourcebooks
 import MsgPack
@@ -384,6 +385,8 @@ end
             @test isdir(root)
             @test isfile(joinpath(root, "Project.toml"))
             @test isfile(joinpath(root, "src", "MyAwesomeProject.jl"))
+            @test occursin("module MyAwesomeProject", read(
+                joinpath(root, "src", "MyAwesomeProject.jl"), String))
             @test TOML.parsefile(joinpath(root, "Project.toml"))["name"] == "MyAwesomeProject"
 
             id = String(session["id"])
@@ -412,6 +415,28 @@ end
             ))
             @test response.status == 400
             @test isempty(readdir(parent))
+
+            # An explicit module name must also be a valid Julia identifier.
+            response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
+                "folder" => "Numbered",
+                "module" => "2024Budget",
+                "root" => parent,
+                "sheets" => [Dict("name" => "main", "kind" => "calculation")],
+            ))
+            @test response.status == 400
+            @test !ispath(joinpath(parent, "Numbered"))
+
+            # A file with the folder name cannot become a project folder.
+            clash = joinpath(parent, "Taken")
+            write(clash, "not a folder")
+            response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
+                "folder" => "Taken",
+                "module" => "Taken",
+                "root" => parent,
+                "sheets" => [Dict("name" => "main", "kind" => "calculation")],
+            ))
+            @test response.status == 400
+            @test read(clash, String) == "not a folder"
 
             # An existing non-empty folder stays untouched.
             occupied = mkpath(joinpath(parent, "Busy"))

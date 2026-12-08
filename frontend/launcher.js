@@ -63,10 +63,13 @@ function normalizeModule(folder) {
 }
 
 function previewPath(root, folder) {
-  const base = String(root).trim().replace(/\/+$/, "");
+  const base = String(root).trim();
   const name = String(folder).trim();
   if (!base || !name) return "";
-  return `${base}/${name}`;
+  // Follow the separator the user typed so a Windows path does not mix styles.
+  const separator = base.includes("\\") && !base.includes("/") ? "\\" : "/";
+  const trimmed = base.replace(/[\\/]+$/, "");
+  return trimmed ? `${trimmed}${separator}${name}` : `${base}${name}`;
 }
 
 function StatusDot({ status }) {

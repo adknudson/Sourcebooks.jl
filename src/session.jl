@@ -520,12 +520,15 @@ static_comment_ids(topology::ProjectTopology) =
 Build a Julia module name from a project folder name. Trim the name, split on
 whitespace and punctuation, capitalize the first letter of each word, and join
 the words. `my workbook` becomes `MyWorkbook`, and `myWorkbook` becomes
-`MyWorkbook` as well. Reject an empty result, a name that starts with a digit,
-a Julia keyword, and any name that is not a valid Julia identifier.
+`MyWorkbook` as well.
+
+The result must be a valid Julia identifier. An empty result and a name that
+starts with a digit throw `ArgumentError`. Capitalizing each word also turns a
+Julia keyword into a safe module name, so `end` becomes `End`.
 """
 function normalize_module_name(name::AbstractString)
     text = String(name)
-    words = filter(!isempty, split(strip(text), r"[^\w]+"; keepempty=false))
+    words = split(strip(text), r"[^\w]+"; keepempty=false)
     isempty(words) && throw(ArgumentError(
         "Enter letters or digits to build a module name from $(repr(text)).",
     ))

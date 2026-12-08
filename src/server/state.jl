@@ -384,11 +384,11 @@ end
 """
     create_session!(state; folder, module_name, root, sheets)
 
-Create a new project folder inside the parent directory `root` and open it.
-`folder` keeps the user's spelling. `module_name` names the Julia module; when
-it is empty, the backend builds one from `folder` with `normalize_module_name`.
-`sheets` holds `SheetFile` values in tab order. The function refuses an
-existing folder that already holds files.
+Create a new project in a folder inside the parent directory `root`, then open
+it. `folder` keeps the user's spelling. `module_name` names the Julia module;
+when it is empty, the backend builds one from `folder` with
+`normalize_module_name`. `sheets` holds `SheetFile` values in tab order. An
+existing folder is reused only when it is empty.
 """
 function create_session!(state::ServerState;
     folder::AbstractString,
@@ -403,17 +403,18 @@ function create_session!(state::ServerState;
     isdir(parent) || throw(ArgumentError("Parent directory not found: $parent."))
 
     path = joinpath(parent, clean_folder)
-    if ispath(path)
-        isdir(path) || throw(ArgumentError("$(repr(clean_folder)) is not a directory."))
-        isempty(readdir(path)) || throw(ArgumentError(
-            "The project folder $(repr(clean_folder)) is not empty.",
-        ))
-    end
-
     clean_module = strip(module_name)
     module_name = isempty(clean_module) ? normalize_module_name(clean_folder) : clean_module
 
     result = lock(state.load_lock) do
+        # Keep the empty-folder check and the write together, so two requests
+        # cannot claim the same folder.
+        if ispath(path)
+            isdir(path) || throw(ArgumentError("$(repr(clean_folder)) is not a directory."))
+            isempty(readdir(path)) || throw(ArgumentError(
+                "The project folder $(repr(clean_folder)) is not empty.",
+            ))
+        end
         session = new_project(path; name=module_name, sheets=sheets)
         return register_session!(state, session)
     end
