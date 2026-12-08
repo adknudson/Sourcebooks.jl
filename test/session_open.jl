@@ -299,6 +299,7 @@ end
         @test isempty(report.cells)
         @test report.stats.cells_analyzed == 0
         @test isdefined(s.workspace, :TOML)
+        @test s.project.imports == ["using TOML"]
         @test Sourcebooks.read_sheet_file(joinpath(root, "src", "sheet1.jl")).kind === :calculation
 
         add_cell!(s, "sheet1.jl", "total = 1")
@@ -311,6 +312,32 @@ end
         cmd = `$(Base.julia_cmd()) --startup-file=no --project=$root -e 'using FreshProject'`
         load_path = Sys.iswindows() ? "@;@stdlib" : "@:@stdlib"
         @test success(addenv(cmd, "JULIA_LOAD_PATH" => load_path))
+    end
+
+    @testset "new workbooks can use Markdown literals" begin
+        mktempdir() do root
+            s = new_project(root; name="WorkbookNotes")
+            @test s.project.imports == ["using Markdown"]
+            metadata = TOML.parsefile(joinpath(root, "Project.toml"))
+            @test get(metadata, "deps", Dict()) == Dict("Markdown" => string(Base.identify_package("Markdown").uuid))
+
+            note = Cell("note = md\"**Ready to go**\"")
+            add_cell!(s, "sheet1.jl", note)
+            @test inspect(s, note.id).status === :ok
+            save_project(s)
+            @test inspect(open_project(root), note.id).status === :ok
+
+            script = "using WorkbookNotes; @assert WorkbookNotes.note isa WorkbookNotes.Markdown.MD"
+            cmd = `$(Base.julia_cmd()) --startup-file=no --project=$root -e $script`
+            load_path = Sys.iswindows() ? "@;@stdlib" : "@:@stdlib"
+            @test success(addenv(cmd, "JULIA_LOAD_PATH" => load_path))
+        end
+
+        mktempdir() do root
+            s = new_project(root; name="Markdown")
+            @test isempty(s.project.imports)
+            @test !haskey(TOML.parsefile(joinpath(root, "Project.toml")), "deps")
+        end
     end
 
     @testset "saving comments out cells that cannot run" begin
@@ -413,6 +440,7 @@ end
         write(metadata, original)
         s = new_project(root; name="OldName")
         @test inspect(s).status === :ready
+        @test isempty(s.project.imports)
         @test read(metadata, String) == original
     end
 

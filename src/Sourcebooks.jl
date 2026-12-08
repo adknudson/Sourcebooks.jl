@@ -8,9 +8,13 @@ using ExpressionExplorer
 using PlutoDependencyExplorer
 using PrecompileTools: @compile_workload
 using RelocatableFolders: @path
+using HypertextLiteral: @htl
+import Base64
 import HTTP
+import Markdown
 import MsgPack
 import REPL
+import Tables
 
 include_dependency("../Project.toml")
 const SOURCEBOOKS_VERSION = pkgversion(@__MODULE__)

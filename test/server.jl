@@ -4,6 +4,7 @@ using HTTP
 using TOML
 using UUIDs
 using Sourcebooks
+import Markdown
 import MsgPack
 
 const SERVER_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
@@ -61,6 +62,59 @@ end
     @test Sourcebooks.suppresses_output("function f()\n    return 1\nend;")
     @test !Sourcebooks.suppresses_output("x = 1")
     @test !Sourcebooks.suppresses_output("")
+end
+
+struct ServerHTMLPreview end
+Base.show(io::IO, ::MIME"text/html", ::ServerHTMLPreview) = print(io, "<strong>rich</strong>")
+Base.show(io::IO, ::MIME"image/svg+xml", ::ServerHTMLPreview) = print(io, "<svg/>")
+
+struct ServerImagePreview
+    bytes::Int
+end
+Base.show(io::IO, ::MIME"image/png", image::ServerImagePreview) = write(io, zeros(UInt8, image.bytes))
+
+struct ServerMarkdownPreview end
+Base.show(io::IO, ::MIME"text/markdown", ::ServerMarkdownPreview) = print(io, "**bold**")
+Base.show(io::IO, ::MIME"text/html", ::ServerMarkdownPreview) = error("no HTML available")
+
+struct ServerPlainPreview end
+Base.show(io::IO, ::MIME"text/plain", ::ServerPlainPreview) = print(io, "x", repeat("α", 9_000))
+
+struct ServerBrokenPreview end
+Base.show(::IO, ::MIME"text/plain", ::ServerBrokenPreview) = error("Cannot format preview")
+
+struct ServerSVGPreview end
+Base.show(io::IO, ::MIME"image/svg+xml", ::ServerSVGPreview) = print(io, "<svg/>")
+Base.show(io::IO, ::MIME"image/png", ::ServerSVGPreview) = write(io, zeros(UInt8, 3))
+
+@testset "rich and bounded cell output" begin
+    render = Sourcebooks.render_cell_output
+    @test render(nothing) === nothing
+    @test render(ServerHTMLPreview())["body"] == "<strong>rich</strong>"
+    @test render(ServerSVGPreview())["body"] == "data:image/svg+xml;base64,PHN2Zy8+"
+    @test render(ServerImagePreview(3))["body"] == "data:image/png;base64,AAAA"
+    oversized_image = render(ServerImagePreview(6_100))
+    @test oversized_image["mime"] == "text/plain"
+    @test oversized_image["truncated"]
+    @test occursin("<strong>bold</strong>", render(ServerMarkdownPreview())["body"])
+    @test occursin("<strong>bold</strong>", render(Markdown.parse("**bold**"))["body"])
+    @test render(ServerBrokenPreview())["body"] == "Error showing value: Cannot format preview"
+    @test render([1, 2, 3])["mime"] == "text/plain"
+
+    long_text = render(ServerPlainPreview())
+    @test long_text["truncated"]
+    @test isvalid(long_text["body"])
+    @test ncodeunits(long_text["body"]) <= 8_000
+
+    table = (name=["<entry>"], count=[2])
+    @test render(table)["body"]["columns"] == ["name", "count"]
+    @test render(table)["body"]["rows"] == [["<entry>", "2"]]
+    @test render((name=String[],))["body"]["columns"] == ["name"]
+    wide_table = NamedTuple{ntuple(i -> Symbol("column", i), 20)}(ntuple(_ -> [repeat("x", 500)], 20))
+    wide_preview = render(wide_table)["body"]
+    @test wide_preview["columns_truncated"]
+    @test length(only(wide_preview["rows"])) == length(wide_preview["columns"]) == 8
+    @test endswith(first(only(wide_preview["rows"])), "…")
 end
 
 @testset "recent projects store" begin
@@ -366,6 +420,8 @@ end
             @test !isfile(joinpath(source, "calculations.jl"))
 
             id = String(session["id"])
+            snap = response_msgpack(server_get(base * "/api/sessions/$id"))
+            @test snap["imports"] == ["using Markdown"]
             @test server_post(base * "/api/sessions/$id/close", SERVER_TOKEN).status == 200
         end
 
@@ -763,6 +819,10 @@ end
                 @test cycle_err["code"] == "sheet_cycle"
                 @test "inputs.jl" in cycle_err["sheets"]
                 @test "notes.jl" in cycle_err["sheets"]
+                @test cycle_src["cell_id"] in cycle_err["cells"]
+                @test !occursin("loop_back", read(joinpath(root, "src", "inputs.jl"), String))
+                snap = response_msgpack(server_get("$base/api/sessions/$session_id"))
+                @test snap["cells"] == cycle_src["session"]["cells"]
 
                 # Delete added sheets.
                 del_notes = ws_send_action(ws, "delete_sheet", Dict("name" => "notes.jl"))
@@ -794,6 +854,70 @@ end
                 @test fixed_imp["type"] == "ack"
                 @test fixed_imp["session"]["status"] == "ready"
                 @test fixed_imp["session"]["import_error"] === nothing
+            end
+        end
+
+        @testset "table pages and cross-sheet diagnostics" begin
+            ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$session_id"
+            HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+                ws_receive_until(ws, msg -> msg["type"] == "session")
+                table = ws_send_action(ws, "add_cell", Dict(
+                    "sheet" => "calculations.jl", "code" => "(entry = 1:25,)",
+                ))
+                table_id = table["cell_id"]
+                output = table["session"]["cells"][table_id]["output"]
+                @test output["mime"] == "application/vnd.sourcebooks.table"
+                @test output["body"]["rows"] == [[string(i)] for i in 1:10]
+                @test output["body"]["has_more"] === true
+
+                page = ws_send_action(ws, "get_output_page", Dict("cell_id" => table_id, "page" => 2))
+                @test !haskey(page, "session")
+                @test page["output"]["body"]["rows"] == [[string(i)] for i in 21:25]
+                @test page["output"]["body"]["has_more"] === false
+                after_page = response_msgpack(server_get("$base/api/sessions/$session_id"))
+                @test after_page["last_saved"] == table["session"]["last_saved"]
+                @test after_page["stats"] == table["session"]["stats"]
+                @test ws_send_action(ws, "get_output_page", Dict("cell_id" => table_id, "page" => -1))["code"] == "invalid_argument"
+                @test ws_send_action(ws, "delete_cell", Dict("cell_id" => table_id))["type"] == "ack"
+
+                runtime = ws_send_action(ws, "add_cell", Dict(
+                    "sheet" => "inputs.jl", "code" => "broken_input = error(\"No value\")",
+                ))
+                runtime_id = runtime["cell_id"]
+                blocked = ws_send_action(ws, "add_cell", Dict(
+                    "sheet" => "calculations.jl", "code" => "broken_input + 1",
+                ))
+                cells = blocked["session"]["cells"]
+                @test cells[runtime_id]["error"]["cells"] == [runtime_id]
+                @test cells[blocked["cell_id"]]["status"] == "blocked"
+                @test cells[blocked["cell_id"]]["error"]["cells"] == [runtime_id]
+                @test ws_send_action(ws, "delete_cell", Dict("cell_id" => blocked["cell_id"]))["type"] == "ack"
+                @test ws_send_action(ws, "delete_cell", Dict("cell_id" => runtime_id))["type"] == "ack"
+
+                layer = ws_send_action(ws, "add_cell", Dict(
+                    "sheet" => "inputs.jl", "code" => "summary_table",
+                ))
+                layer_id = layer["cell_id"]
+                cells = layer["session"]["cells"]
+                @test cells[layer_id]["error"]["type"] == "LayerError"
+                source = cells[only(cells[layer_id]["error"]["cells"])]
+                @test source["sheet"] == "summary.jl"
+                @test "summary_table" in source["definitions"]
+                @test ws_send_action(ws, "delete_cell", Dict("cell_id" => layer_id))["type"] == "ack"
+
+                parsed = ws_send_action(ws, "add_cell", Dict("sheet" => "inputs.jl", "code" => "broken = ("))
+                parsed_id = parsed["cell_id"]
+                diagnostic = parsed["session"]["cells"][parsed_id]["error"]
+                @test diagnostic["type"] == "CellParseError"
+                @test diagnostic["cells"] == [parsed_id]
+                @test ws_send_action(ws, "delete_cell", Dict("cell_id" => parsed_id))["type"] == "ack"
+
+                duplicate = ws_send_action(ws, "add_cell", Dict("sheet" => "calculations.jl", "code" => "weight = 10"))
+                duplicate_id = duplicate["cell_id"]
+                diagnostic = duplicate["session"]["cells"][duplicate_id]["error"]
+                @test diagnostic["type"] == "MultipleDefinitionsError"
+                @test Set(diagnostic["cells"]) == Set([duplicate_id, "10000000-0000-4000-8000-000000000003"])
+                @test ws_send_action(ws, "delete_cell", Dict("cell_id" => duplicate_id))["type"] == "ack"
             end
         end
 

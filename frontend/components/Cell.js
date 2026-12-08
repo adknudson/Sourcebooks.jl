@@ -2,6 +2,8 @@ import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { CellInput } from "./CellInput.js";
+import { CellOutput } from "./CellOutput.js";
+import { DiagnosticLinks } from "./DiagnosticLinks.js";
 import { RunArea } from "./RunArea.js";
 
 const html = htm.bind(h);
@@ -11,6 +13,7 @@ const html = htm.bind(h);
  *
  * @param {{
  *   cell: any,
+ *   cells: Record<string, any>,
  *   compatibleSheets: Array<{ name: string, kind: string }>,
  *   localCode: string,
  *   running: boolean,
@@ -27,12 +30,15 @@ const html = htm.bind(h);
  *   onMoveSheet: (cellId: string, targetSheet: string) => void,
  *   onMoveDelta: (cellId: string, delta: number) => void,
  *   onFocusNeighbor: (cellId: string, delta: number, atEnd?: boolean) => void,
+ *   onJump: (cellId: string) => void,
+ *   onOutputPage: (cellId: string, page: number) => Promise<any>,
  *   onDragStart: (cellId: string, event: DragEvent) => void,
  *   onDragEnd: () => void,
  * }} props
  */
 export function Cell({
   cell,
+  cells,
   compatibleSheets,
   localCode,
   running,
@@ -49,6 +55,8 @@ export function Cell({
   onMoveSheet,
   onMoveDelta,
   onFocusNeighbor,
+  onJump,
+  onOutputPage,
   onDragStart,
   onDragEnd,
 }) {
@@ -87,7 +95,7 @@ export function Cell({
     .join(" ");
 
   return html`
-    <article class=${cardClasses} data-cell-id=${cell.id}>
+    <article class=${cardClasses} id=${`cell-${cell.id}`} data-cell-id=${cell.id} tabIndex=${-1}>
       <button
         type="button"
         class="sb-add-cell before"
@@ -124,7 +132,7 @@ export function Cell({
         ${cell.output
           ? html`
               <div class="sb-cell-output">
-                <pre class="sb-output-plain">${cell.output.body}</pre>
+                <${CellOutput} output=${cell.output} onPage=${(page) => onOutputPage(cell.id, page)} />
               </div>
             `
           : null}
@@ -134,6 +142,7 @@ export function Cell({
               <div class="sb-cell-error ${cell.status}">
                 <strong class="sb-error-type">${cell.error.type}</strong>
                 <pre class="sb-error-message">${cell.error.message}</pre>
+                <${DiagnosticLinks} cellIds=${cell.error.cells} cells=${cells} onJump=${onJump} />
               </div>
             `
           : null}

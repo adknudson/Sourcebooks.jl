@@ -638,6 +638,45 @@
   overflow: auto;
 }
 
+.sb-output-html,
+.sb-output-table-scroll {
+  max-height: 22rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.sb-output-image,
+.sb-output-html img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.sb-output-table {
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 0.86rem;
+  text-align: left;
+}
+
+.sb-output-table th,
+.sb-output-table td {
+  padding: 0.2rem 0.55rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.sb-output-pages {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.sb-output-note {
+  font-size: 0.82rem;
+  margin: 0.35rem 0 0;
+}
+
 .sb-cell-error {
   padding: 0.6rem 0.85rem;
   border-bottom: 1px solid var(--line);
@@ -663,6 +702,15 @@
   font-size: 0.82rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.sb-diagnostic-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  list-style: none;
+  margin: 0.45rem 0 0;
+  padding: 0;
 }
 
 .sb-cell-toolbar {

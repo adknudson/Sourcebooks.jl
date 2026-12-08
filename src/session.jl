@@ -559,19 +559,21 @@ function validate_module_name(name::AbstractString; context="module name")
 end
 
 """
-    new_project(root; name, imports=String[])
+    new_project(root; name, imports=nothing)
 
-Create a new Sourcebooks package at `root` and open it. The project starts with
-one calculation sheet, `sheet1.jl`. `imports` holds the module-level `using`
-and `import` lines. The function writes `Project.toml` and `src/`, then returns
-the live `Session`. New metadata lists dependencies for imports that Julia can
-find in the caller's environment.
+Create a Sourcebooks package at `root` and return its live `Session`. The
+project starts with one calculation sheet, `sheet1.jl`.
 
-The function keeps existing `Project.toml` metadata if the name matches. It
-refuses to overwrite the project entry file or `sheet1.jl`. The module name
-cannot be `sheet1`, regardless of letter case.
+New packages import `Markdown` by default, so cells can use `md"..."`. Pass
+`imports` to choose the module's `using` and `import` lines. New metadata lists
+dependencies for imports that Julia can find in the caller's environment.
+
+When `Project.toml` already exists and its name matches, the function keeps the
+metadata and adds no default imports. A package named `Markdown` also gets no
+default import to avoid importing itself. The function does not overwrite the
+entry file or `sheet1.jl`. The module name cannot be `sheet1` in any letter case.
 """
-function new_project(root::AbstractString; name::AbstractString, imports=String[])
+function new_project(root::AbstractString; name::AbstractString, imports=nothing)
     project_name = validate_module_name(String(name))
 
     root = dirname(joinpath(abspath(root), "Project.toml"))
@@ -580,6 +582,11 @@ function new_project(root::AbstractString; name::AbstractString, imports=String[
         "Module name $(repr(project_name)) conflicts with the starter sheet $(repr(sheet.name)). Choose a different module name.",
     ))
 
+    project_toml = joinpath(root, "Project.toml")
+    has_metadata = isfile(project_toml)
+    if imports === nothing
+        imports = has_metadata || project_name == "Markdown" ? String[] : ["using Markdown"]
+    end
     import_lines = normalize_import_lines(imports)
     dependencies = Dict{String,String}()
     for line in import_lines
@@ -605,8 +612,7 @@ function new_project(root::AbstractString; name::AbstractString, imports=String[
     saved_source = topological_project_source(source, topology)
     files = project_file_contents(saved_source, root; commented=static_comment_ids(topology))
 
-    project_toml = joinpath(root, "Project.toml")
-    if isfile(project_toml)
+    if has_metadata
         get(TOML.parsefile(project_toml), "name", nothing) == project_name || throw(ArgumentError(
             "The name in $project_toml does not match $(repr(project_name)).",
         ))
