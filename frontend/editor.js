@@ -708,7 +708,7 @@ function EditorApp() {
       <${VariableExplorer}
         open=${explorerOpen}
         entries=${session.catalog ?? []}
-        activeSheet=${activeSheet}
+        activeSheet=${currentSheet}
         marks=${marks}
         tracedCell=${tracedCell}
         onJump=${handleJumpToCell}

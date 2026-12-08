@@ -529,6 +529,10 @@
   color: var(--muted);
 }
 
+.sb-explorer-filters select:disabled {
+  color: var(--muted);
+}
+
 .sb-explorer-filters label:last-child {
   grid-column: 1 / -1;
 }

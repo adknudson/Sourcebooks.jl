@@ -9,18 +9,20 @@ const layers = ["calculation", "summary"];
 /**
  * @typedef {{ name: string, cell: string, sheet: string, layer: string,
  *   status: string, value_type: string | null, preview: string | null }} CatalogEntry
- * @param {{ open: boolean, entries: CatalogEntry[], activeSheet: string | null,
+ * @param {{ open: boolean, entries: CatalogEntry[], activeSheet: { name: string, kind: "calculation" | "summary" } | null,
  *   marks: Map<string, import("../common/Dependencies.js").DependencyRole>, tracedCell: string | null,
  *   onJump: (id: string) => void, onTrace: (id: string | null) => void }} props
  */
 export function VariableExplorer({ open, entries, activeSheet, marks, tracedCell, onJump, onTrace }) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState("project");
-  const [layer, setLayer] = useState("all");
+  const [projectLayer, setProjectLayer] = useState("all");
   const [status, setStatus] = useState("all");
+  const thisSheet = scope === "sheet";
+  const layer = thisSheet ? (activeSheet?.kind ?? "all") : projectLayer;
   const search = query.trim().toLowerCase();
   const visible = entries.filter((entry) =>
-    (scope !== "sheet" || entry.sheet === activeSheet) &&
+    (!thisSheet || entry.sheet === activeSheet?.name) &&
     (layer === "all" || entry.layer === layer) &&
     (status === "all" || entry.status === "error" || entry.status === "blocked") &&
     entry.name.toLowerCase().includes(search)
@@ -40,7 +42,7 @@ export function VariableExplorer({ open, entries, activeSheet, marks, tracedCell
             </select>
           </label>
           <label>Layer
-            <select value=${layer} onChange=${(event) => setLayer(event.currentTarget.value)}>
+            <select value=${layer} disabled=${thisSheet} onChange=${(event) => setProjectLayer(event.currentTarget.value)}>
               <option value="all">All layers</option>
               <option value="calculation">Calculation</option>
               <option value="summary">Summary</option>
