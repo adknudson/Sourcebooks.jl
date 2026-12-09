@@ -1,6 +1,7 @@
 import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
+import { usePopoverPosition } from "../common/Popover.js";
 
 const html = htm.bind(h);
 
@@ -42,7 +43,8 @@ export function SheetTabs({
 
   const addRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const inputRef = useRef(/** @type {HTMLInputElement | null} */ (null));
-  const tabMenuRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const tabMenuRef = usePopoverPosition(tabMenuFor !== null, "end", tabMenuFor);
+  const addMenuRef = usePopoverPosition(addMenuOpen, "start");
   const renameInputRef = useRef(/** @type {HTMLInputElement | null} */ (null));
 
   useEffect(() => {
@@ -327,7 +329,7 @@ export function SheetTabs({
                 </button>
                 ${addMenuOpen
                   ? html`
-                      <div class="sb-popover-menu sb-add-sheet-menu" role="menu">
+                      <div class="sb-popover-menu sb-add-sheet-menu" ref=${addMenuRef} role="menu">
                         <button
                           type="button"
                           role="menuitem"
