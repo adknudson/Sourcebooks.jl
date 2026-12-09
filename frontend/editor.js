@@ -592,6 +592,7 @@ function EditorApp() {
 
   const beginSplitterDrag = useCallback((edge, event) => {
     event.preventDefault();
+    event.currentTarget.setPointerCapture?.(event.pointerId);
     const startX = event.clientX;
     const startY = event.clientY;
     const startSize = edgeSize(layoutRef.current, edge);
