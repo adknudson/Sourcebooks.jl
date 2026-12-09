@@ -13,6 +13,7 @@ import Base64
 import HTTP
 import JSON
 import Markdown
+import MIMEs
 import MsgPack
 import REPL
 import Tables

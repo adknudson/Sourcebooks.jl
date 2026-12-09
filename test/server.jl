@@ -59,6 +59,46 @@ end
     @test isfile(joinpath(frontend, "components", "ThemePicker.js"))
 end
 
+@testset "asset content types" begin
+    @test Sourcebooks.asset_content_type("app.js") == "text/javascript; charset=utf-8"
+    @test Sourcebooks.asset_content_type("app.css") == "text/css; charset=utf-8"
+    @test Sourcebooks.asset_content_type("index.html") == "text/html; charset=utf-8"
+    @test Sourcebooks.asset_content_type("theme.json") == "application/json; charset=utf-8"
+    @test Sourcebooks.asset_content_type("NOTICE.md") == "text/markdown; charset=utf-8"
+    @test Sourcebooks.asset_content_type("icon.png") == "image/png"
+    @test Sourcebooks.asset_content_type("icon.svg") == "image/svg+xml; charset=utf-8"
+    @test Sourcebooks.asset_content_type("font.woff") == "font/woff"
+    @test Sourcebooks.asset_content_type("font.woff2") == "font/woff2"
+    @test Sourcebooks.asset_content_type("app.wasm") == "application/wasm"
+    @test Sourcebooks.asset_content_type("app.map") == "application/json; charset=utf-8"
+    @test Sourcebooks.asset_content_type("app.bin") === nothing
+    @test Sourcebooks.asset_content_type("no-extension") === nothing
+end
+
+@testset "asset extension allowlist" begin
+    root = mktempdir()
+    write(joinpath(root, "index.html"), "ok")
+    write(joinpath(root, "asset.bin"), "binary")
+    state = Sourcebooks.start_server(;
+        options=Sourcebooks.SourcebooksOptions(host="127.0.0.1", port=0),
+        token=SERVER_TOKEN,
+        config_path=joinpath(mktempdir(), "config.toml"),
+        frontend_dir=root,
+    )
+    try
+        base = "http://127.0.0.1:$(state.port)"
+        response = server_get(base * "/assets/index.html")
+        @test response.status == 200
+        @test HTTP.header(response, "Content-Type") == "text/html; charset=utf-8"
+
+        response = server_get(base * "/assets/asset.bin")
+        @test response.status == 404
+        @test occursin("Asset type not supported", response_text(response))
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
 @testset "trailing semicolon output suppression" begin
     @test Sourcebooks.suppresses_output("x = 1;")
     @test Sourcebooks.suppresses_output("x = 1; # keep the binding")
@@ -573,6 +613,8 @@ end
                 ("theme-map.js", "text/javascript"),
                 ("theme-picker.css", "text/css"),
                 ("components/ThemePicker.js", "text/javascript"),
+                ("themes/NOTICE.md", "text/markdown"),
+                ("themes/dark_vs.json", "application/json"),
                 ("editor.css", "text/css"),
                 ("fonts/juliamono.css", "text/css"),
                 ("imports/CodemirrorPlutoSetup.js", "text/javascript"),
