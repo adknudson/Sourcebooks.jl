@@ -34,6 +34,7 @@ import {
   syntaxHighlighting,
   tags,
 } from "../imports/CodemirrorPlutoSetup.js";
+import { isDarkTheme, subscribeTheme } from "../theme.js";
 
 const html = htm.bind(h);
 
@@ -140,7 +141,6 @@ export function CellInput({
 
     const themeCompartment = themeCompartmentRef.current;
     const readOnlyCompartment = readOnlyCompartmentRef.current;
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
 
     const keyMapSubmit = (/** @type {EditorView} */ cm) => {
       autocomplete.closeCompletion(cm);
@@ -219,7 +219,7 @@ export function CellInput({
     ];
 
     const extensions = [
-      themeCompartment.of(EditorView.theme({}, { dark: media.matches })),
+      themeCompartment.of(EditorView.theme({}, { dark: isDarkTheme() })),
       readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
       Prec.highest(keymap.of(sourcebooksKeymap)),
       syntaxHighlighting(plutoJuliaHighlight),
@@ -272,15 +272,16 @@ export function CellInput({
       });
     }
 
-    const onSchemeChange = (/** @type {MediaQueryListEvent} */ event) => {
+    const unsubscribeTheme = subscribeTheme(() => {
       view.dispatch({
-        effects: themeCompartment.reconfigure(EditorView.theme({}, { dark: event.matches })),
+        effects: themeCompartment.reconfigure(
+          EditorView.theme({}, { dark: isDarkTheme() }),
+        ),
       });
-    };
-    media.addEventListener("change", onSchemeChange);
+    });
 
     return () => {
-      media.removeEventListener("change", onSchemeChange);
+      unsubscribeTheme();
       savedEditorStates.set(cellId, {
         code: view.state.doc.toString(),
         state: view.state,
