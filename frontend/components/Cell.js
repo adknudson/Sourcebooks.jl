@@ -7,6 +7,7 @@ import { DiagnosticLinks } from "./DiagnosticLinks.js";
 import { RunArea } from "./RunArea.js";
 import { dependencyLabels } from "../common/Dependencies.js";
 import { usePopoverPosition } from "../common/Popover.js";
+import { SUMMARY_WIDTHS, summaryTitle, summaryWidth } from "../common/Summary.js";
 
 const html = htm.bind(h);
 
@@ -35,6 +36,7 @@ const html = htm.bind(h);
  *   onFocusNeighbor: (cellId: string, delta: number, atEnd?: boolean) => void,
  *   onJump: (cellId: string) => void,
  *   onOutputPage: (cellId: string, page: number) => Promise<any>,
+ *   onSetWidth: (cellId: string, width: "full" | "half" | "third") => void,
  *   onDragStart: (cellId: string, event: DragEvent) => void,
  *   onDragEnd: () => void,
  * }} props
@@ -61,6 +63,7 @@ export function Cell({
   onFocusNeighbor,
   onJump,
   onOutputPage,
+  onSetWidth,
   onDragStart,
   onDragEnd,
 }) {
@@ -68,6 +71,9 @@ export function Cell({
   const menuRef = usePopoverPosition(menuOpen, "end", cell.id);
   const codeDiffers = localCode !== cell.code;
   const otherSheets = compatibleSheets.filter((sheet) => sheet.name !== cell.sheet);
+  const summary = cell.layer === "summary";
+  const width = summaryWidth(cell.metadata);
+  const title = summary ? summaryTitle(cell) : null;
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -94,9 +100,165 @@ export function Cell({
     cell.disabled ? "disabled" : "",
     codeDiffers ? "code-differs" : "",
     running ? "running" : "",
+    summary ? "summary-card" : "",
   ]
     .filter(Boolean)
     .join(" ");
+
+  const header = html`
+    <div class=${summary ? "sb-cell-toolbar sb-summary-header" : "sb-cell-toolbar"}>
+      <div class="sb-cell-meta">
+        ${summary
+          ? html`<h3 class="sb-summary-card-title" title=${title}>${title}</h3>`
+          : html`
+              ${dependency ? html`<span class="sb-trace-tag">${dependencyLabels[dependency]}</span>` : null}
+              ${cell.definitions?.length
+                ? html`<span class="sb-defs" title="Defined symbols">
+                    ${cell.definitions.join(", ")}
+                  </span>`
+                : null}
+              ${cell.disabled ? html`<span class="sb-pill-disabled">Disabled</span>` : null}
+              ${codeDiffers ? html`<span class="sb-pill-dirty">Unsaved edit</span>` : null}
+            `}
+        ${summary && dependency
+          ? html`<span class="sb-trace-tag">${dependencyLabels[dependency]}</span>`
+          : null}
+      </div>
+
+      <div class="sb-cell-actions" ref=${menuRef}>
+        <button
+          type="button"
+          class="sb-icon-btn"
+          title="Cell actions"
+          aria-label="Cell actions"
+          aria-expanded=${menuOpen}
+          onClick=${() => setMenuOpen((open) => !open)}
+        >
+          ⋯
+        </button>
+        ${menuOpen
+          ? html`
+              <div class="sb-popover-menu" ref=${menuRef} role="menu">
+                ${summary
+                  ? html`
+                      <div class="sb-menu-label">Card width</div>
+                      <div class="sb-width-control">
+                        ${SUMMARY_WIDTHS.map((value) => html`
+                          <button
+                            type="button"
+                            key=${value}
+                            role="menuitemradio"
+                            aria-checked=${width === value}
+                            onClick=${() => {
+                              setMenuOpen(false);
+                              onSetWidth(cell.id, value);
+                            }}
+                          >
+                            ${value === "full" ? "Full" : value === "half" ? "Half" : "Third"}
+                          </button>
+                        `)}
+                      </div>
+                      <div class="sb-menu-divider"></div>
+                    `
+                  : null}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick=${() => {
+                    setMenuOpen(false);
+                    onToggleFold(cell.id, !cell.folded);
+                  }}
+                >
+                  ${cell.folded ? "Show code" : "Hide code"}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick=${() => {
+                    setMenuOpen(false);
+                    onToggleDisabled(cell.id, !cell.disabled);
+                  }}
+                >
+                  ${cell.disabled ? "Enable cell" : "Disable cell"}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick=${() => {
+                    setMenuOpen(false);
+                    onMoveDelta(cell.id, -1);
+                  }}
+                >
+                  Move up
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick=${() => {
+                    setMenuOpen(false);
+                    onMoveDelta(cell.id, +1);
+                  }}
+                >
+                  Move down
+                </button>
+                ${otherSheets.length
+                  ? html`
+                      <div class="sb-menu-divider"></div>
+                      <div class="sb-menu-label">Move to sheet</div>
+                      ${otherSheets.map(
+                        (target) => html`
+                          <button
+                            type="button"
+                            role="menuitem"
+                            key=${target.name}
+                            onClick=${() => {
+                              setMenuOpen(false);
+                              onMoveSheet(cell.id, target.name);
+                            }}
+                          >
+                            ${target.name}
+                          </button>
+                        `,
+                      )}
+                    `
+                  : null}
+                <div class="sb-menu-divider"></div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="danger"
+                  onClick=${() => {
+                    setMenuOpen(false);
+                    onDelete(cell.id);
+                  }}
+                >
+                  Delete cell
+                </button>
+              </div>
+            `
+          : null}
+      </div>
+    </div>
+  `;
+
+  const footer = summary
+    ? html`
+        <div class="sb-summary-card-footer">
+          ${cell.definitions?.length
+            ? html`<span class="sb-defs" title="Defined symbols">${cell.definitions.join(", ")}</span>`
+            : null}
+          ${cell.disabled ? html`<span class="sb-pill-disabled">Disabled</span>` : null}
+          ${codeDiffers ? html`<span class="sb-pill-dirty">Unsaved edit</span>` : null}
+          <${RunArea}
+            runtimeNs=${cell.runtime_ns}
+            running=${running}
+            disabled=${cell.disabled}
+            codeDiffers=${codeDiffers}
+            onRun=${() => onRunCell(cell.id)}
+          />
+        </div>
+      `
+    : null;
 
   return html`
     <article class=${cardClasses} id=${`cell-${cell.id}`} data-cell-id=${cell.id} data-dependency=${dependency} tabIndex=${-1}>
@@ -132,7 +294,9 @@ export function Cell({
 
       <div class="sb-trafficlight" title=${`Cell status: ${cell.status}`}></div>
 
-      <div class="sb-cell-body">
+      <div class=${summary ? "sb-cell-body sb-summary-card" : "sb-cell-body"}>
+        ${summary ? header : null}
+
         ${cell.output
           ? html`
               <div class="sb-cell-output">
@@ -151,113 +315,7 @@ export function Cell({
             `
           : null}
 
-        <div class="sb-cell-toolbar">
-          <div class="sb-cell-meta">
-            ${cell.layer === "summary" ? html`<span class="sb-summary-pill">Summary</span>` : null}
-            ${dependency ? html`<span class="sb-trace-tag">${dependencyLabels[dependency]}</span>` : null}
-
-            ${cell.definitions?.length
-              ? html`<span class="sb-defs" title="Defined symbols">
-                  ${cell.definitions.join(", ")}
-                </span>`
-              : null}
-
-            ${cell.disabled ? html`<span class="sb-pill-disabled">Disabled</span>` : null}
-            ${codeDiffers ? html`<span class="sb-pill-dirty">Unsaved edit</span>` : null}
-          </div>
-
-          <div class="sb-cell-actions" ref=${menuRef}>
-            <button
-              type="button"
-              class="sb-icon-btn"
-              title="Cell actions"
-              aria-label="Cell actions"
-              aria-expanded=${menuOpen}
-              onClick=${() => setMenuOpen((open) => !open)}
-            >
-              ⋯
-            </button>
-            ${menuOpen
-              ? html`
-                  <div class="sb-popover-menu" ref=${menuRef} role="menu">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick=${() => {
-                        setMenuOpen(false);
-                        onToggleFold(cell.id, !cell.folded);
-                      }}
-                    >
-                      ${cell.folded ? "Show code" : "Hide code"}
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick=${() => {
-                        setMenuOpen(false);
-                        onToggleDisabled(cell.id, !cell.disabled);
-                      }}
-                    >
-                      ${cell.disabled ? "Enable cell" : "Disable cell"}
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick=${() => {
-                        setMenuOpen(false);
-                        onMoveDelta(cell.id, -1);
-                      }}
-                    >
-                      Move up
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick=${() => {
-                        setMenuOpen(false);
-                        onMoveDelta(cell.id, +1);
-                      }}
-                    >
-                      Move down
-                    </button>
-                    ${otherSheets.length
-                      ? html`
-                          <div class="sb-menu-divider"></div>
-                          <div class="sb-menu-label">Move to sheet</div>
-                          ${otherSheets.map(
-                            (target) => html`
-                              <button
-                                type="button"
-                                role="menuitem"
-                                key=${target.name}
-                                onClick=${() => {
-                                  setMenuOpen(false);
-                                  onMoveSheet(cell.id, target.name);
-                                }}
-                              >
-                                ${target.name}
-                              </button>
-                            `,
-                          )}
-                        `
-                      : null}
-                    <div class="sb-menu-divider"></div>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      class="danger"
-                      onClick=${() => {
-                        setMenuOpen(false);
-                        onDelete(cell.id);
-                      }}
-                    >
-                      Delete cell
-                    </button>
-                  </div>
-                `
-              : null}
-          </div>
-        </div>
+        ${summary ? null : header}
 
         ${cell.folded
           ? html`
@@ -286,15 +344,21 @@ export function Cell({
                   onMoveCell=${(delta) => onMoveDelta(cell.id, delta)}
                   onFold=${(nextFolded) => onToggleFold(cell.id, nextFolded)}
                 />
-                <${RunArea}
-                  runtimeNs=${cell.runtime_ns}
-                  running=${running}
-                  disabled=${cell.disabled}
-                  codeDiffers=${codeDiffers}
-                  onRun=${() => onRunCell(cell.id)}
-                />
+                ${summary
+                  ? null
+                  : html`
+                      <${RunArea}
+                        runtimeNs=${cell.runtime_ns}
+                        running=${running}
+                        disabled=${cell.disabled}
+                        codeDiffers=${codeDiffers}
+                        onRun=${() => onRunCell(cell.id)}
+                      />
+                    `}
               </div>
             `}
+
+        ${footer}
       </div>
 
       <button
