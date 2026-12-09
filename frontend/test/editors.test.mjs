@@ -139,17 +139,17 @@ test("closeSheetTabs closes every tab for one sheet", () => {
   }
 });
 
-test("renameSheetTabs updates every group and the active key", () => {
-  let editors = withSheets(["sheet1.jl", "sheet2.jl"]);
-  editors = openDocument(editors, "g1", sheetTab("sheet1.jl"));
+test("renameSheetTabs updates each group without activating a background tab", () => {
+  let editors = withSheets(["sheet2.jl", "sheet1.jl"]);
   editors = splitGroup(editors, "g1", "row");
+  editors = setActiveTab(editors, "g1", "sheet:sheet2.jl");
   const renamed = renameSheetTabs(editors, "sheet1.jl", "inputs.jl");
   for (const group of allGroups(renamed.root)) {
     assert.equal(group.tabs.some((tab) => tab.id === "sheet1.jl"), false);
-    if (group.tabs.some((tab) => tab.id === "inputs.jl")) {
-      if (group.active === "sheet:sheet1.jl") assert.fail("active key was not updated");
-    }
+    assert.equal(group.tabs.some((tab) => tab.id === "inputs.jl"), true);
   }
+  assert.equal(findGroup(renamed.root, "g1").active, "sheet:sheet2.jl");
+  assert.equal(findGroup(renamed.root, "g2").active, "sheet:inputs.jl");
 });
 
 test("renameSheetTabs merges a duplicate target tab", () => {
@@ -227,6 +227,20 @@ test("a malformed editor tree falls back to one group", () => {
     assert.equal(groupCount(editors), 1);
     assert.equal(activeGroupOf(editors).id, "g1");
   }
+});
+
+test("restoring a layout caps both group count and split depth", () => {
+  const group = (id) => ({ type: "group", id, tabs: [] });
+  const wide = normalizeEditors({
+    root: { type: "split", children: Array.from({ length: MAX_GROUPS + 1 }, (_, i) => group(`g${i + 1}`)) },
+  });
+  assert.equal(groupCount(wide), MAX_GROUPS);
+
+  let root = group("too-deep");
+  for (let depth = 0; depth < 3000; depth += 1) {
+    root = { type: "split", children: [root] };
+  }
+  assert.equal(activeGroupOf(normalizeEditors({ root })).id, "g1");
 });
 
 test("focusGroup ignores unknown groups", () => {

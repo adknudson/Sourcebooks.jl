@@ -95,11 +95,12 @@ function normalizeGroup(raw, usedIds) {
   return group;
 }
 
-function normalizeNode(raw, usedIds) {
+function normalizeNode(raw, usedIds, depth = 0) {
+  if (usedIds.size >= MAX_GROUPS || depth >= MAX_GROUPS) return null;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   if (raw.type === "split") {
     const children = (Array.isArray(raw.children) ? raw.children : [])
-      .map((child) => normalizeNode(child, usedIds))
+      .map((child) => normalizeNode(child, usedIds, depth + 1))
       .filter(Boolean);
     if (children.length === 0) return null;
     if (children.length === 1) return children[0];
@@ -269,23 +270,20 @@ export function closeSheetTabs(editors, name) {
 /** Update every tab that points at a renamed sheet. */
 export function renameSheetTabs(editors, oldName, newName) {
   const oldKey = tabKey(sheetTab(oldName));
+  const newKey = tabKey(sheetTab(newName));
   let next = editors;
   for (const group of allGroups(editors.root)) {
     if (!group.tabs.some((tab) => tabKey(tab) === oldKey)) continue;
     const seen = new Set();
     const tabs = [];
-    let active = group.active;
     for (const tab of group.tabs) {
       const replacement = tabKey(tab) === oldKey ? { ...tab, id: newName } : { ...tab };
       const key = tabKey(replacement);
-      if (seen.has(key)) {
-        if (active === oldKey) active = key;
-        continue;
-      }
+      if (seen.has(key)) continue;
       seen.add(key);
-      if (tabKey(tab) === oldKey) active = key;
       tabs.push(replacement);
     }
+    const active = group.active === oldKey ? newKey : group.active;
     next = {
       ...next,
       root: replaceNode(next.root, group.id, { ...group, tabs, active }),

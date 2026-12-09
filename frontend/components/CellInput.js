@@ -26,6 +26,7 @@ import {
   julia,
   keymap,
   lineNumbers,
+  merge,
   moveLineDown,
   moveLineUp,
   placeholder,
@@ -81,6 +82,7 @@ const plutoJuliaHighlight = HighlightStyle.define(
  *
  * @param {{
  *   cellId: string,
+ *   group?: string,
  *   localCode: string,
  *   readOnly?: boolean,
  *   focusAfterCreation?: boolean,
@@ -305,10 +307,15 @@ export function CellInput({
     if (!view) return;
     const current = view.state.doc.toString();
     if (current !== localCode) {
+      const changes = merge.diff(current, localCode, { scanLimit: 512 }).map((change) => ({
+        from: change.fromA,
+        to: change.toA,
+        insert: localCode.slice(change.fromB, change.toB),
+      }));
       syncingRef.current = true;
       try {
         view.dispatch({
-          changes: { from: 0, to: current.length, insert: localCode },
+          changes,
           annotations: Transaction.addToHistory.of(false),
         });
       } finally {

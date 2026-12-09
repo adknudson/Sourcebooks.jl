@@ -70,6 +70,10 @@ if (initialParams.has("token")) {
 
 const initialSessionId = initialParams.get("id") || "";
 
+function fileViewKey(groupId, path) {
+  return JSON.stringify([groupId, path]);
+}
+
 function formatActionError(err) {
   if (err && err.code === "sheet_cycle" && Array.isArray(err.sheets)) {
     const cyclePath =
@@ -116,7 +120,7 @@ function EditorApp() {
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 720px)").matches);
   const [narrowTool, setNarrowTool] = useState(/** @type {string | null} */ (null));
   const [toolDrag, setToolDrag] = useState(/** @type {{ toolId: string, startX: number, startY: number, x: number, y: number, active: boolean } | null} */ (null));
-  const [fileDocs, setFileDocs] = useState(/** @type {Record<string, any>} */ ({}));
+  const [fileDocs, setFileDocs] = useState(() => new Map());
   const [projectTree, setProjectTree] = useState(/** @type {any} */ (null));
   const [treeLoading, setTreeLoading] = useState(false);
   const [treeError, setTreeError] = useState("");
@@ -146,7 +150,8 @@ function EditorApp() {
   const layoutLoadedRef = useRef(false);
   const fileDocsRef = useRef(fileDocs);
   fileDocsRef.current = fileDocs;
-  const fileRequests = useRef(new Set());
+  const fileRequests = useRef(new Map());
+  const fileViewStates = useRef(new Map());
   const suppressStripClickRef = useRef(0);
   const viewWrapRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const viewMenuRef = usePopoverPosition(viewMenuOpen, "start");
@@ -184,24 +189,11 @@ function EditorApp() {
     if (!layoutLoadedRef.current || storedVersion > layoutVersionRef.current) {
       layoutLoadedRef.current = true;
       layoutVersionRef.current = storedVersion;
-      if (typeof nextSession.layout === "string" && nextSession.layout.length > 0) {
-        const parsed = parseLayout(nextSession.layout);
-        nextLayout = parsed.layout;
-        setLayoutWarning(parsed.warning);
-      } else {
-        nextLayout = defaultLayout();
-        setLayoutWarning("");
-      }
-
-      // Restored tabs for sheets that no longer exist close before the first
-      // paint. A layout with no tabs opens the first sheet.
-      const sheetNames = new Set(nextSession.sheet_order || []);
-      let editors = removeMissingSheets(nextLayout.editors, sheetNames);
-      if (allGroups(editors.root).every((group) => group.tabs.length === 0) && sheetNames.size > 0) {
-        const first = (nextSession.sheet_order || [])[0];
-        editors = openDocument(editors, editors.activeGroup, sheetTab(first));
-      }
-      nextLayout = { ...nextLayout, editors };
+      const sheetNames = nextSession.sheet_order || [];
+      const parsed = parseLayout(nextSession.layout, sheetNames[0]);
+      const editors = removeMissingSheets(parsed.layout.editors, sheetNames);
+      nextLayout = { ...parsed.layout, editors };
+      setLayoutWarning(parsed.warning);
     }
     if (nextLayout !== layoutRef.current) {
       applyLayout(nextLayout);
@@ -212,8 +204,8 @@ function EditorApp() {
     if (Number.isFinite(version) && version <= layoutVersionRef.current) return;
     layoutLoadedRef.current = true;
     layoutVersionRef.current = Number.isFinite(version) ? version : layoutVersionRef.current;
-    const parsed = parseLayout(text);
-    const sheetNames = new Set(sessionRef.current?.sheet_order || []);
+    const sheetNames = sessionRef.current?.sheet_order || [];
+    const parsed = parseLayout(text, sheetNames[0]);
     const editors = removeMissingSheets(parsed.layout.editors, sheetNames);
     applyLayout(editors === parsed.layout.editors ? parsed.layout : { ...parsed.layout, editors });
     setLayoutWarning(parsed.warning);
@@ -317,85 +309,38 @@ function EditorApp() {
     }
   }, [request]);
 
-  const loadFile = useCallback(async (path) => {
+  const loadFile = useCallback(async (path, { reload = false } = {}) => {
     if (!path || fileRequests.current.has(path)) return;
-    if (fileDocsRef.current[path]?.status === "ready") return;
-    fileRequests.current.add(path);
-    setFileDocs((prev) => ({
-      ...prev,
-      [path]: { ...(prev[path] || {}), status: "loading", loading: true },
-    }));
+    const previous = fileDocsRef.current.get(path);
+    if (previous && !reload) return;
+    const pending = Symbol(path);
+    fileRequests.current.set(path, pending);
+    const data = previous?.data;
+    setFileDocs((prev) => new Map(prev).set(path, { ...previous, loading: true, error: "" }));
+    let entry;
     try {
       const reply = await request("read_text_file", { path });
-      setFileDocs((prev) => ({
-        ...prev,
-        [path]: { status: "ready", data: reply, loading: false, stale: false },
-      }));
-    } catch (err) {
-      setFileDocs((prev) => ({
-        ...prev,
-        [path]: {
-          status: "error",
-          error: err?.message || "Could not read this file.",
-          loading: false,
-        },
-      }));
-    } finally {
-      fileRequests.current.delete(path);
-    }
-  }, [request]);
-
-  const reloadFile = useCallback(async (path) => {
-    setFileDocs((prev) => ({
-      ...prev,
-      [path]: { ...(prev[path] || {}), loading: true },
-    }));
-    try {
-      const reply = await request("read_text_file", { path });
-      const previous = fileDocsRef.current[path]?.data;
-      const changed = previous && (
-        previous.mtime !== reply.mtime ||
-        previous.size !== reply.size ||
-        previous.text !== reply.text
+      const changed = data && (
+        data.revision !== reply.revision ||
+        data.size !== reply.size ||
+        data.text !== reply.text ||
+        data.binary !== reply.binary ||
+        data.invalid_utf8 !== reply.invalid_utf8
       );
-      if (changed) {
-        setFileDocs((prev) => ({
-          ...prev,
-          [path]: {
-            ...(prev[path] || {}),
-            status: "ready",
-            loading: false,
-            stale: true,
-            pending: reply,
-          },
-        }));
-      } else {
-        setFileDocs((prev) => ({
-          ...prev,
-          [path]: { status: "ready", data: reply, loading: false, stale: false },
-        }));
-      }
+      entry = changed ? { data, pending: reply } : { data: reply };
     } catch (err) {
-      setFileDocs((prev) => ({
-        ...prev,
-        [path]: {
-          ...(prev[path] || {}),
-          status: "error",
-          error: err?.message || "Could not read this file.",
-          loading: false,
-        },
-      }));
+      entry = { data, error: err?.message || "Could not read this file." };
     }
+    if (fileRequests.current.get(path) !== pending) return;
+    fileRequests.current.delete(path);
+    setFileDocs((prev) => new Map(prev).set(path, entry));
   }, [request]);
 
   const acceptChangedFile = useCallback((path) => {
     setFileDocs((prev) => {
-      const entry = prev[path];
-      if (!entry?.pending) return prev;
-      return {
-        ...prev,
-        [path]: { status: "ready", data: entry.pending, loading: false, stale: false },
-      };
+      const entry = prev.get(path);
+      if (!entry?.pending || entry.loading) return prev;
+      return new Map(prev).set(path, { data: entry.pending });
     });
   }, []);
 
@@ -417,6 +362,7 @@ function EditorApp() {
     if (!cell) return;
     const editors = layoutRef.current.editors;
     const groupId = editors.activeGroup;
+    setNarrowTool(null);
     updateEditors((current) => openDocument(current, groupId, sheetTab(cell.sheet)));
     setFocusCell(null);
     setJumpTarget({ groupId, cellId });
@@ -436,18 +382,33 @@ function EditorApp() {
   const activeSheet = activeTab?.kind === "sheet" ? activeTab.id : null;
 
   useEffect(() => {
-    if (!session) return;
-    const paths = new Set();
-    for (const group of allGroups(editors.root)) {
+    if (!session?.id) return;
+    const groups = allGroups(editors.root);
+    const openPaths = new Set();
+    const openViews = new Set();
+    for (const group of groups) {
       for (const tab of group.tabs) {
-        if (tab.kind === "file") paths.add(tab.id);
+        if (tab.kind !== "file") continue;
+        openPaths.add(tab.id);
+        openViews.add(fileViewKey(group.id, tab.id));
       }
     }
-    for (const path of paths) {
-      const entry = fileDocsRef.current[path];
-      if (!entry) loadFile(path);
+    for (const path of fileRequests.current.keys()) {
+      if (!openPaths.has(path)) fileRequests.current.delete(path);
     }
-  }, [editors, session, loadFile]);
+    for (const key of fileViewStates.current.keys()) {
+      if (!openViews.has(key)) fileViewStates.current.delete(key);
+    }
+    setFileDocs((prev) => {
+      const entries = [...prev].filter(([path]) => openPaths.has(path));
+      return entries.length === prev.size ? prev : new Map(entries);
+    });
+    if (!connected) return;
+    for (const group of groups) {
+      const tab = activeTabOf(group);
+      if (tab?.kind === "file") loadFile(tab.id);
+    }
+  }, [editors, session?.id, connected, loadFile]);
 
   const currentSheet = useMemo(() => {
     if (!session || !activeSheet) return null;
@@ -730,15 +691,16 @@ function EditorApp() {
 
   const selectSheet = useCallback((name) => {
     setFocusCell(null);
+    setNarrowTool(null);
     const groupId = layoutRef.current.editors.activeGroup;
     updateEditors((current) => openDocument(current, groupId, sheetTab(name)));
   }, [updateEditors]);
 
   const openFile = useCallback((path) => {
+    setNarrowTool(null);
     const groupId = layoutRef.current.editors.activeGroup;
     updateEditors((current) => openDocument(current, groupId, { kind: "file", id: path }));
-    loadFile(path);
-  }, [loadFile, updateEditors]);
+  }, [updateEditors]);
 
   const openTabFromGroup = useCallback((groupId, key) => {
     updateEditors((current) => setActiveTab(focusGroup(current, groupId), groupId, key));
@@ -907,7 +869,8 @@ function EditorApp() {
     const onKeyDown = (/** @type {KeyboardEvent} */ event) => {
       if (event.ctrlKey && event.shiftKey && event.key === "F12") {
         event.preventDefault();
-        if (!narrow) updateLayout((current) => hideAllTools(current));
+        if (narrow) setNarrowTool(null);
+        else updateLayout((current) => hideAllTools(current));
         return;
       }
       if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
@@ -917,7 +880,8 @@ function EditorApp() {
           const group = groups[Number(groupMatch[1]) - 1];
           if (group) {
             event.preventDefault();
-            updateEditors((current) => focusGroup(current, group.id));
+            focusEditorGroup(group.id);
+            document.getElementById(`sb-editor-group-${group.id}`)?.focus({ preventScroll: true });
           }
         }
         return;
@@ -932,7 +896,7 @@ function EditorApp() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [narrow, toggleToolById, updateEditors, updateLayout]);
+  }, [narrow, focusEditorGroup, toggleToolById, updateLayout]);
 
   if (fatalError) {
     return html`
@@ -1146,8 +1110,10 @@ function EditorApp() {
       body = html`
         <${TextViewer}
           path=${tab.id}
-          entry=${fileDocs[tab.id]}
-          onReload=${() => reloadFile(tab.id)}
+          viewKey=${fileViewKey(group.id, tab.id)}
+          viewStates=${fileViewStates.current}
+          entry=${fileDocs.get(tab.id)}
+          onReload=${() => loadFile(tab.id, { reload: true })}
           onAcceptChanged=${() => acceptChangedFile(tab.id)}
           onClose=${() => closeTabFromGroup(group.id, tabKey(tab))}
         />
@@ -1286,15 +1252,18 @@ function EditorApp() {
     return html`
       <section
         class="sb-editor-group ${editors.activeGroup === group.id ? "active" : ""} ${tabDropTarget === group.id ? "drop-target" : ""}"
+        id=${`sb-editor-group-${group.id}`}
         data-group=${group.id}
+        tabIndex=${-1}
+        onFocusIn=${() => focusEditorGroup(group.id)}
         onMouseDown=${() => focusEditorGroup(group.id)}
         onDragOver=${(event) => {
           if (!draggedTab) return;
           event.preventDefault();
           setTabDropTarget(group.id);
         }}
-        onDragLeave=${() => {
-          if (tabDropTarget === group.id) setTabDropTarget(null);
+        onDragLeave=${(event) => {
+          if (tabDropTarget === group.id && !event.currentTarget.contains(event.relatedTarget)) setTabDropTarget(null);
         }}
         onDrop=${(event) => handleTabDrop(group.id, event)}
       >
@@ -1317,11 +1286,6 @@ function EditorApp() {
                     setDraggedTab(null);
                     setTabDropTarget(null);
                   }}
-                  onDragOver=${(event) => {
-                    if (!draggedTab) return;
-                    event.preventDefault();
-                  }}
-                  onDrop=${(event) => handleTabDrop(group.id, event)}
                 >
                   <button
                     type="button"

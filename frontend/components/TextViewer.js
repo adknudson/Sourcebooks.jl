@@ -5,8 +5,10 @@ import {
   Compartment,
   EditorState,
   EditorView,
+  StreamLanguage,
   css,
   defaultHighlightStyle,
+  drawSelection,
   html as htmlLanguage,
   javascript,
   julia,
@@ -22,20 +24,21 @@ import {
 import { isDarkTheme, subscribeTheme } from "../theme.js";
 
 const html = htm.bind(h);
+const tomlLanguage = StreamLanguage.define(toml);
 
 function languageForPath(path) {
   const extension = (path.split(".").pop() || "").toLowerCase();
-  if (extension === "jl") return julia;
-  if (extension === "toml") return toml;
-  if (extension === "md" || extension === "markdown") return markdown;
-  if (extension === "py") return python;
-  if (extension === "sql") return sql;
+  if (extension === "jl") return julia();
+  if (extension === "toml") return tomlLanguage;
+  if (extension === "md" || extension === "markdown") return markdown();
+  if (extension === "py") return python();
+  if (extension === "sql") return sql();
   if (extension === "js" || extension === "mjs" || extension === "cjs" || extension === "json" || extension === "ts") {
-    return javascript;
+    return javascript();
   }
-  if (extension === "css") return css;
-  if (extension === "html" || extension === "htm") return htmlLanguage;
-  return null;
+  if (extension === "css") return css();
+  if (extension === "html" || extension === "htm") return htmlLanguage();
+  return [];
 }
 
 /**
@@ -43,39 +46,52 @@ function languageForPath(path) {
  *
  * @param {{
  *   path: string,
- *   entry: { status?: string, data?: any, error?: string, loading?: boolean,
- *     stale?: boolean, pending?: any } | undefined,
+ *   viewKey: string,
+ *   viewStates: Map,
+ *   entry: { data?: any, error?: string, loading?: boolean, pending?: any } | undefined,
  *   onReload: () => void,
  *   onAcceptChanged: () => void,
  *   onClose: () => void,
  * }} props
  */
-export function TextViewer({ path, entry, onReload, onAcceptChanged, onClose }) {
+export function TextViewer({ path, viewKey, viewStates, entry, onReload, onAcceptChanged, onClose }) {
   const hostRef = useRef(/** @type {HTMLDivElement | null} */ (null));
-  const viewRef = useRef(/** @type {EditorView | null} */ (null));
   const data = entry?.data;
+  const hasData = Boolean(data);
+  const binary = Boolean(data?.binary);
+  const showEditor = hasData && !binary;
   const text = typeof data?.text === "string" ? data.text : "";
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host || !data || data.binary) return;
-    const language = languageForPath(path);
+    if (!host || !showEditor) return;
     const themeCompartment = new Compartment();
+    const previous = viewStates.get(viewKey);
+    const saved = previous?.text === text ? previous : null;
+    const viewState = { text, selection: saved?.selection, scroll: saved?.scroll };
     const extensions = [
       lineNumbers(),
       EditorView.editable.of(false),
+      EditorView.contentAttributes.of({ tabindex: "0", "aria-label": path }),
       EditorState.readOnly.of(true),
+      drawSelection(),
       EditorView.lineWrapping,
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       keymap.of(searchKeymap),
       themeCompartment.of(EditorView.theme({}, { dark: isDarkTheme() })),
+      languageForPath(path),
+      EditorView.updateListener.of((update) => {
+        if (update.selectionSet) viewState.selection = update.state.selection;
+      }),
     ];
-    if (language) extensions.push(language());
     const view = new EditorView({
-      state: EditorState.create({ doc: text, extensions }),
+      state: EditorState.create({ doc: text, selection: viewState.selection, extensions }),
       parent: host,
+      scrollTo: viewState.scroll,
     });
-    viewRef.current = view;
+    viewStates.set(viewKey, viewState);
+    const onScroll = () => { viewState.scroll = view.scrollSnapshot(); };
+    view.scrollDOM.addEventListener("scroll", onScroll);
     const unsubscribe = subscribeTheme(() => {
       view.dispatch({
         effects: themeCompartment.reconfigure(EditorView.theme({}, { dark: isDarkTheme() })),
@@ -83,14 +99,10 @@ export function TextViewer({ path, entry, onReload, onAcceptChanged, onClose }) 
     });
     return () => {
       unsubscribe();
+      view.scrollDOM.removeEventListener("scroll", onScroll);
       view.destroy();
-      viewRef.current = null;
     };
-  }, [path, text, data?.binary]);
-
-  const status = entry?.status;
-  const binary = Boolean(data?.binary);
-  const showEditor = Boolean(data) && !binary && status !== "error";
+  }, [path, viewKey, viewStates, showEditor, text]);
 
   return html`
     <div class="sb-text-view">
@@ -110,21 +122,21 @@ export function TextViewer({ path, entry, onReload, onAcceptChanged, onClose }) 
         >Close</button>
       </div>
 
-      ${status === "error"
+      ${entry?.error
         ? html`
             <div class="sb-text-notice error">
               <strong>Could not read this file.</strong>
-              <p>${entry?.error || "Unknown error."}</p>
+              <p>${entry.error}</p>
             </div>
           `
         : null}
 
-      ${entry?.stale
+      ${entry?.pending
         ? html`
             <div class="sb-text-notice notice">
               <strong>This file changed on disk.</strong>
               <p>The open copy is unchanged.</p>
-              <button type="button" onClick=${() => onAcceptChanged()}>Load changed version</button>
+              <button type="button" disabled=${entry.loading} onClick=${() => onAcceptChanged()}>Load changed version</button>
             </div>
           `
         : null}
@@ -156,7 +168,7 @@ export function TextViewer({ path, entry, onReload, onAcceptChanged, onClose }) 
           `
         : null}
 
-      ${status === "loading" || (!entry && status !== "error")
+      ${!hasData && !entry?.error
         ? html`<p class="muted sb-text-loading">Loading file…</p>`
         : null}
 

@@ -201,9 +201,16 @@ test("version 2 restores the editor tree beside the tool areas", () => {
   assert.deepEqual(parsed.layout.toolAreas.left[0].tools, ["explorer"]);
 });
 
-test("a version 1 layout upgrades to one editor group", () => {
-  const parsed = parseLayout(JSON.stringify({ version: 1, toolAreas: {} }));
+test("a version 1 layout upgrades to one editor group with the first sheet open", () => {
+  const parsed = parseLayout(JSON.stringify({ version: 1, toolAreas: {} }), "inputs.jl");
   assert.equal(parsed.layout.version, 2);
   assert.equal(parsed.layout.editors.root.type, "group");
-  assert.deepEqual(parsed.layout.editors.root.tabs, []);
+  assert.deepEqual(parsed.layout.editors.root.tabs, [{ kind: "sheet", id: "inputs.jl" }]);
+});
+
+test("a new layout opens the first sheet but a saved empty group stays empty", () => {
+  const initial = parseLayout(null, "inputs.jl");
+  assert.equal(initial.layout.editors.root.active, "sheet:inputs.jl");
+  const stored = parseLayout(serializeLayout(defaultLayout()), "inputs.jl");
+  assert.deepEqual(stored.layout.editors.root.tabs, []);
 });

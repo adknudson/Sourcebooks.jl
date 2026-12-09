@@ -5,8 +5,7 @@ import htm from "htm";
 const html = htm.bind(h);
 
 function sheetNameForPath(path, sheetNames) {
-  const name = path.split("/").pop() || path;
-  return path.startsWith("src/") && sheetNames.includes(name) ? name : null;
+  return sheetNames.find((name) => path === `src/${name}`) ?? null;
 }
 
 function fileIcon(path) {
@@ -22,22 +21,27 @@ function TreeNode({ node, depth, expanded, onToggle, selected, onSelect, onOpenF
   const sheetName = isDir ? null : sheetNameForPath(node.path, sheetNames);
   const open = expanded.has(node.path);
   const indent = `${0.35 + depth * 0.85}rem`;
+  const openDocument = () => {
+    if (sheetName) onOpenSheet(sheetName);
+    else onOpenFile(node.path);
+  };
   return html`
     <li class="sb-tree-node">
       <button
         type="button"
         class="sb-tree-row ${selected === node.path ? "selected" : ""} ${sheetName ? "sheet" : ""}"
         style=${`padding-left: ${indent};`}
-        title=${isDir ? node.path : node.path}
+        title=${node.path}
         aria-expanded=${isDir ? open : undefined}
         onClick=${() => {
           onSelect(node.path);
           if (isDir) onToggle(node.path);
         }}
-        onDblClick=${() => {
-          if (isDir) return;
-          if (sheetName) onOpenSheet(sheetName);
-          else onOpenFile(node.path);
+        onDblClick=${isDir ? undefined : openDocument}
+        onKeyDown=${(event) => {
+          if (isDir || event.key !== "Enter") return;
+          event.preventDefault();
+          openDocument();
         }}
       >
         <span class="sb-tree-icon" aria-hidden="true">
@@ -168,7 +172,7 @@ export function ProjectTree({
         />
         <button type="submit" disabled=${!pathDraft.trim()}>Open</button>
       </form>
-      <p class="hint">Double-click a file to open it. Sheet files open as sheets.</p>
+      <p class="hint">Double-click a file or press Enter to open it.</p>
     </div>
   `;
 }
