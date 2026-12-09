@@ -248,6 +248,24 @@ function api_home(state::ServerState)
     return msgpack_response(200, home_payload(state))
 end
 
+function api_clear_recent(state::ServerState)
+    lock(state.load_lock) do
+        clear_recent!(config_path=state.config_path)
+    end
+    broadcast_home!(state)
+    return msgpack_response(200, Dict("home" => home_payload(state)))
+end
+
+function api_forget_recent(state::ServerState, req::HTTP.Request)
+    payload = read_msgpack_body(req)
+    root = required_string(payload, "root")
+    lock(state.load_lock) do
+        forget_recent!(root; config_path=state.config_path)
+    end
+    broadcast_home!(state)
+    return msgpack_response(200, Dict("home" => home_payload(state)))
+end
+
 function api_theme(state::ServerState)
     return msgpack_response(200, theme_payload(state))
 end
@@ -351,6 +369,8 @@ function http_router(state::ServerState)
         return serve_asset(state, chopprefix(path, "/assets/"))
     end)
     HTTP.register!(router, "GET", "/api/home", _ -> api_home(state))
+    HTTP.register!(router, "POST", "/api/recent/clear", _ -> api_clear_recent(state))
+    HTTP.register!(router, "POST", "/api/recent/forget", req -> api_forget_recent(state, req))
     HTTP.register!(router, "GET", "/api/theme", _ -> api_theme(state))
     HTTP.register!(router, "POST", "/api/theme", req -> api_set_theme(state, req))
     HTTP.register!(router, "POST", "/api/theme/import", req -> api_import_theme(state, req))

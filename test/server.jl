@@ -176,6 +176,22 @@ end
     @test length(recent) == 1
     @test !endswith(recent[1].root, "/")
 
+    Sourcebooks.record_recent!(second_root; config_path=config)
+    remaining = Sourcebooks.forget_recent!(first_root; config_path=config)
+    @test [entry.name for entry in remaining] == ["SecondBook"]
+    @test [entry.name for entry in Sourcebooks.read_recent(config)] == ["SecondBook"]
+    @test length(Sourcebooks.forget_recent!(joinpath(root, "Missing"); config_path=config)) == 1
+
+    data = TOML.parsefile(config)
+    data["host"] = "127.0.0.1"
+    Sourcebooks.write_config_data(data, config)
+    @test isempty(Sourcebooks.clear_recent!(config_path=config))
+    cleared = TOML.parsefile(config)
+    @test cleared["host"] == "127.0.0.1"
+    @test isempty(cleared["recent"])
+    @test isempty(Sourcebooks.clear_recent!(config_path=config))
+    @test isempty(Sourcebooks.read_recent(config))
+
     write(config, "[[recent]]\nroot = \"$(escape_string(first_root))\"\nname = 123\nlast_opened = 456\n")
     recent = Sourcebooks.read_recent(config)
     @test length(recent) == 1
@@ -669,6 +685,43 @@ end
             response = server_post(base * "/api/open", SERVER_TOKEN, Dict("path" => root * "/"))
             @test String(response_msgpack(response)["session"]["id"]) == id
             @test length(Sourcebooks.read_recent(config)) == 1
+
+            # Forget one entry, then clear the list. The live session stays.
+            seed_root = mktempdir()
+            write(joinpath(seed_root, "Project.toml"), "name = \"SeedBook\"\n")
+            Sourcebooks.record_recent!(seed_root; config_path=config)
+            @test [entry["name"] for entry in response_msgpack(server_get(base * "/api/home"))["recent"]] ==
+                ["SeedBook", "ReactiveProject"]
+
+            forgot = server_post(base * "/api/recent/forget", SERVER_TOKEN, Dict("root" => seed_root))
+            @test forgot.status == 200
+            forgot_home = response_msgpack(forgot)["home"]
+            @test [entry["name"] for entry in forgot_home["recent"]] == ["ReactiveProject"]
+            @test length(forgot_home["sessions"]) == 1
+            @test [entry.name for entry in Sourcebooks.read_recent(config)] == ["ReactiveProject"]
+
+            @test server_post(base * "/api/recent/forget", SERVER_TOKEN, Dict{String,Any}()).status == 400
+
+            cleared = server_post(base * "/api/recent/clear", SERVER_TOKEN)
+            @test cleared.status == 200
+            cleared_home = response_msgpack(cleared)["home"]
+            @test isempty(cleared_home["recent"])
+            @test length(cleared_home["sessions"]) == 1
+            @test isempty(Sourcebooks.read_recent(config))
+            @test TOML.parsefile(config) isa AbstractDict
+            @test isempty(response_msgpack(server_post(base * "/api/recent/clear", SERVER_TOKEN))["home"]["recent"])
+
+            ws_url = "ws://127.0.0.1:$(state.port)/ws"
+            HTTP.WebSockets.open(ws_url; headers=["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]) do ws
+                hello = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+                @test hello["type"] == "hello"
+                response = server_post(base * "/api/recent/clear", SERVER_TOKEN)
+                @test response.status == 200
+                pushed = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+                @test pushed["type"] == "home"
+                @test isempty(pushed["home"]["recent"])
+                @test length(pushed["home"]["sessions"]) == 1
+            end
 
             response = server_post(base * "/api/sessions/$id/close", SERVER_TOKEN)
             @test response.status == 200

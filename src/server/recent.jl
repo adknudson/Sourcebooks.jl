@@ -204,6 +204,34 @@ function write_recent(recent::Vector{RecentProject}, config_path::AbstractString
 end
 
 """
+    clear_recent!(; config_path=default_config_path())
+
+Replace the recent projects list with an empty list. Other config keys stay.
+"""
+function clear_recent!(; config_path::AbstractString=default_config_path())
+    write_recent(RecentProject[], config_path)
+    return RecentProject[]
+end
+
+"""
+    forget_recent!(root; config_path=default_config_path())
+
+Remove one project from the recent list. A missing entry leaves the list
+unchanged, so a repeated forget request succeeds.
+"""
+function forget_recent!(root::AbstractString;
+    config_path::AbstractString=default_config_path(),
+)
+    path = canonical_path(root)
+    recent = RecentProject[
+        entry for entry in read_recent(config_path)
+        if !same_path(entry.root, path)
+    ]
+    write_recent(recent, config_path)
+    return recent
+end
+
+"""
     project_name(root)
 
 Read the package name from `Project.toml`. Fall back to the directory name.
