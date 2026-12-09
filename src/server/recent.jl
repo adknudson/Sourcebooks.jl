@@ -173,20 +173,10 @@ function read_config_data(config_path::AbstractString)
     return data isa AbstractDict ? Dict{String,Any}(data) : Dict{String,Any}()
 end
 
-function write_config_data(data::AbstractDict, config_path::AbstractString)
+function write_config_data(data::AbstractDict, config_path::AbstractString; accompanying_files=())
     isdir(config_path) && throw(ArgumentError("The config path is a directory: $config_path."))
-    mkpath(dirname(config_path))
     text = sprint(io -> TOML.print(io, data; sorted=true))
-    temp = "$(config_path).$(uuid4()).tmp"
-    try
-        open(temp, "w") do io
-            write(io, text)
-        end
-        Base.rename(temp, config_path)
-    catch
-        rm(temp; force=true)
-        rethrow()
-    end
+    replace_files((accompanying_files..., config_path => text))
     return data
 end
 

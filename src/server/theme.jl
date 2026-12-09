@@ -227,11 +227,10 @@ function theme_token_colors(document::AbstractDict)
     return tokens
 end
 
-function merge_theme_documents(parent, child::AbstractDict)
+function merge_theme_documents(parent, child::AbstractDict; fallback_type=nothing)
     colors = Dict{String,Any}()
     tokens = Any[]
     name = ""
-    fallback_type = nothing
     if parent !== nothing
         merge!(colors, parent["colors"])
         append!(tokens, parent["tokenColors"])
@@ -271,7 +270,8 @@ end
 function resolve_theme_include(
     include::AbstractString,
     base_dir::AbstractString,
-    roots,
+    roots;
+    replacement=nothing,
 )
     item = String(include)
     candidates = isabspath(item) ? [item] : [joinpath(base_dir, item)]
@@ -279,7 +279,8 @@ function resolve_theme_include(
         push!(candidates, joinpath(roots[2], item))
     end
     for candidate in candidates
-        isfile(candidate) || continue
+        pending = replacement !== nothing && canonical_theme_path(candidate) == first(replacement)
+        (pending || isfile(candidate)) || continue
         theme_path_allowed(candidate, roots) ||
             throw(ArgumentError("Theme include is outside the theme directories."))
         return candidate
@@ -291,15 +292,21 @@ function load_theme_file(
     path::AbstractString,
     roots,
     seen::Set{String},
-    fallback_type,
+    fallback_type;
+    replacement=nothing,
 )
     resolved = canonical_theme_path(path)
     theme_path_allowed(resolved, roots) ||
         throw(ArgumentError("Theme path is outside the theme directories."))
-    isfile(resolved) || throw(ArgumentError("Theme file not found: $(basename(resolved))."))
     resolved in seen && throw(ArgumentError("Theme include cycle at $(basename(resolved))."))
 
-    document = parse_theme_document(read(resolved, String))
+    text = if replacement !== nothing && resolved == first(replacement)
+        last(replacement)
+    else
+        isfile(resolved) || throw(ArgumentError("Theme file not found: $(basename(resolved))."))
+        read(resolved, String)
+    end
+    document = parse_theme_document(text)
     parent = nothing
     include = get(document, "include", nothing)
     if include !== nothing
@@ -313,14 +320,14 @@ function load_theme_file(
         for item in includes
             item isa AbstractString ||
                 throw(ArgumentError("The theme include must be a path or a list of paths."))
-            parent_path = resolve_theme_include(item, dirname(resolved), roots)
+            parent_path = resolve_theme_include(item, dirname(resolved), roots; replacement)
             branch_seen = copy(seen)
             push!(branch_seen, resolved)
-            loaded = load_theme_file(parent_path, roots, branch_seen, fallback_type)
+            loaded = load_theme_file(parent_path, roots, branch_seen, fallback_type; replacement)
             parent = parent === nothing ? loaded : merge_theme_documents(parent, loaded)
         end
     end
-    return merge_theme_documents(parent, document)
+    return merge_theme_documents(parent, document; fallback_type)
 end
 
 function load_builtin_theme(
@@ -401,10 +408,21 @@ function theme_payload(state::ServerState)
     )
 end
 
-function write_theme_selection(config_path::AbstractString, theme::AbstractString)
-    data = read_config_data(config_path)
-    data["theme"] = String(theme)
-    write_config_data(data, config_path)
+function persist_theme!(state::ServerState, value::String; accompanying_files=())
+    data = read_config_data(state.config_path)
+    data["theme"] = value
+    write_config_data(data, state.config_path; accompanying_files)
+    lock(state.lock) do
+        options = state.options
+        state.options = SourcebooksOptions(;
+            host=options.host,
+            port=options.port,
+            port_hint=options.port_hint,
+            launch_browser=options.launch_browser,
+            recent_limit=options.recent_limit,
+            theme=value,
+        )
+    end
     return nothing
 end
 
@@ -418,20 +436,12 @@ function set_theme!(state::ServerState, selection::AbstractString)
     value = String(selection)
     valid_theme_selection(value) ||
         throw(ArgumentError("Unknown theme $(repr(value))."))
-    if value != THEME_SYSTEM && !haskey(BUILTIN_THEMES, value)
-        load_custom_theme(state, value)
-    end
-    write_theme_selection(state.config_path, value)
-    options = state.options
-    lock(state.lock) do
-        state.options = SourcebooksOptions(;
-            host=options.host,
-            port=options.port,
-            port_hint=options.port_hint,
-            launch_browser=options.launch_browser,
-            recent_limit=options.recent_limit,
-            theme=value,
-        )
+    # Recent project updates use the same lock because both actions write config.toml.
+    lock(state.load_lock) do
+        if value != THEME_SYSTEM && !haskey(BUILTIN_THEMES, value)
+            load_custom_theme(state, value)
+        end
+        persist_theme!(state, value)
     end
     return nothing
 end
@@ -450,17 +460,14 @@ function import_theme!(
     filename = String(name)
     (endswith(filename, ".json") && basename(filename) == filename && filename != ".json") ||
         throw(ArgumentError("The theme name must be a .json file name."))
-    dir = themes_dir(state)
-    mkpath(dir)
-    temp = joinpath(dir, ".$(uuid4()).tmp")
-    write(temp, String(content))
-    try
-        load_theme_file(temp, theme_roots(state), Set{String}(), "light")
-    catch
-        rm(temp; force=true)
-        rethrow()
+    lock(state.load_lock) do
+        target = joinpath(themes_dir(state), filename)
+        (islink(target) || (ispath(target) && !isfile(target))) &&
+            throw(ArgumentError("Cannot replace the theme file at $target."))
+        # Resolve includes against the destination so a replacement cannot inherit from itself.
+        replacement = canonical_theme_path(target) => String(content)
+        load_theme_file(target, theme_roots(state), Set{String}(), "light"; replacement)
+        persist_theme!(state, filename; accompanying_files=(replacement,))
     end
-    mv(temp, joinpath(dir, filename); force=true)
-    set_theme!(state, filename)
     return nothing
 end

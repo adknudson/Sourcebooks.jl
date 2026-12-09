@@ -629,7 +629,7 @@ function validate_write_paths(paths, root)
     end
 end
 
-function replace_project_files(changes)
+function replace_files(changes)
     staged = Tuple{String,String,Bool,Bool}[]
     published = 0
     retained = Set{String}()
@@ -706,7 +706,7 @@ function write_project_files(source::ProjectSource, root::AbstractString=source.
             end
         end
         validate_write_paths(first.(changes), target)
-        replace_project_files(changes)
+        replace_files(changes)
     end
     return target
 end

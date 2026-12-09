@@ -462,6 +462,31 @@ end
         still_custom = response_msgpack(server_get("$base/api/theme"))
         @test still_custom["mode"] == "custom.json"
 
+        write(joinpath(themes, "inherits-custom.json"), """{"include":"./custom.json"}""")
+        for parent in ("custom.json", "inherits-custom.json")
+            rejected = server_post(base * "/api/theme/import", SERVER_TOKEN, Dict(
+                "name" => "custom.json", "content" => """{"include":"./$parent"}""",
+            ))
+            @test rejected.status == 400
+            @test read(joinpath(themes, "custom.json"), String) == custom_text
+            @test response_msgpack(server_get("$base/api/theme"))["theme"] == imported["theme"]
+        end
+
+        config_text = read(config, String)
+        rm(config)
+        mkdir(config)
+        try
+            rejected = server_post(base * "/api/theme/import", SERVER_TOKEN, Dict(
+                "name" => "custom.json", "content" => """{"name":"Replacement","type":"light"}""",
+            ))
+            @test rejected.status == 400
+            @test read(joinpath(themes, "custom.json"), String) == custom_text
+            @test response_msgpack(server_get("$base/api/theme"))["theme"] == imported["theme"]
+        finally
+            rm(config)
+            write(config, config_text)
+        end
+
         write(joinpath(themes, "parent.json"), """
         {
           "name": "Parent",
