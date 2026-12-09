@@ -230,6 +230,8 @@ function serve_print_page(
         end
         summary_sheets = filter(sheet -> sheet.kind === :summary, all_sheets)
         isempty(summary_sheets) && return text_response(400, "This project has no summary sheets to print.")
+        running.has_unsaved_changes &&
+            return text_response(409, "Save the project before printing. The last save failed.")
 
         return Dict(
             "name" => session.project.name,

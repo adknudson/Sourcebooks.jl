@@ -308,7 +308,9 @@ function mutate_session!(f::Function, state::ServerState, id::UUID;
 
     snapshot, extra = lock(running.lock) do
         extra_value = f(running.session)
+        running.has_unsaved_changes = true
         save_project(running.session)
+        running.has_unsaved_changes = false
         running.last_saved = timestamp()
         return session_state_payload_unlocked(id, running), extra_value
     end

@@ -8,11 +8,12 @@ mutable struct RunningSession
     const session::Session
     const opened_at::String
     last_saved::String
+    has_unsaved_changes::Bool
     const lock::ReentrantLock
 end
 
 RunningSession(session::Session, opened_at::String) =
-    RunningSession(session, opened_at, opened_at, ReentrantLock())
+    RunningSession(session, opened_at, opened_at, false, ReentrantLock())
 
 """
     ClientConnection

@@ -1149,6 +1149,30 @@ end
             after = response_msgpack(server_get("$base/api/sessions/$print_id"))
             @test after["last_saved"] == before["last_saved"]
             @test after["stats"] == before["stats"]
+
+            sheet_path = joinpath(print_root, "src", "summary.jl")
+            backup = sheet_path * ".saved"
+            ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$print_id"
+            HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+                ws_receive_until(ws, msg -> msg["type"] == "session")
+                update = Dict("cell_id" => string(report_cell_id), "code" => "squares = 81")
+                mv(sheet_path, backup)
+                mkdir(sheet_path)
+                try
+                    failed = ws_send_action(ws, "update_cell", update)
+                    @test failed["type"] == "error"
+                    @test value(running.session, :squares) == 81
+
+                    blocked_print = server_get("$base/print/$print_id?sheet=summary.jl")
+                    @test blocked_print.status == 409
+                    @test occursin("Save the project before printing", response_text(blocked_print))
+                finally
+                    rm(sheet_path)
+                    mv(backup, sheet_path)
+                end
+                @test ws_send_action(ws, "update_cell", update)["type"] == "ack"
+                @test server_get("$base/print/$print_id?sheet=summary.jl").status == 200
+            end
         end
 
         @testset "websocket subscribe, cell edits, auto-save, sheets, and imports" begin
