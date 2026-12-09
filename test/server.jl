@@ -827,6 +827,7 @@ end
 
             root = joinpath(parent, "NewBook")
             source = joinpath(root, "src")
+            @test isfile(joinpath(root, ".gitignore"))
             @test isfile(joinpath(source, "NewBook.jl"))
             sheet = Sourcebooks.read_sheet_file(joinpath(source, "sheet1.jl"))
             @test sheet.kind === :calculation
