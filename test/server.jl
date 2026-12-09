@@ -775,6 +775,7 @@ end
             @test weight_cell["status"] == "ok"
             @test weight_cell["folded"] === false
             @test weight_cell["disabled"] === false
+            @test weight_cell["metadata"] == Dict{String,Any}()
             @test weight_cell["output"]["mime"] == "text/plain"
             @test weight_cell["output"]["body"] == "1"
             @test weight_cell["runtime_ns"] isa Integer
@@ -832,6 +833,7 @@ end
                 @test added["type"] == "ack"
                 new_id = String(added["cell_id"])
                 @test added["session"]["cells"][new_id]["layer"] == "calculation"
+                @test added["session"]["cells"][new_id]["folded"] === false
                 @test added["session"]["cells"][new_id]["output"]["body"] == "44"
                 calc_sheet = only(filter(s -> s["name"] == "calculations.jl", added["session"]["sheets"]))
                 @test first(calc_sheet["display_order"]) == new_id
@@ -863,6 +865,40 @@ end
                 ))
                 @test bad_layer["type"] == "error"
                 @test bad_layer["code"] == "invalid_argument"
+
+                # Summary card metadata applies without running cells and reaches the file.
+                headline_id = "30000000-0000-4000-8000-000000000002"
+                meta = ws_send_action(ws, "update_cell", Dict(
+                    "cell_id" => headline_id,
+                    "metadata" => Dict("width" => "half", "title" => "Branch totals"),
+                ))
+                @test meta["type"] == "ack"
+                @test meta["session"]["cells"][headline_id]["metadata"] ==
+                      Dict("width" => "half", "title" => "Branch totals")
+                @test meta["session"]["stats"]["cells_evaluated"] == 0
+                summary_text = read(joinpath(root, "src", "summary.jl"), String)
+                @test occursin("width = \"half\"", summary_text)
+                @test occursin("title = \"Branch totals\"", summary_text)
+
+                bad_width = ws_send_action(ws, "update_cell", Dict(
+                    "cell_id" => headline_id,
+                    "metadata" => Dict("width" => "wide"),
+                ))
+                @test bad_width["type"] == "error"
+                @test bad_width["code"] == "invalid_argument"
+                @test occursin("width", bad_width["message"])
+
+                bad_title = ws_send_action(ws, "update_cell", Dict(
+                    "cell_id" => headline_id,
+                    "metadata" => Dict("title" => 1),
+                ))
+                @test bad_title["type"] == "error"
+                @test bad_title["code"] == "invalid_argument"
+                @test occursin("title", bad_title["message"])
+
+                reopened_meta = open_project(root)
+                @test Sourcebooks.get_cell(reopened_meta, UUID(headline_id)).metadata ==
+                      Dict("width" => "half", "title" => "Branch totals")
 
                 # Folding runs no code and persists in the cell order footer.
                 folded = ws_send_action(ws, "set_folded", Dict("cell_id" => new_id, "folded" => true))
@@ -921,6 +957,7 @@ end
                 sum_cell = ws_send_action(ws, "add_cell", Dict("sheet" => "report.jl", "code" => "report_total = total"))
                 @test sum_cell["type"] == "ack"
                 @test sum_cell["session"]["cells"][String(sum_cell["cell_id"])]["layer"] == "summary"
+                @test sum_cell["session"]["cells"][String(sum_cell["cell_id"])]["folded"] === true
 
                 bad_sum = ws_send_action(ws, "add_cell", Dict("sheet" => "report.jl", "code" => "k = 1", "layer" => "calculation"))
                 @test bad_sum["type"] == "error"

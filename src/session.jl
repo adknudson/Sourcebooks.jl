@@ -1065,15 +1065,16 @@ add_cell!(s::Session, cell::Cell, sheet::AbstractString; index=nothing) =
 function add_cell!(s::Session, sheet::AbstractString, code::AbstractString;
     id::Union{UUID,AbstractString}=uuid4(),
     layer::Union{Nothing,Symbol,AbstractString}=nothing,
-    folded::Bool=false,
+    folded::Union{Nothing,Bool}=nothing,
     disabled::Bool=false,
     metadata::AbstractDict=Dict{String,Any}(),
     index::Union{Nothing,Integer}=nothing,
 )
     sheet_file = same_sheet_cells(s.sheets, String(sheet))
     cell_layer = layer === nothing ? default_cell_layer(sheet_file.kind) : layer
+    cell_folded = folded === nothing ? sheet_file.kind === :summary : folded
     return add_cell!(s, Cell(code; id=id, sheet=sheet, layer=cell_layer,
-        folded=folded, disabled=disabled, metadata=metadata); index=index)
+        folded=cell_folded, disabled=disabled, metadata=metadata); index=index)
 end
 
 """

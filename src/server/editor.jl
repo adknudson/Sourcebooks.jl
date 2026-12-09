@@ -120,6 +120,7 @@ function cell_state_payload(session::Session, cell::Cell)
         "code" => cell.code,
         "folded" => cell.folded,
         "disabled" => cell.disabled,
+        "metadata" => copy(cell.metadata),
         "status" => string(inspected.status),
         "definitions" => [string(sym) for sym in inspected.definitions],
         "references" => [string(sym) for sym in inspected.references],
@@ -236,6 +237,14 @@ function optional_int_field(payload::AbstractDict, key::AbstractString)
     value === nothing && return nothing
     (value isa Integer && !(value isa Bool)) || throw(ArgumentError("The field $(repr(key)) must be an integer."))
     return Int(value)
+end
+
+function optional_dict_field(payload::AbstractDict, key::AbstractString)
+    haskey(payload, key) || return nothing
+    value = payload[key]
+    value === nothing && return nothing
+    value isa AbstractDict || throw(ArgumentError("The field $(repr(key)) must be a map."))
+    return value
 end
 
 function required_bool_field(payload::AbstractDict, key::AbstractString)
@@ -381,7 +390,7 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         sheet = required_string(data, "sheet")
         code = something(optional_string_field(data, "code"), "")
         layer = optional_string_field(data, "layer")
-        folded = something(optional_bool_field(data, "folded"), false)
+        folded = optional_bool_field(data, "folded")
         index = optional_int_field(data, "index")
         cell_id = haskey(data, "cell_id") && data["cell_id"] !== nothing ?
             parse_uuid_value(data["cell_id"], "cell id") : uuid4()
@@ -402,12 +411,15 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         folded = optional_bool_field(data, "folded")
         disabled = optional_bool_field(data, "disabled")
         sheet = optional_string_field(data, "sheet")
+        metadata = optional_dict_field(data, "metadata")
+        metadata === nothing || (metadata = validate_cell_metadata(metadata))
         force_run = something(optional_bool_field(data, "force_run"), false)
 
         snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
             existing = get_cell(session, cell_id)
             unchanged_code = code === nothing || code == existing.code
-            unchanged_other = layer === nothing && folded === nothing && disabled === nothing && sheet === nothing
+            unchanged_other = layer === nothing && folded === nothing &&
+                disabled === nothing && sheet === nothing && metadata === nothing
             if force_run && unchanged_code && unchanged_other && !existing.disabled
                 apply_change!(session; seeds=Set{UUID}((cell_id,)))
             else
@@ -416,6 +428,7 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
                     layer=layer,
                     folded=folded,
                     disabled=disabled,
+                    metadata=metadata,
                     sheet=sheet,
                 )
             end
