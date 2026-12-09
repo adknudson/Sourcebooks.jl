@@ -182,3 +182,28 @@ test("mergeLayout replaces toolAreas from the stored value but keeps extras", ()
   assert.equal(merged.toolAreas.bottom[0].size, 250);
   assert.deepEqual(merged.toolAreas.left[0].tools, ["explorer"]);
 });
+
+test("version 2 restores the editor tree beside the tool areas", () => {
+  const stored = defaultLayout();
+  stored.editors = {
+    activeGroup: "g1",
+    root: {
+      type: "group",
+      id: "g1",
+      tabs: [{ kind: "sheet", id: "inputs.jl" }],
+      active: "sheet:inputs.jl",
+    },
+  };
+  const parsed = parseLayout(serializeLayout(stored));
+  assert.equal(parsed.layout.version, 2);
+  assert.equal(parsed.layout.editors.root.tabs[0].id, "inputs.jl");
+  assert.equal(parsed.layout.editors.activeGroup, "g1");
+  assert.deepEqual(parsed.layout.toolAreas.left[0].tools, ["explorer"]);
+});
+
+test("a version 1 layout upgrades to one editor group", () => {
+  const parsed = parseLayout(JSON.stringify({ version: 1, toolAreas: {} }));
+  assert.equal(parsed.layout.version, 2);
+  assert.equal(parsed.layout.editors.root.type, "group");
+  assert.deepEqual(parsed.layout.editors.root.tabs, []);
+});

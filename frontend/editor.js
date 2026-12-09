@@ -28,10 +28,28 @@ import {
   toolsForEdge,
   visibleSlots,
 } from "./common/Layout.js";
+import {
+  MAX_GROUPS,
+  activeGroupOf,
+  activeTabOf,
+  allGroups,
+  closeGroup,
+  closeSheetTabs,
+  closeTab,
+  focusGroup,
+  groupCount,
+  moveTab,
+  openDocument,
+  removeMissingSheets,
+  renameSheetTabs,
+  setActiveTab,
+  sheetTab,
+  splitGroup,
+  tabKey,
+} from "./common/Editors.js";
 import { SheetTabs } from "./components/SheetTabs.js";
 import { Cell } from "./components/Cell.js";
 import { DiagnosticLinks } from "./components/DiagnosticLinks.js";
-import { ExplorerPanel } from "./components/ExplorerPanel.js";
 import { ImportsPanel } from "./components/ImportsPanel.js";
 import { VariableExplorer } from "./components/VariableExplorer.js";
 import { ThemePicker } from "./components/ThemePicker.js";
@@ -73,7 +91,6 @@ function formatActionError(err) {
 
 function EditorApp() {
   const [session, setSession] = useState(/** @type {any} */ (null));
-  const [activeSheet, setActiveSheet] = useState(/** @type {string | null} */ (null));
   const [localCodes, setLocalCodes] = useState(/** @type {Record<string, string>} */ ({}));
   const [runningIds, setRunningIds] = useState(() => new Set());
   const [saveState, setSaveState] = useState(/** @type {"saved" | "saving" | "error"} */ ("saved"));
@@ -82,10 +99,12 @@ function EditorApp() {
   const [fatalError, setFatalError] = useState("");
   const [banner, setBanner] = useState(/** @type {{ kind: string, title?: string, message: string, cells?: string[] } | null} */ (null));
   const [importsSaving, setImportsSaving] = useState(false);
-  const [focusCellId, setFocusCellId] = useState(/** @type {string | null} */ (null));
-  const [jumpCellId, setJumpCellId] = useState(/** @type {string | null} */ (null));
+  const [focusCell, setFocusCell] = useState(/** @type {{ groupId: string, cellId: string } | null} */ (null));
+  const [jumpTarget, setJumpTarget] = useState(/** @type {{ groupId: string, cellId: string } | null} */ (null));
   const [dragCellId, setDragCellId] = useState(/** @type {string | null} */ (null));
   const [dropSlot, setDropSlot] = useState(/** @type {number | null} */ (null));
+  const [draggedTab, setDraggedTab] = useState(/** @type {{ groupId: string, key: string } | null} */ (null));
+  const [tabDropTarget, setTabDropTarget] = useState(/** @type {string | null} */ (null));
   const [focusedCell, setFocusedCell] = useState(/** @type {string | null} */ (null));
   const [traceCell, setTraceCell] = useState(/** @type {string | null} */ (null));
   const [themeError, setThemeError] = useState(() => getThemePayload()?.error || "");
@@ -142,7 +161,7 @@ function EditorApp() {
     });
   }, []);
 
-  const applySessionSnapshot = useCallback((nextSession, selectedSheet) => {
+  const applySessionSnapshot = useCallback((nextSession) => {
     sessionRef.current = nextSession;
     setSession(nextSession);
     setFatalError("");
@@ -150,27 +169,32 @@ function EditorApp() {
     document.title = `${nextSession.name} — Sourcebooks`;
     pruneDrafts(nextSession);
 
-    setActiveSheet((current) => {
-      const order = nextSession.sheet_order || [];
-      if (selectedSheet && order.includes(selectedSheet)) return selectedSheet;
-      if (current && order.includes(current)) return current;
-      return order[0] || null;
-    });
-
-    // A session snapshot can arrive after a newer layout message. The version
-    // guard keeps that stale snapshot from overwriting the local layout.
     const storedVersion = nextSession.layout_version ?? 0;
+    let nextLayout = layoutRef.current;
     if (!layoutLoadedRef.current || storedVersion > layoutVersionRef.current) {
       layoutLoadedRef.current = true;
       layoutVersionRef.current = storedVersion;
       if (typeof nextSession.layout === "string" && nextSession.layout.length > 0) {
         const parsed = parseLayout(nextSession.layout);
-        applyLayout(parsed.layout);
+        nextLayout = parsed.layout;
         setLayoutWarning(parsed.warning);
       } else {
-        applyLayout(defaultLayout());
+        nextLayout = defaultLayout();
         setLayoutWarning("");
       }
+
+      // Restored tabs for sheets that no longer exist close before the first
+      // paint. A layout with no tabs opens the first sheet.
+      const sheetNames = new Set(nextSession.sheet_order || []);
+      let editors = removeMissingSheets(nextLayout.editors, sheetNames);
+      if (allGroups(editors.root).every((group) => group.tabs.length === 0) && sheetNames.size > 0) {
+        const first = (nextSession.sheet_order || [])[0];
+        editors = openDocument(editors, editors.activeGroup, sheetTab(first));
+      }
+      nextLayout = { ...nextLayout, editors };
+    }
+    if (nextLayout !== layoutRef.current) {
+      applyLayout(nextLayout);
     }
   }, [applyLayout, pruneDrafts]);
 
@@ -179,7 +203,9 @@ function EditorApp() {
     layoutLoadedRef.current = true;
     layoutVersionRef.current = Number.isFinite(version) ? version : layoutVersionRef.current;
     const parsed = parseLayout(text);
-    applyLayout(parsed.layout);
+    const sheetNames = new Set(sessionRef.current?.sheet_order || []);
+    const editors = removeMissingSheets(parsed.layout.editors, sheetNames);
+    applyLayout(editors === parsed.layout.editors ? parsed.layout : { ...parsed.layout, editors });
     setLayoutWarning(parsed.warning);
   }, [applyLayout]);
 
@@ -253,6 +279,13 @@ function EditorApp() {
     return next;
   }, [applyLayout, saveLayout]);
 
+  const updateEditors = useCallback((mutator) => {
+    updateLayout((current) => {
+      const editors = mutator(current.editors);
+      return editors === current.editors ? current : { ...current, editors };
+    });
+  }, [updateLayout]);
+
   const handleOutputPage = useCallback(async (cellId, page) => {
     const conn = connectionRef.current;
     if (!conn) throw new Error("Not connected to the server.");
@@ -263,18 +296,25 @@ function EditorApp() {
   const handleJumpToCell = useCallback((cellId) => {
     const cell = sessionRef.current?.cells?.[cellId];
     if (!cell) return;
-    setFocusCellId(null);
-    setActiveSheet(cell.sheet);
-    setJumpCellId(cellId);
-  }, []);
+    const editors = layoutRef.current.editors;
+    const groupId = editors.activeGroup;
+    updateEditors((current) => openDocument(current, groupId, sheetTab(cell.sheet)));
+    setFocusCell(null);
+    setJumpTarget({ groupId, cellId });
+  }, [updateEditors]);
 
   useLayoutEffect(() => {
-    if (!jumpCellId) return;
-    const cell = document.getElementById(`cell-${jumpCellId}`);
+    if (!jumpTarget) return;
+    const cell = document.getElementById(`cell-${jumpTarget.groupId}-${jumpTarget.cellId}`);
     cell?.focus({ preventScroll: true });
     cell?.scrollIntoView({ block: "center" });
-    setJumpCellId(null);
-  }, [jumpCellId, activeSheet]);
+    setJumpTarget(null);
+  }, [jumpTarget]);
+
+  const editors = layout.editors;
+  const activeGroup = useMemo(() => activeGroupOf(editors), [editors]);
+  const activeTab = activeGroup ? activeTabOf(activeGroup) : null;
+  const activeSheet = activeTab?.kind === "sheet" ? activeTab.id : null;
 
   const currentSheet = useMemo(() => {
     if (!session || !activeSheet) return null;
@@ -286,18 +326,6 @@ function EditorApp() {
   const focusedHere = focusedCell && session?.cells?.[focusedCell]?.sheet === activeSheet ? focusedCell : null;
   const marks = useMemo(() => dependencyMarks(graph, tracedCell ?? focusedHere, tracedCell !== null),
     [graph, tracedCell, focusedHere]);
-
-  const activeCells = useMemo(() => {
-    if (!session || !currentSheet) return [];
-    return (currentSheet.display_order || [])
-      .map((id) => session.cells?.[id])
-      .filter(Boolean);
-  }, [session, currentSheet]);
-
-  const compatibleSheets = useMemo(() => {
-    if (!session || !currentSheet) return [];
-    return (session.sheets || []).filter((sheet) => sheet.kind === currentSheet.kind);
-  }, [session, currentSheet]);
 
   const dirtyCellIds = useMemo(() => {
     if (!session) return [];
@@ -371,12 +399,13 @@ function EditorApp() {
   }, [handleRunAllDirty]);
 
   const handleAddCell = useCallback(
-    async (sheetName, index) => {
+    async (sheetName, index, groupId) => {
       const payload = { sheet: sheetName, code: "" };
       if (index != null) payload.index = index;
       const reply = await sendAction("add_cell", payload);
+      const targetGroup = groupId ?? layoutRef.current.editors.activeGroup;
       if (reply?.cell_id) {
-        setFocusCellId(reply.cell_id);
+        setFocusCell({ groupId: targetGroup, cellId: reply.cell_id });
       }
       return reply;
     },
@@ -384,7 +413,7 @@ function EditorApp() {
   );
 
   const handleRunAndAdd = useCallback(
-    async (cellId) => {
+    async (groupId, cellId) => {
       const current = sessionRef.current;
       const cell = current?.cells?.[cellId];
       if (!cell || !cell.sheet) return;
@@ -400,20 +429,20 @@ function EditorApp() {
       const latestSheet = (sessionRef.current?.sheets || []).find((s) => s.name === cell.sheet);
       const pos = latestSheet ? latestSheet.display_order.indexOf(cellId) : -1;
       const insertIndex = pos >= 0 ? pos + 2 : undefined;
-      await handleAddCell(cell.sheet, insertIndex);
+      await handleAddCell(cell.sheet, insertIndex, groupId);
     },
     [handleRunCell, handleAddCell],
   );
 
   const handleAddRelative = useCallback(
-    (cellId, offset) => {
-      if (!currentSheet) return;
-      const pos = currentSheet.display_order.indexOf(cellId);
+    (groupId, sheet, cellId, offset) => {
+      if (!sheet) return;
+      const pos = sheet.display_order.indexOf(cellId);
       if (pos === -1) return;
       const index = offset < 0 ? pos + 1 : pos + 2;
-      handleAddCell(currentSheet.name, index);
+      handleAddCell(sheet.name, index, groupId);
     },
-    [currentSheet, handleAddCell],
+    [handleAddCell],
   );
 
   const handleDeleteCell = useCallback(
@@ -451,49 +480,50 @@ function EditorApp() {
     [sendAction],
   );
 
-  const handlePrintSheet = useCallback(() => {
-    if (!session || !currentSheet || currentSheet.kind !== "summary") return;
-    const params = new URLSearchParams({ sheet: currentSheet.name });
+  const handlePrintSheet = useCallback((sheet) => {
+    if (!session || !sheet || sheet.kind !== "summary") return;
+    const params = new URLSearchParams({ sheet: sheet.name });
     if (initialToken) params.set("token", initialToken);
     window.open(`/print/${session.id}?${params.toString()}`, "_blank", "noopener");
-  }, [session, currentSheet]);
+  }, [session]);
 
   const handleMoveCellToSheet = useCallback(
     async (cellId, targetSheetName) => {
       const target = (sessionRef.current?.sheets || []).find((s) => s.name === targetSheetName);
       const index = target ? target.display_order.length + 1 : 1;
       await sendAction("move_cell", { cell_id: cellId, sheet: targetSheetName, index });
-      setActiveSheet(targetSheetName);
-      setFocusCellId(cellId);
+      const groupId = layoutRef.current.editors.activeGroup;
+      updateEditors((current) => openDocument(current, groupId, sheetTab(targetSheetName)));
+      setFocusCell({ groupId, cellId });
+    },
+    [sendAction, updateEditors],
+  );
+
+  const handleMoveCellDelta = useCallback(
+    async (sheet, cellId, delta) => {
+      if (!sheet) return;
+      const pos = sheet.display_order.indexOf(cellId);
+      if (pos === -1) return;
+      const nextZeroBased = pos + delta;
+      if (nextZeroBased < 0 || nextZeroBased >= sheet.display_order.length) return;
+      await sendAction("move_cell", { cell_id: cellId, index: nextZeroBased + 1 });
     },
     [sendAction],
   );
 
-  const handleMoveCellDelta = useCallback(
-    async (cellId, delta) => {
-      if (!currentSheet) return;
-      const pos = currentSheet.display_order.indexOf(cellId);
-      if (pos === -1) return;
-      const nextZeroBased = pos + delta;
-      if (nextZeroBased < 0 || nextZeroBased >= currentSheet.display_order.length) return;
-      await sendAction("move_cell", { cell_id: cellId, index: nextZeroBased + 1 });
-    },
-    [currentSheet, sendAction],
-  );
-
   const handleFocusNeighbor = useCallback(
-    (cellId, delta, atEnd = false) => {
-      if (!currentSheet) return;
-      const order = currentSheet.display_order || [];
+    (groupId, sheet, cellId, delta, atEnd = false) => {
+      if (!sheet) return;
+      const order = sheet.display_order || [];
       const pos = order.indexOf(cellId);
       if (pos === -1) return;
       const neighborId = order[pos + delta];
       if (!neighborId) return;
       window.dispatchEvent(
-        new CustomEvent("sb-focus-cell", { detail: { cellId: neighborId, atEnd } }),
+        new CustomEvent("sb-focus-cell", { detail: { cellId: neighborId, atEnd, group: groupId } }),
       );
     },
-    [currentSheet],
+    [],
   );
 
   const handleCellDragStart = useCallback((cellId, event) => {
@@ -503,13 +533,13 @@ function EditorApp() {
   }, []);
 
   const handleCellDrop = useCallback(
-    async (slotIndex, event) => {
+    async (groupId, sheet, slotIndex, event) => {
       event.preventDefault();
       const sourceId = dragCellId || event.dataTransfer?.getData("text/x-sb-cell");
       setDragCellId(null);
       setDropSlot(null);
-      if (!sourceId || !currentSheet) return;
-      const order = currentSheet.display_order || [];
+      if (!sourceId || !sheet) return;
+      const order = sheet.display_order || [];
       const oldPos = order.indexOf(sourceId);
       if (oldPos === -1) return;
       let targetPos = slotIndex;
@@ -517,28 +547,33 @@ function EditorApp() {
       if (targetPos === oldPos) return;
       await sendAction("move_cell", { cell_id: sourceId, index: targetPos + 1 });
     },
-    [dragCellId, currentSheet, sendAction],
+    [dragCellId, sendAction],
   );
 
   const handleAddSheet = useCallback(
     async (name, kind) => {
-      await sendAction("add_sheet", { name, kind });
+      const reply = await sendAction("add_sheet", { name, kind });
+      const sheet = reply?.sheet ?? name;
+      const groupId = layoutRef.current.editors.activeGroup;
+      updateEditors((current) => openDocument(current, groupId, sheetTab(sheet)));
     },
-    [sendAction],
+    [sendAction, updateEditors],
   );
 
   const handleRenameSheet = useCallback(
     async (name, newName) => {
-      await sendAction("rename_sheet", { name, new_name: newName });
+      const reply = await sendAction("rename_sheet", { name, new_name: newName });
+      updateEditors((current) => renameSheetTabs(current, name, reply?.sheet ?? newName));
     },
-    [sendAction],
+    [sendAction, updateEditors],
   );
 
   const handleDeleteSheet = useCallback(
     async (name) => {
       await sendAction("delete_sheet", { name });
+      updateEditors((current) => closeSheetTabs(current, name));
     },
-    [sendAction],
+    [sendAction, updateEditors],
   );
 
   const handleMoveSheet = useCallback(
@@ -561,9 +596,43 @@ function EditorApp() {
   );
 
   const selectSheet = useCallback((name) => {
-    setFocusCellId(null);
-    setActiveSheet(name);
-  }, []);
+    setFocusCell(null);
+    const groupId = layoutRef.current.editors.activeGroup;
+    updateEditors((current) => openDocument(current, groupId, sheetTab(name)));
+  }, [updateEditors]);
+
+  const openTabFromGroup = useCallback((groupId, key) => {
+    updateEditors((current) => setActiveTab(focusGroup(current, groupId), groupId, key));
+  }, [updateEditors]);
+
+  const closeTabFromGroup = useCallback((groupId, key) => {
+    updateEditors((current) => closeTab(current, groupId, key));
+  }, [updateEditors]);
+
+  const focusEditorGroup = useCallback((groupId) => {
+    updateEditors((current) => focusGroup(current, groupId));
+  }, [updateEditors]);
+
+  const splitEditorGroup = useCallback((groupId, direction) => {
+    const current = layoutRef.current.editors;
+    if (groupCount(current) >= MAX_GROUPS) {
+      setBanner({ kind: "notice", message: `The editor supports at most ${MAX_GROUPS} groups.` });
+      return;
+    }
+    updateEditors((editors) => splitGroup(editors, groupId, direction));
+  }, [updateEditors]);
+
+  const closeEditorGroup = useCallback((groupId) => {
+    updateEditors((current) => closeGroup(current, groupId));
+  }, [updateEditors]);
+
+  const moveEditorTab = useCallback((fromGroupId, key, toGroupId) => {
+    if (fromGroupId === toGroupId) {
+      updateEditors((current) => setActiveTab(current, toGroupId, key));
+      return;
+    }
+    updateEditors((current) => moveTab(current, fromGroupId, key, toGroupId));
+  }, [updateEditors]);
 
   const showToolById = useCallback((toolId) => {
     if (narrow) {
@@ -640,7 +709,7 @@ function EditorApp() {
     });
   }, [updateLayout]);
 
-  // Tool drag uses pointer events, while cell and sheet drag keep HTML5 DnD.
+  // Tool drag uses pointer events, while cell, sheet, and tab drag keep HTML5 DnD.
   useEffect(() => {
     if (!toolDrag) return;
     const onMove = (/** @type {PointerEvent} */ event) => {
@@ -694,11 +763,24 @@ function EditorApp() {
   }, [viewMenuOpen]);
 
   // Alt+1…9 toggles tools by registry order. Ctrl+Shift+F12 hides all tools.
+  // Ctrl+1…4 focuses an editor group.
   useEffect(() => {
     const onKeyDown = (/** @type {KeyboardEvent} */ event) => {
       if (event.ctrlKey && event.shiftKey && event.key === "F12") {
         event.preventDefault();
         if (!narrow) updateLayout((current) => hideAllTools(current));
+        return;
+      }
+      if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+        const groupMatch = /^Digit([1-9])$/.exec(event.code);
+        if (groupMatch) {
+          const groups = allGroups(layoutRef.current.editors.root);
+          const group = groups[Number(groupMatch[1]) - 1];
+          if (group) {
+            event.preventDefault();
+            updateEditors((current) => focusGroup(current, group.id));
+          }
+        }
         return;
       }
       if (!event.altKey || event.ctrlKey || event.metaKey) return;
@@ -711,7 +793,7 @@ function EditorApp() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [narrow, toggleToolById, updateLayout]);
+  }, [narrow, toggleToolById, updateEditors, updateLayout]);
 
   if (fatalError) {
     return html`
@@ -738,15 +820,23 @@ function EditorApp() {
   const firstCalculationSheet = session.name.toLowerCase() === "sheet1" ? "sheet2.jl" : "sheet1.jl";
 
   const toolTitle = (toolId) => toolDefinition(toolId)?.title ?? toolId;
+  const tabLabel = (tab) => tab.kind === "sheet" ? tab.id : tab.id.split("/").pop() || tab.id;
 
   const renderToolBody = (toolId) => {
     if (toolId === "explorer") {
       return html`
-        <${ExplorerPanel}
-          sheets=${session.sheets || []}
-          activeSheet=${activeSheet}
-          onSelect=${selectSheet}
-        />
+        <div class="sb-explorer-sheetbar">
+          <${SheetTabs}
+            sheets=${session.sheets || []}
+            activeSheet=${activeSheet}
+            marks=${marks}
+            onSelectSheet=${selectSheet}
+            onAddSheet=${handleAddSheet}
+            onRenameSheet=${handleRenameSheet}
+            onDeleteSheet=${handleDeleteSheet}
+            onMoveSheet=${handleMoveSheet}
+          />
+        </div>
       `;
     }
     if (toolId === "imports") {
@@ -852,6 +942,296 @@ function EditorApp() {
     return html`
       <div class="sb-edge-slots">
         ${slots.map(({ slot, index }) => renderSlot(edge, slot, index))}
+      </div>
+    `;
+  };
+
+  const handleTabDrop = (targetGroupId, event) => {
+    event.preventDefault();
+    let data = draggedTab;
+    if (!data) {
+      try {
+        data = JSON.parse(event.dataTransfer?.getData("text/x-sb-tab") || "null");
+      } catch {
+        data = null;
+      }
+    }
+    setDraggedTab(null);
+    setTabDropTarget(null);
+    if (!data || typeof data.groupId !== "string" || typeof data.key !== "string") return;
+    if (data.groupId === targetGroupId) return;
+    moveEditorTab(data.groupId, data.key, targetGroupId);
+  };
+
+  const renderEditorGroup = (group) => {
+    const tab = activeTabOf(group);
+    const sheet = tab?.kind === "sheet"
+      ? (session.sheets || []).find((candidate) => candidate.name === tab.id) || null
+      : null;
+    const activeCells = sheet
+      ? (sheet.display_order || []).map((id) => session.cells?.[id]).filter(Boolean)
+      : [];
+    const compatibleSheets = sheet
+      ? (session.sheets || []).filter((candidate) => candidate.kind === sheet.kind)
+      : [];
+
+    let body;
+    if (!tab) {
+      body = html`
+        <div class="sb-editor-empty">
+          <p>No open sheets in this group.</p>
+          ${(session.sheet_order || []).length > 0
+            ? html`
+                <button
+                  type="button"
+                  onClick=${() => updateEditors((current) =>
+                    openDocument(current, group.id, sheetTab(session.sheet_order[0])))}
+                >Open ${session.sheet_order[0]}</button>
+              `
+            : null}
+        </div>
+      `;
+    } else if (tab.kind !== "sheet") {
+      body = html`<div class="sb-editor-empty"><p>Unknown document: <code>${tab.id}</code>.</p></div>`;
+    } else if (!sheet) {
+      body = html`
+        <div class="sb-editor-empty">
+          <p>Sheet <code>${tab.id}</code> is missing.</p>
+          <button type="button" onClick=${() => closeTabFromGroup(group.id, tabKey(tab))}>Close tab</button>
+        </div>
+      `;
+    } else {
+      body = html`
+        <main class="sb-canvas-scroll"
+          data-group=${group.id}
+          onFocusIn=${(event) => setFocusedCell(event.target.closest(".sb-cell")?.dataset.cellId ?? null)}
+          onFocusOut=${(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setFocusedCell(null);
+          }}>
+          <div class="sb-canvas ${sheet.kind === "summary" ? "sheet-summary" : "sheet-calculation"}">
+            <div class="sb-sheet-header">
+              <div class="sb-sheet-heading">
+                <span class="sb-sheet-kind-badge ${sheet.kind}">
+                  ${sheet.kind === "summary" ? "Summary Sheet" : "Calculation Sheet"}
+                </span>
+                <span class="muted">
+                  ${sheet.kind === "summary"
+                    ? "Summary cells only. Summary code never feeds calculations."
+                    : "Define inputs and Transform calculations. Press Shift+Enter to run, Ctrl+Enter to run and add below."}
+                </span>
+              </div>
+              ${sheet.kind === "summary"
+                ? html`
+                    <div class="sb-sheet-actions">
+                      <button type="button" class="secondary sb-print-btn" onClick=${() => handlePrintSheet(sheet)}>
+                        Print
+                      </button>
+                    </div>
+                  `
+                : null}
+            </div>
+
+            ${activeCells.length === 0
+              ? html`
+                  <div class="sb-empty-sheet">
+                    <p>No cells in <code>${sheet.name}</code> yet.</p>
+                  </div>
+                `
+              : html`
+                  <div class="sb-cell-list">
+                    ${activeCells.map(
+                      (cell, index) => html`
+                        <div
+                          key=${cell.id}
+                          class="sb-cell-slot"
+                          data-width=${sheet.kind === "summary" ? summaryWidth(cell.metadata) : undefined}
+                        >
+                          <div
+                            class="sb-drop-zone ${dragCellId ? "dragging" : ""} ${dropSlot === index ? "active" : ""}"
+                            onDragOver=${(event) => {
+                              if (!dragCellId) return;
+                              event.preventDefault();
+                              setDropSlot(index);
+                            }}
+                            onDragLeave=${() => {
+                              if (dropSlot === index) setDropSlot(null);
+                            }}
+                            onDrop=${(event) => handleCellDrop(group.id, sheet, index, event)}
+                          ></div>
+
+                          <${Cell}
+                            group=${group.id}
+                            cell=${cell}
+                            cells=${session.cells}
+                            compatibleSheets=${compatibleSheets}
+                            localCode=${localCodes[cell.id] ?? cell.code}
+                            running=${runningIds.has(cell.id)}
+                            focusAfterCreation=${focusCell?.groupId === group.id && focusCell?.cellId === cell.id}
+                            isFirst=${index === 0}
+                            dependency=${marks.get(cell.id)}
+                            onChangeCode=${handleChangeCode}
+                            onRunCell=${handleRunCell}
+                            onRunAndAdd=${(id) => handleRunAndAdd(group.id, id)}
+                            onAddBefore=${(id) => handleAddRelative(group.id, sheet, id, -1)}
+                            onAddAfter=${(id) => handleAddRelative(group.id, sheet, id, +1)}
+                            onDelete=${handleDeleteCell}
+                            onToggleFold=${handleToggleFold}
+                            onToggleDisabled=${handleToggleDisabled}
+                            onMoveSheet=${handleMoveCellToSheet}
+                            onMoveDelta=${(id, delta) => handleMoveCellDelta(sheet, id, delta)}
+                            onFocusNeighbor=${(id, delta, atEnd) => handleFocusNeighbor(group.id, sheet, id, delta, atEnd)}
+                            onJump=${handleJumpToCell}
+                            onOutputPage=${handleOutputPage}
+                            onSetWidth=${handleSetCellWidth}
+                            onDragStart=${handleCellDragStart}
+                            onDragEnd=${() => {
+                              setDragCellId(null);
+                              setDropSlot(null);
+                            }}
+                          />
+                        </div>
+                      `,
+                    )}
+
+                    <div
+                      class="sb-drop-zone tail ${dragCellId ? "dragging" : ""} ${dropSlot === activeCells.length ? "active" : ""}"
+                      onDragOver=${(event) => {
+                        if (!dragCellId) return;
+                        event.preventDefault();
+                        setDropSlot(activeCells.length);
+                      }}
+                      onDragLeave=${() => {
+                        if (dropSlot === activeCells.length) setDropSlot(null);
+                      }}
+                      onDrop=${(event) => handleCellDrop(group.id, sheet, activeCells.length, event)}
+                    ></div>
+                  </div>
+                `}
+
+            <div class="sb-add-bar">
+              <button
+                type="button"
+                class="secondary"
+                onClick=${() => handleAddCell(sheet.name, undefined, group.id)}
+              >
+                + Add cell
+              </button>
+            </div>
+          </div>
+        </main>
+      `;
+    }
+
+    return html`
+      <section
+        class="sb-editor-group ${editors.activeGroup === group.id ? "active" : ""} ${tabDropTarget === group.id ? "drop-target" : ""}"
+        data-group=${group.id}
+        onMouseDown=${() => focusEditorGroup(group.id)}
+        onDragOver=${(event) => {
+          if (!draggedTab) return;
+          event.preventDefault();
+          setTabDropTarget(group.id);
+        }}
+        onDragLeave=${() => {
+          if (tabDropTarget === group.id) setTabDropTarget(null);
+        }}
+        onDrop=${(event) => handleTabDrop(group.id, event)}
+      >
+        <div class="sb-group-header">
+          <div class="sb-group-tabs" role="tablist">
+            ${group.tabs.map((groupTab) => {
+              const key = tabKey(groupTab);
+              const active = group.active === key;
+              return html`
+                <div
+                  key=${key}
+                  class="sb-group-tab ${active ? "active" : ""}"
+                  draggable="true"
+                  onDragStart=${(event) => {
+                    setDraggedTab({ groupId: group.id, key });
+                    event.dataTransfer?.setData("text/x-sb-tab", JSON.stringify({ groupId: group.id, key }));
+                    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragEnd=${() => {
+                    setDraggedTab(null);
+                    setTabDropTarget(null);
+                  }}
+                  onDragOver=${(event) => {
+                    if (!draggedTab) return;
+                    event.preventDefault();
+                  }}
+                  onDrop=${(event) => handleTabDrop(group.id, event)}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    class="sb-group-tab-label"
+                    aria-selected=${active}
+                    onClick=${() => openTabFromGroup(group.id, key)}
+                    title=${groupTab.kind === "sheet" ? `${groupTab.id} (sheet)` : groupTab.id}
+                  >
+                    <span class="sb-group-tab-kind" aria-hidden="true">${groupTab.kind === "sheet" ? "▤" : "▥"}</span>
+                    <span class="sb-group-tab-name">${tabLabel(groupTab)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="sb-group-tab-close"
+                    aria-label=${`Close ${tabLabel(groupTab)}`}
+                    title="Close tab"
+                    onClick=${(event) => {
+                      event.stopPropagation();
+                      closeTabFromGroup(group.id, key);
+                    }}
+                  >×</button>
+                </div>
+              `;
+            })}
+          </div>
+          <div class="sb-group-actions">
+            <button
+              type="button"
+              class="secondary sb-group-action"
+              title="Split right"
+              aria-label="Split right"
+              onClick=${() => splitEditorGroup(group.id, "row")}
+            >◫</button>
+            <button
+              type="button"
+              class="secondary sb-group-action"
+              title="Split down"
+              aria-label="Split down"
+              onClick=${() => splitEditorGroup(group.id, "column")}
+            >⬓</button>
+            <button
+              type="button"
+              class="secondary sb-group-action"
+              title="Close group"
+              aria-label="Close group"
+              disabled=${groupCount(editors) <= 1}
+              onClick=${() => closeEditorGroup(group.id)}
+            >✕</button>
+          </div>
+        </div>
+        ${body}
+      </section>
+    `;
+  };
+
+  const renderEditorNode = (node) => {
+    if (!node) return null;
+    if (node.type === "group") return renderEditorGroup(node);
+    const children = node.children || [];
+    return html`
+      <div class="sb-editor-split ${node.direction}">
+        ${children.map((child, index) => html`
+          <div
+            key=${child.id ?? index}
+            class="sb-editor-pane"
+            style=${children.length === 2 && index === 0
+              ? `flex: 0 0 ${Math.round((node.ratio ?? 0.5) * 100)}%;`
+              : "flex: 1 1 0;"}
+          >${renderEditorNode(child)}</div>
+        `)}
       </div>
     `;
   };
@@ -1005,17 +1385,6 @@ function EditorApp() {
             </span>
           </div>
         </header>
-
-        <${SheetTabs}
-          sheets=${session.sheets || []}
-          activeSheet=${activeSheet}
-          marks=${marks}
-          onSelectSheet=${selectSheet}
-          onAddSheet=${handleAddSheet}
-          onRenameSheet=${handleRenameSheet}
-          onDeleteSheet=${handleDeleteSheet}
-          onMoveSheet=${handleMoveSheet}
-        />
       </div>
 
       ${closed
@@ -1112,141 +1481,7 @@ function EditorApp() {
             `}
 
         <div class="sb-center">
-          <main class="sb-canvas-scroll"
-            onFocusIn=${(event) => setFocusedCell(event.target.closest(".sb-cell")?.dataset.cellId ?? null)}
-            onFocusOut=${(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget)) setFocusedCell(null);
-            }}>
-            <div class="sb-canvas ${currentSheet?.kind === "summary" ? "sheet-summary" : "sheet-calculation"}">
-              ${!currentSheet
-                ? html`
-                    <div class="sb-empty-sheet">
-                      <p>This project has no sheets yet.</p>
-                      <div class="sb-add-bar">
-                        <button type="button" onClick=${() => handleAddSheet(firstCalculationSheet, "calculation")}>
-                          + Add Calculation Sheet
-                        </button>
-                        <button
-                          type="button"
-                          class="secondary"
-                          onClick=${() => handleAddSheet("summary.jl", "summary")}
-                        >
-                          + Add Summary Sheet
-                        </button>
-                      </div>
-                    </div>
-                  `
-                : html`
-                    <div class="sb-sheet-header">
-                      <div class="sb-sheet-heading">
-                        <span class="sb-sheet-kind-badge ${currentSheet.kind}">
-                          ${currentSheet.kind === "summary" ? "Summary Sheet" : "Calculation Sheet"}
-                        </span>
-                        <span class="muted">
-                          ${currentSheet.kind === "summary"
-                            ? "Summary cells only. Summary code never feeds calculations."
-                            : "Define inputs and Transform calculations. Press Shift+Enter to run, Ctrl+Enter to run and add below."}
-                        </span>
-                      </div>
-                      ${currentSheet.kind === "summary"
-                        ? html`
-                            <div class="sb-sheet-actions">
-                              <button type="button" class="secondary sb-print-btn" onClick=${handlePrintSheet}>
-                                Print
-                              </button>
-                            </div>
-                          `
-                        : null}
-                    </div>
-
-                    ${activeCells.length === 0
-                      ? html`
-                          <div class="sb-empty-sheet">
-                            <p>No cells in <code>${currentSheet.name}</code> yet.</p>
-                          </div>
-                        `
-                      : html`
-                          <div class="sb-cell-list">
-                            ${activeCells.map(
-                              (cell, index) => html`
-                                <div
-                                  key=${cell.id}
-                                  class="sb-cell-slot"
-                                  data-width=${currentSheet.kind === "summary" ? summaryWidth(cell.metadata) : undefined}
-                                >
-                                  <div
-                                    class="sb-drop-zone ${dragCellId ? "dragging" : ""} ${dropSlot === index ? "active" : ""}"
-                                    onDragOver=${(event) => {
-                                      if (!dragCellId) return;
-                                      event.preventDefault();
-                                      setDropSlot(index);
-                                    }}
-                                    onDragLeave=${() => {
-                                      if (dropSlot === index) setDropSlot(null);
-                                    }}
-                                    onDrop=${(event) => handleCellDrop(index, event)}
-                                  ></div>
-
-                                  <${Cell}
-                                    cell=${cell}
-                                    cells=${session.cells}
-                                    compatibleSheets=${compatibleSheets}
-                                    localCode=${localCodes[cell.id] ?? cell.code}
-                                    running=${runningIds.has(cell.id)}
-                                    focusAfterCreation=${focusCellId === cell.id}
-                                    isFirst=${index === 0}
-                                    dependency=${marks.get(cell.id)}
-                                    onChangeCode=${handleChangeCode}
-                                    onRunCell=${handleRunCell}
-                                    onRunAndAdd=${handleRunAndAdd}
-                                    onAddBefore=${(id) => handleAddRelative(id, -1)}
-                                    onAddAfter=${(id) => handleAddRelative(id, +1)}
-                                    onDelete=${handleDeleteCell}
-                                    onToggleFold=${handleToggleFold}
-                                    onToggleDisabled=${handleToggleDisabled}
-                                    onMoveSheet=${handleMoveCellToSheet}
-                                    onMoveDelta=${handleMoveCellDelta}
-                                    onFocusNeighbor=${handleFocusNeighbor}
-                                    onJump=${handleJumpToCell}
-                                    onOutputPage=${handleOutputPage}
-                                    onSetWidth=${handleSetCellWidth}
-                                    onDragStart=${handleCellDragStart}
-                                    onDragEnd=${() => {
-                                      setDragCellId(null);
-                                      setDropSlot(null);
-                                    }}
-                                  />
-                                </div>
-                              `,
-                            )}
-
-                            <div
-                              class="sb-drop-zone tail ${dragCellId ? "dragging" : ""} ${dropSlot === activeCells.length ? "active" : ""}"
-                              onDragOver=${(event) => {
-                                if (!dragCellId) return;
-                                event.preventDefault();
-                                setDropSlot(activeCells.length);
-                              }}
-                              onDragLeave=${() => {
-                                if (dropSlot === activeCells.length) setDropSlot(null);
-                              }}
-                              onDrop=${(event) => handleCellDrop(activeCells.length, event)}
-                            ></div>
-                          </div>
-                        `}
-
-                    <div class="sb-add-bar">
-                      <button
-                        type="button"
-                        class="secondary"
-                        onClick=${() => handleAddCell(currentSheet.name)}
-                      >
-                        + Add cell
-                      </button>
-                    </div>
-                  `}
-            </div>
-          </main>
+          <div class="sb-editor-area">${renderEditorNode(editors.root)}</div>
 
           ${narrow
             ? null
