@@ -45,11 +45,14 @@ host = "127.0.0.1"
 port_hint = 1234
 launch_browser = true
 recent_limit = 20
+theme = "system"
 ```
 
 `port` binds an exact port. `port_hint` is the first port to try when `port` is
 absent. When both are set, `port` wins. Without `port`, the server scans upward
-from `port_hint` when a port is busy. `recent_limit` caps the recent list.
+from `port_hint` when a port is busy. `recent_limit` caps the recent list. The
+launcher has a Clear button for the whole list, and each recent row has a Forget
+button that appears on hover.
 
 A `run` keyword overrides the config file, and the config file overrides the
 defaults:
@@ -61,6 +64,25 @@ Sourcebooks.run(; port=9000, launch_browser=false)
 An invalid value falls back to its default and logs a warning that names the
 file and the key. A malformed file also uses the defaults, so the server still
 starts.
+
+#### Themes
+
+`theme` sets the color theme. The default `"system"` follows the OS light or
+dark setting. `"light"` and `"dark"` select the built-in Visual Studio themes.
+Any other value names a `.json` theme file in the themes directory next to the
+config file, normally `~/.config/Sourcebooks/themes/`. If `SOURCEBOOKS_CONFIG`
+points elsewhere, the themes directory moves with it.
+
+Use the `Theme` button in the launcher or the editor to switch themes and to
+import a VS Code color theme JSON file. The browser reads the file, so the
+server never needs its path. The choice is saved to `config.toml` and applies
+without a reload. A broken or missing theme file falls back to the built-in
+theme for the current OS and reports an error.
+
+Imported themes use the VS Code `colors` and `tokenColors` format. A theme may
+use `include` to inherit from another theme file in the same directory. A theme
+that leaves out token colors inherits them from the built-in theme of the same
+light or dark type.
 
 ## A project on disk
 
