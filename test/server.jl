@@ -239,6 +239,12 @@ end
     @test recent[1].name == "First"
     @test recent[1].last_opened == ""
 
+    directory_config = mkpath(joinpath(root, "directory-config.toml"))
+    existing = joinpath(directory_config, "keep.txt")
+    write(existing, "keep this file")
+    @test_throws ArgumentError Sourcebooks.clear_recent!(config_path=directory_config)
+    @test read(existing, String) == "keep this file"
+
     if !Sys.iswindows() && !Sys.isapple()
         withenv("SOURCEBOOKS_CONFIG" => "", "XDG_CONFIG_HOME" => "") do
             @test Sourcebooks.default_config_path() == joinpath(homedir(), ".config", "Sourcebooks", "config.toml")

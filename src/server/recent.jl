@@ -174,6 +174,7 @@ function read_config_data(config_path::AbstractString)
 end
 
 function write_config_data(data::AbstractDict, config_path::AbstractString)
+    isdir(config_path) && throw(ArgumentError("The config path is a directory: $config_path."))
     mkpath(dirname(config_path))
     text = sprint(io -> TOML.print(io, data; sorted=true))
     temp = "$(config_path).$(uuid4()).tmp"
@@ -181,7 +182,7 @@ function write_config_data(data::AbstractDict, config_path::AbstractString)
         open(temp, "w") do io
             write(io, text)
         end
-        mv(temp, config_path; force=true)
+        Base.rename(temp, config_path)
     catch
         rm(temp; force=true)
         rethrow()
