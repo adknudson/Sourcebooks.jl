@@ -9,11 +9,11 @@ const layers = ["calculation", "summary"];
 /**
  * @typedef {{ name: string, cell: string, sheet: string, layer: string,
  *   status: string, value_type: string | null, preview: string | null }} CatalogEntry
- * @param {{ open: boolean, entries: CatalogEntry[], activeSheet: { name: string, kind: "calculation" | "summary" } | null,
+ * @param {{ entries: CatalogEntry[], activeSheet: { name: string, kind: "calculation" | "summary" } | null,
  *   marks: Map<string, import("../common/Dependencies.js").DependencyRole>, tracedCell: string | null,
  *   onJump: (id: string) => void, onTrace: (id: string | null) => void }} props
  */
-export function VariableExplorer({ open, entries, activeSheet, marks, tracedCell, onJump, onTrace }) {
+export function VariableExplorer({ entries, activeSheet, marks, tracedCell, onJump, onTrace }) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState("project");
   const [projectLayer, setProjectLayer] = useState("all");
@@ -29,7 +29,7 @@ export function VariableExplorer({ open, entries, activeSheet, marks, tracedCell
   );
 
   return html`
-    <aside id="sb-variable-explorer" class="sb-variable-explorer" aria-labelledby="sb-explorer-title" hidden=${!open}>
+    <aside id="sb-variable-explorer" class="sb-variable-explorer" aria-labelledby="sb-explorer-title">
       <div class="sb-explorer-controls">
         <h2 id="sb-explorer-title">Variable Explorer</h2>
         <input type="search" aria-label="Search symbols" placeholder="Search symbols…"

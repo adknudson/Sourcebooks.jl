@@ -2,18 +2,22 @@
     RunningSession
 
 A live `Session`, when the launcher opened it, when it last saved, and a lock
-that serializes edits and snapshots for this session.
+that serializes edits and snapshots for this session. `layout` caches the
+opaque browser layout string, and `layout_version` lets clients ignore an older
+snapshot after a newer layout message.
 """
 mutable struct RunningSession
     const session::Session
     const opened_at::String
     last_saved::String
     has_unsaved_changes::Bool
+    layout::Union{Nothing,String}
+    layout_version::Int
     const lock::ReentrantLock
 end
 
-RunningSession(session::Session, opened_at::String) =
-    RunningSession(session, opened_at, opened_at, false, ReentrantLock())
+RunningSession(session::Session, opened_at::String, layout::Union{Nothing,String}=nothing) =
+    RunningSession(session, opened_at, opened_at, false, layout, 0, ReentrantLock())
 
 """
     ClientConnection
@@ -243,6 +247,23 @@ function broadcast_session!(state::ServerState, session_id::UUID, payload;
     return broadcast_clients!(state, clients, Dict("type" => "session", "session" => payload))
 end
 
+function broadcast_layout!(state::ServerState, session_id::UUID, layout::AbstractString, version::Integer;
+    exclude_client::Union{Nothing,UUID}=nothing,
+)
+    clients = lock(state.lock) do
+        ClientConnection[
+            client for client in values(state.clients)
+            if client.session_id == session_id && client.id != exclude_client
+        ]
+    end
+    isempty(clients) && return nothing
+    return broadcast_clients!(state, clients, Dict(
+        "type" => "layout",
+        "layout" => String(layout),
+        "layout_version" => Int(version),
+    ))
+end
+
 function broadcast_session_closed!(state::ServerState, session_id::UUID)
     clients = lock(state.lock) do
         matched = ClientConnection[]
@@ -321,7 +342,7 @@ end
 
 function register_session!(state::ServerState, session::Session)
     id = uuid4()
-    running = RunningSession(session, timestamp())
+    running = RunningSession(session, timestamp(), read_layout(state.config_path, session.root))
     lock(state.lock) do
         state.sessions[id] = running
     end

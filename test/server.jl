@@ -1575,6 +1575,127 @@ end
     end
 end
 
+@testset "layout storage and set_layout action" begin
+    state, config = start_test_server()
+    base = "http://127.0.0.1:$(state.port)"
+    ws_url = "ws://127.0.0.1:$(state.port)/ws"
+    ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
+    try
+        @testset "read and write the layout file" begin
+            root = mktempdir()
+            path = Sourcebooks.layout_path(config, root)
+            @test Sourcebooks.read_layout(config, root) === nothing
+            @test !isfile(path)
+
+            body = "{\"version\":1,\"toolAreas\":{}}"
+            Sourcebooks.write_layout(config, root, body)
+            @test isfile(path)
+            @test Sourcebooks.read_layout(config, root) == body
+
+            large = repeat("x", Sourcebooks.MAX_LAYOUT_BYTES + 1)
+            @test_throws ArgumentError Sourcebooks.write_layout(config, root, large)
+
+            write(path, large)
+            @test Sourcebooks.read_layout(config, root) === nothing
+
+            write(path, "{not json")
+            @test Sourcebooks.read_layout(config, root) == "{not json"
+        end
+
+        @testset "websocket set_layout broadcasts and persists" begin
+            root = copy_server_example()
+            open_resp = server_post(base * "/api/open", SERVER_TOKEN, Dict("path" => root))
+            @test open_resp.status == 200
+            session_id = String(response_msgpack(open_resp)["session"]["id"])
+            project_src = joinpath(root, "src")
+            before = Dict(
+                name => read(joinpath(project_src, name))
+                for name in readdir(project_src)
+            )
+            path = Sourcebooks.layout_path(config, root)
+
+            HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws1
+                @test Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws1))["type"] == "hello"
+                first_sub = ws_send_action(ws1, "subscribe", Dict("session_id" => session_id))
+                @test first_sub["session"]["layout"] === nothing
+                @test first_sub["session"]["layout_version"] == 0
+
+                HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws2
+                    @test Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws2))["type"] == "hello"
+                    ws_send_action(ws2, "subscribe", Dict("session_id" => session_id))
+
+                    body = "{\"version\":1,\"toolAreas\":{\"left\":[{\"size\":300,\"tools\":[\"explorer\",\"plugin.tool\"],\"active\":\"explorer\",\"visible\":true}]}}"
+                    ack = ws_send_action(ws1, "set_layout", Dict("layout" => body))
+                    @test ack["type"] == "ack"
+                    @test ack["layout_version"] == 1
+                    @test !haskey(ack, "session")
+                    @test ack["warning"] === nothing
+
+                    pushed = ws_receive_until(ws2, msg -> msg["type"] == "layout")
+                    @test pushed["layout"] == body
+                    @test pushed["layout_version"] == 1
+
+                    @test isfile(path)
+                    @test Sourcebooks.read_layout(config, root) == body
+
+                    reloaded = ws_send_action(ws2, "subscribe", Dict("session_id" => session_id))
+                    @test reloaded["session"]["layout"] == body
+                    @test reloaded["session"]["layout_version"] == 1
+
+                    large = ws_send_action(ws1, "set_layout", Dict(
+                        "layout" => repeat("x", Sourcebooks.MAX_LAYOUT_BYTES + 1),
+                    ))
+                    @test large["type"] == "error"
+                    @test large["code"] == "invalid_argument"
+
+                    missing = ws_send_action(ws1, "set_layout", Dict{String,Any}())
+                    @test missing["type"] == "error"
+                    @test missing["code"] == "invalid_argument"
+
+                    # A state directory that cannot be written keeps the layout
+                    # in memory instead of failing the request.
+                    state_dir = dirname(path)
+                    rm(state_dir; recursive=true, force=true)
+                    mkpath(dirname(state_dir))
+                    write(state_dir, "blocked")
+                    fallback = ws_send_action(ws1, "set_layout", Dict("layout" => "{\"version\":1}"))
+                    @test fallback["type"] == "ack"
+                    @test occursin("could not be saved", fallback["warning"])
+                    @test ws_send_action(ws2, "subscribe", Dict("session_id" => session_id))["session"]["layout"] == "{\"version\":1}"
+                end
+            end
+
+            # Layout writes never touch the project files.
+            after = Dict(
+                name => read(joinpath(project_src, name))
+                for name in readdir(project_src)
+            )
+            @test after == before
+            @test !ispath(joinpath(root, ".sourcebooks.user"))
+
+            @test server_post(base * "/api/sessions/$session_id/close", SERVER_TOKEN).status == 200
+        end
+
+        @testset "a malformed layout file does not block open" begin
+            root = copy_server_example()
+            path = Sourcebooks.layout_path(config, root)
+            mkpath(dirname(path))
+            write(path, "{oops")
+            open_resp = server_post(base * "/api/open", SERVER_TOKEN, Dict("path" => root))
+            @test open_resp.status == 200
+            session_id = String(response_msgpack(open_resp)["session"]["id"])
+            HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+                Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+                sub = ws_send_action(ws, "subscribe", Dict("session_id" => session_id))
+                @test sub["session"]["layout"] == "{oops"
+            end
+            @test server_post(base * "/api/sessions/$session_id/close", SERVER_TOKEN).status == 200
+        end
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
 @testset "shutdown closes active websockets" begin
     state, _ = start_test_server()
     ws_url = "ws://127.0.0.1:$(state.port)/ws?token=$SERVER_TOKEN"
