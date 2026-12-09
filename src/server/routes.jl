@@ -248,6 +248,22 @@ function api_home(state::ServerState)
     return msgpack_response(200, home_payload(state))
 end
 
+function api_theme(state::ServerState)
+    return msgpack_response(200, theme_payload(state))
+end
+
+function api_set_theme(state::ServerState, req::HTTP.Request)
+    payload = read_msgpack_body(req)
+    set_theme!(state, required_string(payload, "theme"))
+    return msgpack_response(200, theme_payload(state))
+end
+
+function api_import_theme(state::ServerState, req::HTTP.Request)
+    payload = read_msgpack_body(req)
+    import_theme!(state, required_string(payload, "name"), required_string(payload, "content"))
+    return msgpack_response(200, theme_payload(state))
+end
+
 function api_paths(req::HTTP.Request)
     query = get(HTTP.queryparams(HTTP.URI(req.target)), "path", "")
     return msgpack_response(200, Dict("matches" => path_suggestions(String(query))))
@@ -335,6 +351,9 @@ function http_router(state::ServerState)
         return serve_asset(state, chopprefix(path, "/assets/"))
     end)
     HTTP.register!(router, "GET", "/api/home", _ -> api_home(state))
+    HTTP.register!(router, "GET", "/api/theme", _ -> api_theme(state))
+    HTTP.register!(router, "POST", "/api/theme", req -> api_set_theme(state, req))
+    HTTP.register!(router, "POST", "/api/theme/import", req -> api_import_theme(state, req))
     HTTP.register!(router, "GET", "/api/paths", req -> api_paths(req))
     HTTP.register!(router, "POST", "/api/open", req -> api_open(state, req))
     HTTP.register!(router, "POST", "/api/new", req -> api_new(state, req))

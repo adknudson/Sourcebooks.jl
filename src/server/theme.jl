@@ -1,0 +1,466 @@
+"""
+    BUILTIN_THEMES
+
+The built-in VS Code theme files. The picker labels use the familiar Visual
+Studio names.
+"""
+const BUILTIN_THEMES = Dict(
+    "light" => (file="light_vs.json", label="Light (Visual Studio)", type="light"),
+    "dark" => (file="dark_vs.json", label="Dark (Visual Studio)", type="dark"),
+)
+
+const THEME_SYSTEM = "system"
+
+builtin_theme_dir(state::ServerState) = joinpath(state.frontend_dir, "themes")
+themes_dir(state::ServerState) = joinpath(dirname(state.config_path), "themes")
+
+"""
+    valid_theme_selection(value)
+
+Check a theme selection before it enters the config. The value is `system`,
+one of the built-in theme ids, or a flat `.json` file name in the themes
+directory.
+"""
+function valid_theme_selection(value::AbstractString)
+    value = String(value)
+    value == THEME_SYSTEM && return true
+    haskey(BUILTIN_THEMES, value) && return true
+    return endswith(value, ".json") && basename(value) == value && value != ".json"
+end
+
+theme_roots(state::ServerState) = [themes_dir(state), builtin_theme_dir(state)]
+
+function plain_json(value::AbstractDict)
+    return Dict{String,Any}(string(key) => plain_json(item) for (key, item) in value)
+end
+
+function plain_json(value::AbstractVector)
+    return Any[plain_json(item) for item in value]
+end
+
+plain_json(value) = value
+
+"""
+    strip_jsonc(text)
+
+Remove `//` and `/* */` comments and trailing commas from JSON text. Strings
+are preserved, including comment-like text and escaped quotes.
+"""
+function strip_jsonc(text::AbstractString)
+    chars = collect(String(text))
+    out = IOBuffer()
+    index = 1
+    in_string = false
+    escaped = false
+    while index <= length(chars)
+        char = chars[index]
+        if in_string
+            print(out, char)
+            if escaped
+                escaped = false
+            elseif char == '\\'
+                escaped = true
+            elseif char == '"'
+                in_string = false
+            end
+            index += 1
+        elseif char == '"'
+            in_string = true
+            print(out, char)
+            index += 1
+        elseif char == '/' && index < length(chars) && chars[index + 1] == '/'
+            index += 2
+            while index <= length(chars) && chars[index] != '\n'
+                index += 1
+            end
+        elseif char == '/' && index < length(chars) && chars[index + 1] == '*'
+            index += 2
+            while index < length(chars) &&
+                    !(chars[index] == '*' && chars[index + 1] == '/')
+                index += 1
+            end
+            index = min(index + 2, length(chars) + 1)
+        else
+            print(out, char)
+            index += 1
+        end
+    end
+    return strip_trailing_commas(String(take!(out)))
+end
+
+function strip_trailing_commas(text::String)
+    chars = collect(text)
+    out = IOBuffer()
+    index = 1
+    in_string = false
+    escaped = false
+    while index <= length(chars)
+        char = chars[index]
+        if in_string
+            print(out, char)
+            if escaped
+                escaped = false
+            elseif char == '\\'
+                escaped = true
+            elseif char == '"'
+                in_string = false
+            end
+            index += 1
+        elseif char == '"'
+            in_string = true
+            print(out, char)
+            index += 1
+        elseif char == ','
+            lookahead = index + 1
+            while lookahead <= length(chars) && isspace(chars[lookahead])
+                lookahead += 1
+            end
+            if lookahead <= length(chars) &&
+                    (chars[lookahead] == '}' || chars[lookahead] == ']')
+                index += 1
+            else
+                print(out, char)
+                index += 1
+            end
+        else
+            print(out, char)
+            index += 1
+        end
+    end
+    return String(take!(out))
+end
+
+"""
+    parse_theme_document(text)
+
+Parse one VS Code theme document. Comments and trailing commas are allowed.
+"""
+function parse_theme_document(text::AbstractString)
+    parsed = try
+        JSON.parse(strip_jsonc(text))
+    catch err
+        throw(ArgumentError(
+            "The theme is not valid JSON with comments: $(sprint(showerror, err))",
+        ))
+    end
+    parsed isa AbstractDict || throw(ArgumentError("The theme must be a JSON object."))
+    return plain_json(parsed)
+end
+
+function parse_hex_color(value::AbstractString)
+    text = lstrip(String(value), '#')
+    length(text) in (3, 4, 6, 8) || return nothing
+    length(text) in (3, 4) && (text = join((string(char, char) for char in text), ""))
+    channels = try
+        (
+            parse(Int, text[1:2], base=16),
+            parse(Int, text[3:4], base=16),
+            parse(Int, text[5:6], base=16),
+        )
+    catch
+        return nothing
+    end
+    return channels
+end
+
+function relative_luminance(rgb)
+    function channel(value)
+        scaled = value / 255
+        return scaled <= 0.04045 ? scaled / 12.92 : ((scaled + 0.055) / 1.055)^2.4
+    end
+    red, green, blue = rgb
+    return 0.2126 * channel(red) + 0.7152 * channel(green) + 0.0722 * channel(blue)
+end
+
+function infer_theme_type(colors::AbstractDict, fallback)
+    background = get(colors, "editor.background", nothing)
+    if background isa AbstractString
+        rgb = parse_hex_color(background)
+        if rgb !== nothing
+            return relative_luminance(rgb) < 0.5 ? "dark" : "light"
+        end
+    end
+    if fallback isa AbstractString && lowercase(fallback) in ("dark", "light")
+        return lowercase(fallback)
+    end
+    return "light"
+end
+
+function theme_type(document::AbstractDict, colors::AbstractDict, fallback)
+    value = get(document, "type", nothing)
+    if value isa AbstractString && lowercase(value) in ("dark", "light")
+        return lowercase(value)
+    end
+    return infer_theme_type(colors, fallback)
+end
+
+function theme_colors(document::AbstractDict)
+    raw = get(document, "colors", nothing)
+    raw === nothing && return Dict{String,Any}()
+    raw isa AbstractDict || throw(ArgumentError("The theme colors must be an object."))
+    colors = Dict{String,Any}()
+    for (key, value) in raw
+        value isa AbstractString ||
+            throw(ArgumentError("Theme color $(repr(key)) must be text."))
+        colors[string(key)] = String(value)
+    end
+    return colors
+end
+
+function theme_token_colors(document::AbstractDict)
+    raw = get(document, "tokenColors", nothing)
+    raw === nothing && return Any[]
+    raw isa AbstractVector || throw(ArgumentError("The theme tokenColors must be a list."))
+    tokens = Any[]
+    for entry in raw
+        entry isa AbstractDict ||
+            throw(ArgumentError("Each theme token rule must be an object."))
+        scope = get(entry, "scope", nothing)
+        if scope !== nothing && !(scope isa AbstractString || scope isa AbstractVector)
+            throw(ArgumentError("A theme token scope must be text or a list."))
+        end
+        settings = get(entry, "settings", nothing)
+        settings isa AbstractDict ||
+            throw(ArgumentError("Each theme token rule must have a settings object."))
+        push!(tokens, plain_json(entry))
+    end
+    return tokens
+end
+
+function merge_theme_documents(parent, child::AbstractDict)
+    colors = Dict{String,Any}()
+    tokens = Any[]
+    name = ""
+    fallback_type = nothing
+    if parent !== nothing
+        merge!(colors, parent["colors"])
+        append!(tokens, parent["tokenColors"])
+        name = parent["name"]
+        fallback_type = parent["type"]
+    end
+    merge!(colors, theme_colors(child))
+    append!(tokens, theme_token_colors(child))
+    raw_name = get(child, "name", name)
+    name = raw_name isa AbstractString ? String(raw_name) : String(name)
+    type = theme_type(child, colors, fallback_type)
+    return Dict{String,Any}(
+        "name" => name,
+        "type" => type,
+        "colors" => colors,
+        "tokenColors" => tokens,
+    )
+end
+
+function canonical_theme_path(path::AbstractString)
+    expanded = abspath(expanduser(String(path)))
+    return ispath(expanded) ? realpath(expanded) : normpath(expanded)
+end
+
+function theme_path_allowed(path::AbstractString, roots)
+    candidate = canonical_theme_path(path)
+    separator = Base.Filesystem.path_separator
+    for root in roots
+        root_path = canonical_theme_path(root)
+        if candidate == root_path || startswith(candidate, root_path * separator)
+            return true
+        end
+    end
+    return false
+end
+
+function resolve_theme_include(
+    include::AbstractString,
+    base_dir::AbstractString,
+    roots,
+)
+    item = String(include)
+    candidates = isabspath(item) ? [item] : [joinpath(base_dir, item)]
+    if !isabspath(item) && length(roots) >= 2
+        push!(candidates, joinpath(roots[2], item))
+    end
+    for candidate in candidates
+        isfile(candidate) || continue
+        theme_path_allowed(candidate, roots) ||
+            throw(ArgumentError("Theme include is outside the theme directories."))
+        return candidate
+    end
+    throw(ArgumentError("Theme include not found: $(repr(item))."))
+end
+
+function load_theme_file(
+    path::AbstractString,
+    roots,
+    seen::Set{String},
+    fallback_type,
+)
+    resolved = canonical_theme_path(path)
+    theme_path_allowed(resolved, roots) ||
+        throw(ArgumentError("Theme path is outside the theme directories."))
+    isfile(resolved) || throw(ArgumentError("Theme file not found: $(basename(resolved))."))
+    resolved in seen && throw(ArgumentError("Theme include cycle at $(basename(resolved))."))
+
+    document = parse_theme_document(read(resolved, String))
+    parent = nothing
+    include = get(document, "include", nothing)
+    if include !== nothing
+        includes = if include isa AbstractString
+            [include]
+        elseif include isa AbstractVector
+            include
+        else
+            throw(ArgumentError("The theme include must be a path or a list of paths."))
+        end
+        for item in includes
+            item isa AbstractString ||
+                throw(ArgumentError("The theme include must be a path or a list of paths."))
+            parent_path = resolve_theme_include(item, dirname(resolved), roots)
+            branch_seen = copy(seen)
+            push!(branch_seen, resolved)
+            loaded = load_theme_file(parent_path, roots, branch_seen, fallback_type)
+            parent = parent === nothing ? loaded : merge_theme_documents(parent, loaded)
+        end
+    end
+    return merge_theme_documents(parent, document)
+end
+
+function load_builtin_theme(
+    state::ServerState,
+    id::AbstractString,
+    errors::Vector{String},
+)
+    info = BUILTIN_THEMES[id]
+    path = joinpath(builtin_theme_dir(state), info.file)
+    theme = try
+        load_theme_file(path, theme_roots(state), Set{String}(), info.type)
+    catch err
+        err isa InterruptException && rethrow()
+        push!(errors, "Could not load the $(info.label) theme: $(sprint(showerror, err))")
+        return nothing
+    end
+    theme["id"] = id
+    theme["label"] = info.label
+    return theme
+end
+
+function load_custom_theme(state::ServerState, filename::AbstractString)
+    path = joinpath(themes_dir(state), filename)
+    theme = load_theme_file(path, theme_roots(state), Set{String}(), "light")
+    theme["id"] = String(filename)
+    theme["label"] = String(filename)
+    return theme
+end
+
+function imported_theme_names(state::ServerState)
+    dir = themes_dir(state)
+    isdir(dir) || return String[]
+    return sort!([
+        name for name in readdir(dir)
+        if endswith(name, ".json") && isfile(joinpath(dir, name))
+    ])
+end
+
+"""
+    theme_payload(state)
+
+The active theme, both built-ins, the picker choices, and any load error. For
+`system`, `theme` is `nothing` and the client picks light or dark.
+"""
+function theme_payload(state::ServerState)
+    mode = state.options.theme
+    errors = String[]
+    light = load_builtin_theme(state, "light", errors)
+    dark = load_builtin_theme(state, "dark", errors)
+
+    active = if mode == "light"
+        light
+    elseif mode == "dark"
+        dark
+    elseif mode == THEME_SYSTEM
+        nothing
+    else
+        try
+            load_custom_theme(state, mode)
+        catch err
+            err isa InterruptException && rethrow()
+            push!(errors, "Could not load theme $(repr(mode)): $(sprint(showerror, err))")
+            nothing
+        end
+    end
+
+    return Dict{String,Any}(
+        "mode" => mode,
+        "theme" => active,
+        "light" => light,
+        "dark" => dark,
+        "builtins" => [
+            Dict("id" => "light", "label" => BUILTIN_THEMES["light"].label),
+            Dict("id" => "dark", "label" => BUILTIN_THEMES["dark"].label),
+        ],
+        "imported" => imported_theme_names(state),
+        "error" => isempty(errors) ? nothing : join(errors, " "),
+    )
+end
+
+function write_theme_selection(config_path::AbstractString, theme::AbstractString)
+    data = read_config_data(config_path)
+    data["theme"] = String(theme)
+    write_config_data(data, config_path)
+    return nothing
+end
+
+"""
+    set_theme!(state, selection)
+
+Validate and persist one theme selection. A broken or missing theme file throws
+before the config changes, so the previous theme stays active.
+"""
+function set_theme!(state::ServerState, selection::AbstractString)
+    value = String(selection)
+    valid_theme_selection(value) ||
+        throw(ArgumentError("Unknown theme $(repr(value))."))
+    if value != THEME_SYSTEM && !haskey(BUILTIN_THEMES, value)
+        load_custom_theme(state, value)
+    end
+    write_theme_selection(state.config_path, value)
+    options = state.options
+    lock(state.lock) do
+        state.options = SourcebooksOptions(;
+            host=options.host,
+            port=options.port,
+            port_hint=options.port_hint,
+            launch_browser=options.launch_browser,
+            recent_limit=options.recent_limit,
+            theme=value,
+        )
+    end
+    return nothing
+end
+
+"""
+    import_theme!(state, name, content)
+
+Validate one uploaded theme and move it into the themes directory. A broken
+theme throws and leaves the previous theme and the directory unchanged.
+"""
+function import_theme!(
+    state::ServerState,
+    name::AbstractString,
+    content::AbstractString,
+)
+    filename = String(name)
+    (endswith(filename, ".json") && basename(filename) == filename && filename != ".json") ||
+        throw(ArgumentError("The theme name must be a .json file name."))
+    dir = themes_dir(state)
+    mkpath(dir)
+    temp = joinpath(dir, ".$(uuid4()).tmp")
+    write(temp, String(content))
+    try
+        load_theme_file(temp, theme_roots(state), Set{String}(), "light")
+    catch
+        rm(temp; force=true)
+        rethrow()
+    end
+    mv(temp, joinpath(dir, filename); force=true)
+    set_theme!(state, filename)
+    return nothing
+end

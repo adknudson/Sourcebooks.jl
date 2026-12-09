@@ -194,7 +194,8 @@ end
         left.port == right.port &&
         left.port_hint == right.port_hint &&
         left.launch_browser == right.launch_browser &&
-        left.recent_limit == right.recent_limit
+        left.recent_limit == right.recent_limit &&
+        left.theme == right.theme
 
     defaults = Sourcebooks.SourcebooksOptions()
     @test same_options(Sourcebooks.load_options(config), defaults)
@@ -205,6 +206,7 @@ end
     port_hint = 4321
     launch_browser = false
     recent_limit = 5
+    theme = "dark"
     unknown = "keep"
     """)
     options = Sourcebooks.load_options(config)
@@ -213,6 +215,7 @@ end
     @test options.port_hint == 4321
     @test !options.launch_browser
     @test options.recent_limit == 5
+    @test options.theme == "dark"
 
     resolved = Sourcebooks.resolve_options(;
         host="127.0.0.1",
@@ -227,6 +230,7 @@ end
     @test resolved.port_hint == 7000
     @test resolved.launch_browser
     @test resolved.recent_limit == 10
+    @test resolved.theme == "dark"
 
     # An invalid value falls back to its default and names the file and key.
     write(config, """
@@ -288,6 +292,148 @@ end
         @test state.options.host == "127.0.0.1"
         @test state.options.port == 0
         @test !state.options.launch_browser
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
+@testset "theme store" begin
+    config_root = mktempdir()
+    config = joinpath(config_root, "config.toml")
+    themes = joinpath(config_root, "themes")
+    write(config, "host = \"127.0.0.1\"\nrecent_limit = 3\n")
+
+    start_theme_server() = Sourcebooks.start_server(;
+        options=Sourcebooks.resolve_options(; host="127.0.0.1", port=0, config_path=config),
+        token=SERVER_TOKEN,
+        config_path=config,
+        frontend_dir=SERVER_FRONTEND_ROOT,
+    )
+
+    @test isfile(joinpath(SERVER_FRONTEND_ROOT, "themes", "dark_vs.json"))
+    @test isfile(joinpath(SERVER_FRONTEND_ROOT, "themes", "light_vs.json"))
+
+    @test Sourcebooks.parse_theme_document("""
+    {
+      // a comment
+      "a": "http://example.com/not-a-comment",
+      "b": "/* not a comment */",
+      "c": "a \\" // still a string",
+      "d": [1, 2,],
+    }
+    """) == Dict(
+        "a" => "http://example.com/not-a-comment",
+        "b" => "/* not a comment */",
+        "c" => "a \" // still a string",
+        "d" => [1, 2],
+    )
+    @test Sourcebooks.parse_theme_document("{/* block */\"a\": 1,}") == Dict("a" => 1)
+
+    state = start_theme_server()
+    base = "http://127.0.0.1:$(state.port)"
+    try
+        payload = response_msgpack(server_get("$base/api/theme"))
+        @test payload["mode"] == "system"
+        @test payload["theme"] === nothing
+        @test payload["light"]["type"] == "light"
+        @test payload["dark"]["type"] == "dark"
+        @test length(payload["light"]["colors"]) > 10
+        @test length(payload["dark"]["tokenColors"]) > 10
+        @test payload["error"] === nothing
+        @test any(choice -> choice["id"] == "dark", payload["builtins"])
+
+        set_dark = response_msgpack(server_post(base * "/api/theme", SERVER_TOKEN,
+            Dict("theme" => "dark")))
+        @test set_dark["mode"] == "dark"
+        @test set_dark["theme"]["id"] == "dark"
+        @test set_dark["theme"]["type"] == "dark"
+        @test Sourcebooks.load_options(config).theme == "dark"
+        config_data = TOML.parsefile(config)
+        @test config_data["theme"] == "dark"
+        @test config_data["host"] == "127.0.0.1"
+        @test config_data["recent_limit"] == 3
+
+        bad_theme = server_post(base * "/api/theme", SERVER_TOKEN,
+            Dict("theme" => "missing.json"))
+        @test bad_theme.status == 400
+        @test Sourcebooks.load_options(config).theme == "dark"
+
+        custom_text = """
+        {
+          // comments are allowed
+          "name": "Custom Test",
+          "type": "dark",
+          "colors": {
+            "editor.background": "#101010",
+            "editor.foreground": "#EEEEEE",
+          },
+          "tokenColors": [
+            { "scope": "comment", "settings": { "foreground": "#00FF00" } },
+          ],
+        }
+        """
+        imported = response_msgpack(server_post(base * "/api/theme/import", SERVER_TOKEN,
+            Dict("name" => "custom.json", "content" => custom_text)))
+        @test imported["mode"] == "custom.json"
+        @test imported["theme"]["name"] == "Custom Test"
+        @test imported["theme"]["type"] == "dark"
+        @test imported["theme"]["colors"]["editor.background"] == "#101010"
+        @test isfile(joinpath(themes, "custom.json"))
+        @test "custom.json" in imported["imported"]
+        @test Sourcebooks.load_options(config).theme == "custom.json"
+
+        broken = server_post(base * "/api/theme/import", SERVER_TOKEN,
+            Dict("name" => "broken.json", "content" => "{ broken"))
+        @test broken.status == 400
+        @test !isfile(joinpath(themes, "broken.json"))
+        still_custom = response_msgpack(server_get("$base/api/theme"))
+        @test still_custom["mode"] == "custom.json"
+
+        write(joinpath(themes, "parent.json"), """
+        {
+          "name": "Parent",
+          "colors": {
+            "editor.background": "#202020",
+            "titleBar.activeBackground": "#303030",
+          },
+          "tokenColors": [
+            { "scope": "comment", "settings": { "foreground": "#00FF00" } },
+          ],
+        }
+        """)
+        child_text = """
+        {
+          "name": "Child",
+          "include": "./parent.json",
+          "colors": { "editor.background": "#111111" },
+          "tokenColors": [
+            { "scope": "keyword", "settings": { "foreground": "#FF00FF" } },
+          ],
+        }
+        """
+        merged = response_msgpack(server_post(base * "/api/theme/import", SERVER_TOKEN,
+            Dict("name" => "child.json", "content" => child_text)))
+        @test merged["theme"]["name"] == "Child"
+        @test merged["theme"]["colors"]["editor.background"] == "#111111"
+        @test merged["theme"]["colors"]["titleBar.activeBackground"] == "#303030"
+        @test length(merged["theme"]["tokenColors"]) == 2
+        @test merged["theme"]["type"] == "dark"
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+
+    # A broken configured file falls back while keeping the built-ins.
+    write(config, "theme = \"broken.json\"\n")
+    write(joinpath(themes, "broken.json"), "{ broken")
+    state = start_theme_server()
+    base = "http://127.0.0.1:$(state.port)"
+    try
+        broken_payload = response_msgpack(server_get("$base/api/theme"))
+        @test broken_payload["mode"] == "broken.json"
+        @test broken_payload["theme"] === nothing
+        @test broken_payload["light"]["type"] == "light"
+        @test broken_payload["dark"]["type"] == "dark"
+        @test broken_payload["error"] isa String
     finally
         Sourcebooks.stop_server!(state)
     end
@@ -356,11 +502,15 @@ end
             @test response.status == 200
             @test response_text(response) == "OK!"
 
-            response = HTTP.get(base * "/"; status_exception=false)
+            response = HTTP.get(base * "/"; cookies=false, status_exception=false)
             @test response.status == 403
             @test occursin("session token", response_text(response))
 
-            response = server_get(base * "/api/home", "wrong-token")
+            response = HTTP.get(base * "/api/home";
+                headers=auth_headers("wrong-token"),
+                cookies=false,
+                status_exception=false,
+            )
             @test response.status == 403
 
             response = server_get("$base/?token=$SERVER_TOKEN"; headers=Pair{String,String}[])

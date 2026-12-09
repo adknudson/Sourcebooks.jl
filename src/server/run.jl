@@ -43,6 +43,7 @@ function resolve_options(;
         port_hint=port_hint === nothing ? options.port_hint : Int(port_hint),
         launch_browser=launch_browser === nothing ? options.launch_browser : Bool(launch_browser),
         recent_limit=recent_limit === nothing ? options.recent_limit : Int(recent_limit),
+        theme=options.theme,
     )
 end
 
