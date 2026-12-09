@@ -1,22 +1,68 @@
-import { LATEX_SYMBOLS, OPERATOR_SYMBOLS } from "./JuliaSymbols.js";
+import {
+  EMOJI_SYMBOLS,
+  LATEX_SYMBOLS,
+  OPERATOR_SYMBOLS,
+  SUB_CHARMAP,
+  SUP_CHARMAP,
+} from "./JuliaSymbols.js";
 
 const DEBOUNCE_MS = 75;
-const LATEX_QUERY = /\\[\p{L}\p{N}]*$/u;
+const SYMBOL_QUERY = /\\[\p{L}\p{N}!()+\-/:=\^_<>]*$/u;
 const OPERATOR_QUERY = /\.:[^\s"'`()[\]{},.=]*$/u;
+const LATEX_ENTRIES = Object.entries(LATEX_SYMBOLS);
+const EMOJI_ENTRIES = Object.entries(EMOJI_SYMBOLS);
 
-function latexResult(ctx) {
-  const match = ctx.matchBefore(LATEX_QUERY);
+/**
+ * Convert a `\^` or `\_` run to superscript or subscript characters. Return
+ * `null` when the text is not a script run or no character maps. Unknown
+ * characters are dropped, matching Pluto.jl.
+ *
+ * @param {string} text
+ */
+export function unicodeScript(text) {
+  const charmap = text.startsWith("\\^")
+    ? SUP_CHARMAP
+    : text.startsWith("\\_")
+      ? SUB_CHARMAP
+      : null;
+  if (!charmap) return null;
+  const converted = [...text.slice(2)].map((char) => charmap[char] ?? "").join("");
+  return converted || null;
+}
+
+function symbolOptions(ctx) {
+  const match = ctx.matchBefore(SYMBOL_QUERY);
   if (!match) return null;
-  const options = Object.entries(LATEX_SYMBOLS)
-    .filter(([label]) => label.startsWith(match.text))
-    .map(([label, symbol]) => ({
-      label,
-      apply: symbol,
-      detail: symbol,
-      type: "text",
-    }));
+  const text = match.text;
+
+  // Pluto.jl turns any run after `\^` or `\_` into superscript or subscript
+  // characters. That covers sequences the LaTeX table does not list, such as
+  // `\^23` or `\_12`.
+  const converted = unicodeScript(text);
+  if (converted !== null) {
+    return {
+      from: match.from,
+      to: ctx.pos,
+      // The label is the source text, so a filter would compare it with the
+      // superscript result and hide the option.
+      filter: false,
+      options: [{ label: text, apply: converted, detail: converted, type: "text" }],
+    };
+  }
+
+  const options = [];
+  for (const [label, symbol] of LATEX_ENTRIES) {
+    if (label.startsWith(text)) {
+      options.push({ label, apply: symbol, detail: symbol, type: "text" });
+    }
+  }
+  for (const [label, symbol] of EMOJI_ENTRIES) {
+    if (label.startsWith(text)) {
+      options.push({ label, apply: symbol, detail: symbol, type: "text" });
+    }
+  }
   if (options.length === 0) return null;
-  return { from: match.from, to: ctx.pos, options, filter: true };
+  return { from: match.from, to: ctx.pos, options };
 }
 
 function operatorResult(ctx) {
@@ -39,9 +85,9 @@ function isBoringContext(ctx) {
 }
 
 /**
- * Build a CodeMirror completion source backed by the server. Latex and
- * operator symbols resolve locally. A server request that fails or arrives
- * after the context is stale returns no options, so typing never blocks.
+ * Build a CodeMirror completion source backed by the server. Julia symbols and
+ * operator names resolve locally. A server request that fails or arrives after
+ * the context is stale returns no options, so typing never blocks.
  *
  * @param {(payload: { code: string, pos: number }) => Promise<any>} requestCompletion
  */
@@ -49,8 +95,8 @@ export function juliaCompletionSource(requestCompletion) {
   let sequence = 0;
 
   return async (ctx) => {
-    const latex = latexResult(ctx);
-    if (latex) return latex;
+    const symbols = symbolOptions(ctx);
+    if (symbols) return symbols;
     const operators = operatorResult(ctx);
     if (operators) return operators;
     if (isBoringContext(ctx)) return null;
