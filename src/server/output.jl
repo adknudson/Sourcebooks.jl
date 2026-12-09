@@ -57,14 +57,14 @@ function compact_value_preview(value, limit::Int)
     return truncated ? text * "…" : text
 end
 
-function table_output(value, page::Int)
+function table_output(value, page::Int; max_rows::Int=TABLE_PAGE_ROWS)
     rows = Tables.rows(value)
     schema = Tables.schema(rows)
     names = isnothing(schema) ? nothing : schema.names
     data = Vector{String}[]
     has_more = false
     for row in Iterators.drop(rows, page * TABLE_PAGE_ROWS)
-        if length(data) == TABLE_PAGE_ROWS
+        if length(data) == max_rows
             has_more = true
             break
         end
@@ -105,11 +105,11 @@ function render_mime(value, mime::MIME)
     return Dict("mime" => "text/html", "body" => text)
 end
 
-function render_cell_output(value)
+function render_cell_output(value; table_rows::Int=TABLE_PAGE_ROWS)
     value === nothing && return nothing
     return Base.invokelatest() do
         try
-            Tables.istable(value) && return table_output(value, 0)
+            Tables.istable(value) && return table_output(value, 0; max_rows=table_rows)
         catch err
             err isa InterruptException && rethrow()
         end

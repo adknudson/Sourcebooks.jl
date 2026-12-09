@@ -1,4 +1,5 @@
 using Test
+using Base64
 using Dates
 using HTTP
 using TOML
@@ -238,6 +239,12 @@ end
     @test recent[1].name == "First"
     @test recent[1].last_opened == ""
 
+    directory_config = mkpath(joinpath(root, "directory-config.toml"))
+    existing = joinpath(directory_config, "keep.txt")
+    write(existing, "keep this file")
+    @test_throws ArgumentError Sourcebooks.clear_recent!(config_path=directory_config)
+    @test read(existing, String) == "keep this file"
+
     if !Sys.iswindows() && !Sys.isapple()
         withenv("SOURCEBOOKS_CONFIG" => "", "XDG_CONFIG_HOME" => "") do
             @test Sourcebooks.default_config_path() == joinpath(homedir(), ".config", "Sourcebooks", "config.toml")
@@ -302,6 +309,12 @@ end
     """)
     fallback = nothing
     @test_logs (:warn, r"`host`") (:warn, r"`port`") (:warn, r"`port_hint`") (:warn, r"`launch_browser`") (:warn, r"`recent_limit`") begin
+        fallback = Sourcebooks.load_options(config)
+    end
+    @test same_options(fallback, defaults)
+
+    write(config, "port = true\nport_hint = false\nrecent_limit = true\n")
+    @test_logs (:warn, r"`port`") (:warn, r"`port_hint`") (:warn, r"`recent_limit`") begin
         fallback = Sourcebooks.load_options(config)
     end
     @test same_options(fallback, defaults)
@@ -448,6 +461,31 @@ end
         @test !isfile(joinpath(themes, "broken.json"))
         still_custom = response_msgpack(server_get("$base/api/theme"))
         @test still_custom["mode"] == "custom.json"
+
+        write(joinpath(themes, "inherits-custom.json"), """{"include":"./custom.json"}""")
+        for parent in ("custom.json", "inherits-custom.json")
+            rejected = server_post(base * "/api/theme/import", SERVER_TOKEN, Dict(
+                "name" => "custom.json", "content" => """{"include":"./$parent"}""",
+            ))
+            @test rejected.status == 400
+            @test read(joinpath(themes, "custom.json"), String) == custom_text
+            @test response_msgpack(server_get("$base/api/theme"))["theme"] == imported["theme"]
+        end
+
+        config_text = read(config, String)
+        rm(config)
+        mkdir(config)
+        try
+            rejected = server_post(base * "/api/theme/import", SERVER_TOKEN, Dict(
+                "name" => "custom.json", "content" => """{"name":"Replacement","type":"light"}""",
+            ))
+            @test rejected.status == 400
+            @test read(joinpath(themes, "custom.json"), String) == custom_text
+            @test response_msgpack(server_get("$base/api/theme"))["theme"] == imported["theme"]
+        finally
+            rm(config)
+            write(config, config_text)
+        end
 
         write(joinpath(themes, "parent.json"), """
         {
@@ -1084,10 +1122,57 @@ end
             absent = server_get("$base/print/$(uuid4())")
             @test absent.status == 404
 
-            before = response_msgpack(server_get("$base/api/sessions/$session_id"))["last_saved"]
-            server_get("$base/print/$session_id?sheet=summary.jl")
-            after = response_msgpack(server_get("$base/api/sessions/$session_id"))["last_saved"]
-            @test after == before
+            print_root = copy_server_example()
+            print_id, running = Sourcebooks.open_session!(state, print_root)
+            report_cell_id = uuid4()
+            Sourcebooks.add_cell!(running.session, "summary.jl",
+                "squares = [(n=i, square=i^2) for i in 1:25]";
+                id=report_cell_id, metadata=Dict("width" => "half", "title" => "Squares"))
+            Sourcebooks.add_sheet!(running.session, "appendix.jl"; kind=:summary)
+            save_project(running.session)
+            before = response_msgpack(server_get("$base/api/sessions/$print_id"))
+
+            report = server_get("$base/print/$print_id?sheet=summary.jl")
+            embedded = match(r"<script type=\"application/octet-stream\" id=\"print-report\">([^<]+)</script>",
+                response_text(report))
+            data = Sourcebooks.unpack_msgpack(base64decode(embedded[1]))
+            sheet = only(data["sheets"])
+            @test sheet["name"] == "summary.jl"
+            card = only(card for card in sheet["cards"] if card["id"] == string(report_cell_id))
+            @test card["metadata"] == Dict("width" => "half", "title" => "Squares")
+            @test length(card["output"]["body"]["rows"]) == 25
+            @test !card["output"]["body"]["has_more"]
+            @test !haskey(card, "code")
+
+            all_report = response_text(server_get("$base/print/$print_id"))
+            @test occursin("summary.jl, appendix.jl", all_report)
+            after = response_msgpack(server_get("$base/api/sessions/$print_id"))
+            @test after["last_saved"] == before["last_saved"]
+            @test after["stats"] == before["stats"]
+
+            sheet_path = joinpath(print_root, "src", "summary.jl")
+            backup = sheet_path * ".saved"
+            ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$print_id"
+            HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+                ws_receive_until(ws, msg -> msg["type"] == "session")
+                update = Dict("cell_id" => string(report_cell_id), "code" => "squares = 81")
+                mv(sheet_path, backup)
+                mkdir(sheet_path)
+                try
+                    failed = ws_send_action(ws, "update_cell", update)
+                    @test failed["type"] == "error"
+                    @test value(running.session, :squares) == 81
+
+                    blocked_print = server_get("$base/print/$print_id?sheet=summary.jl")
+                    @test blocked_print.status == 409
+                    @test occursin("Save the project before printing", response_text(blocked_print))
+                finally
+                    rm(sheet_path)
+                    mv(backup, sheet_path)
+                end
+                @test ws_send_action(ws, "update_cell", update)["type"] == "ack"
+                @test server_get("$base/print/$print_id?sheet=summary.jl").status == 200
+            end
         end
 
         @testset "websocket subscribe, cell edits, auto-save, sheets, and imports" begin
@@ -1436,6 +1521,55 @@ end
                 end
             end
         end
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
+@testset "edit summary width without rewriting existing metadata" begin
+    state, _ = start_test_server()
+    base = "http://127.0.0.1:$(state.port)"
+    root = copy_server_example()
+    headline_id = "30000000-0000-4000-8000-000000000002"
+    path = joinpath(root, "src", "summary.jl")
+    write(path, replace(read(path, String), "# ╔═╡ $headline_id\n" => """
+        # ╔═╡ $headline_id
+        # ╠═╡ width = "wide"
+        # ╠═╡ title = 12
+        # ╠═╡ dates = [2026-12-08]
+        # ╠═╡ time = 12:30:00
+        # ╠═╡ serial = 9007199254740993
+        """))
+    try
+        id, running = Sourcebooks.open_session!(state, root)
+        response = server_get("$base/api/sessions/$id")
+        @test response.status == 200
+        metadata = response_msgpack(response)["cells"][headline_id]["metadata"]
+        @test metadata["dates"] == ["2026-12-08"]
+        @test metadata["time"] == string(Time(12, 30))
+
+        ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$id"
+        HTTP.WebSockets.open(ws_url; headers=cookie_headers()) do ws
+            ws_receive_until(ws, msg -> msg["type"] == "session")
+            invalid = ws_send_action(ws, "update_cell", Dict(
+                "cell_id" => headline_id, "metadata_patch" => Dict("extra" => nothing),
+            ))
+            @test invalid["type"] == "error"
+            @test invalid["code"] == "invalid_argument"
+            @test !haskey(Sourcebooks.get_cell(running.session, UUID(headline_id)).metadata, "extra")
+
+            updated = ws_send_action(ws, "update_cell", Dict(
+                "cell_id" => headline_id, "metadata_patch" => Dict("width" => "third"),
+            ))
+            @test updated["type"] == "ack"
+            @test updated["session"]["stats"]["cells_evaluated"] == 0
+        end
+
+        reopened = open_project(root)
+        @test Sourcebooks.get_cell(reopened, UUID(headline_id)).metadata == Dict(
+            "width" => "third", "title" => 12, "dates" => [Date(2026, 12, 8)],
+            "time" => Time(12, 30), "serial" => 9007199254740993,
+        )
     finally
         Sourcebooks.stop_server!(state)
     end

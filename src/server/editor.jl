@@ -308,7 +308,9 @@ function mutate_session!(f::Function, state::ServerState, id::UUID;
 
     snapshot, extra = lock(running.lock) do
         extra_value = f(running.session)
+        running.has_unsaved_changes = true
         save_project(running.session)
+        running.has_unsaved_changes = false
         running.last_saved = timestamp()
         return session_state_payload_unlocked(id, running), extra_value
     end
@@ -412,14 +414,19 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         disabled = optional_bool_field(data, "disabled")
         sheet = optional_string_field(data, "sheet")
         metadata = optional_dict_field(data, "metadata")
+        metadata_patch = optional_dict_field(data, "metadata_patch")
+        metadata !== nothing && metadata_patch !== nothing &&
+            throw(ArgumentError("Set either metadata or metadata_patch, not both."))
         metadata === nothing || (metadata = validate_cell_metadata(metadata))
+        metadata_patch === nothing || (metadata_patch = validate_cell_metadata(metadata_patch))
         force_run = something(optional_bool_field(data, "force_run"), false)
 
         snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
             existing = get_cell(session, cell_id)
+            next_metadata = metadata_patch === nothing ? metadata : merge(existing.metadata, metadata_patch)
             unchanged_code = code === nothing || code == existing.code
             unchanged_other = layer === nothing && folded === nothing &&
-                disabled === nothing && sheet === nothing && metadata === nothing
+                disabled === nothing && sheet === nothing && next_metadata === nothing
             if force_run && unchanged_code && unchanged_other && !existing.disabled
                 apply_change!(session; seeds=Set{UUID}((cell_id,)))
             else
@@ -428,7 +435,7 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
                     layer=layer,
                     folded=folded,
                     disabled=disabled,
-                    metadata=metadata,
+                    metadata=next_metadata,
                     sheet=sheet,
                 )
             end

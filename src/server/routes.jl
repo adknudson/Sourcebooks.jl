@@ -187,6 +187,20 @@ function html_escape(text::AbstractString)
     )
 end
 
+const PRINT_TABLE_ROWS = 501 * TABLE_PAGE_ROWS
+
+function print_card_payload(session::Session, id::UUID)
+    cell = get_cell(session, id)
+    status = get(session.statuses, id, :error)
+    return Dict(
+        "id" => string(id),
+        "metadata" => Dict(key => cell.metadata[key] for key in ("title", "width") if haskey(cell.metadata, key)),
+        "definitions" => [string(sym) for sym in inspect(session, id).definitions],
+        "output" => render_cell_output(visible_cell_output(session, cell); table_rows=PRINT_TABLE_ROWS),
+        "error" => cell_error_payload(session, cell, status),
+    )
+end
+
 """
     serve_print_page(state, id, requested_sheet)
 
@@ -203,29 +217,38 @@ function serve_print_page(
     running = get_running_session(state, id)
     running === nothing && return text_response(404, "Session not found.")
 
-    project_name, all_sheets = lock(running.lock) do
-        (running.session.project.name, ordered_sheets(running.session))
-    end
-    summary_sheets = [sheet for sheet in all_sheets if sheet.kind === :summary]
-
-    if requested_sheet !== nothing && !isempty(requested_sheet)
-        selected = findfirst(sheet -> sheet.name == requested_sheet, summary_sheets)
-        if selected === nothing
-            any(sheet -> sheet.name == requested_sheet, all_sheets) ||
-                return text_response(404, "Sheet not found.")
-            return text_response(400, "Only summary sheets can print.")
-        end
-        summary_sheets = [summary_sheets[selected]]
-    end
-    isempty(summary_sheets) &&
-        return text_response(400, "This project has no summary sheets to print.")
-
-    names = [sheet.name for sheet in summary_sheets]
-    title = "$project_name — $(join(names, ", "))"
     path = joinpath(state.frontend_dir, "print.html")
     isfile(path) || return text_response(500, "Print page not found.")
+
+    report = lock(running.lock) do
+        session = running.session
+        all_sheets = ordered_sheets(session)
+        if requested_sheet !== nothing && !isempty(requested_sheet)
+            filter!(sheet -> sheet.name == requested_sheet, all_sheets)
+            isempty(all_sheets) && return text_response(404, "Sheet not found.")
+            only(all_sheets).kind === :summary || return text_response(400, "Only summary sheets can print.")
+        end
+        summary_sheets = filter(sheet -> sheet.kind === :summary, all_sheets)
+        isempty(summary_sheets) && return text_response(400, "This project has no summary sheets to print.")
+        running.has_unsaved_changes &&
+            return text_response(409, "Save the project before printing. The last save failed.")
+
+        return Dict(
+            "name" => session.project.name,
+            "sheets" => [Dict(
+                "name" => sheet.name,
+                "cards" => [print_card_payload(session, cell_id) for cell_id in sheet.display_order],
+            ) for sheet in summary_sheets],
+        )
+    end
+    report isa HTTP.Response && return report
+
+    names = [sheet["name"] for sheet in report["sheets"]]
+    title = "$(report["name"]) — $(join(names, ", "))"
+    # Base64 prevents report data from closing the HTML script element.
     html = replace(read(path, String),
-        "{{SOURCEBOOKS_PRINT_TITLE}}" => html_escape(title))
+        "{{SOURCEBOOKS_PRINT_TITLE}}" => html_escape(title),
+        "{{SOURCEBOOKS_PRINT_REPORT}}" => Base64.base64encode(pack_msgpack(report)))
     return text_response(200, html;
         content_type="text/html; charset=utf-8",
         cache_control="no-store",

@@ -334,7 +334,6 @@ export function Cell({
                 <${CellInput}
                   cellId=${cell.id}
                   localCode=${localCode}
-                  remoteCode=${cell.code}
                   focusAfterCreation=${focusAfterCreation}
                   onChange=${(nextCode) => onChangeCode(cell.id, nextCode)}
                   onSubmit=${() => onRunCell(cell.id)}

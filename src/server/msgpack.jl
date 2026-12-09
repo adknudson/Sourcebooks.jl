@@ -17,7 +17,7 @@ function prepare_msgpack(value::Dates.DateTime)
     millis = Int64(Dates.value(value - Dates.DateTime(1970)))
     return MsgPack.Extension(MSGPACK_DATE_EXT, copy(reinterpret(UInt8, [millis])))
 end
-prepare_msgpack(value::Union{UUID,VersionNumber,MIME,Symbol}) = string(value)
+prepare_msgpack(value::Union{UUID,VersionNumber,MIME,Symbol,Dates.Date,Dates.Time}) = string(value)
 prepare_msgpack(value) = value
 
 function normalize_unpacked(ext::MsgPack.Extension)
