@@ -40,8 +40,7 @@ end
 function start_test_server()
     config = joinpath(mktempdir(), "config.toml")
     state = Sourcebooks.start_server(;
-        host="127.0.0.1",
-        port=0,
+        options=Sourcebooks.SourcebooksOptions(host="127.0.0.1", port=0),
         token=SERVER_TOKEN,
         config_path=config,
         frontend_dir=SERVER_FRONTEND_ROOT,
@@ -186,6 +185,114 @@ end
     end
 end
 
+@testset "server options" begin
+    root = mktempdir()
+    config = joinpath(root, "config.toml")
+
+    same_options(left, right) =
+        left.host == right.host &&
+        left.port == right.port &&
+        left.port_hint == right.port_hint &&
+        left.launch_browser == right.launch_browser &&
+        left.recent_limit == right.recent_limit
+
+    defaults = Sourcebooks.SourcebooksOptions()
+    @test same_options(Sourcebooks.load_options(config), defaults)
+
+    write(config, """
+    host = "0.0.0.0"
+    port = 5678
+    port_hint = 4321
+    launch_browser = false
+    recent_limit = 5
+    unknown = "keep"
+    """)
+    options = Sourcebooks.load_options(config)
+    @test options.host == "0.0.0.0"
+    @test options.port == 5678
+    @test options.port_hint == 4321
+    @test !options.launch_browser
+    @test options.recent_limit == 5
+
+    resolved = Sourcebooks.resolve_options(;
+        host="127.0.0.1",
+        port=6000,
+        port_hint=7000,
+        launch_browser=true,
+        recent_limit=10,
+        config_path=config,
+    )
+    @test resolved.host == "127.0.0.1"
+    @test resolved.port == 6000
+    @test resolved.port_hint == 7000
+    @test resolved.launch_browser
+    @test resolved.recent_limit == 10
+
+    # An invalid value falls back to its default and names the file and key.
+    write(config, """
+    host = 123
+    port = "nope"
+    port_hint = -1
+    launch_browser = "yes"
+    recent_limit = 0
+    """)
+    fallback = nothing
+    @test_logs (:warn, r"`host`") (:warn, r"`port`") (:warn, r"`port_hint`") (:warn, r"`launch_browser`") (:warn, r"`recent_limit`") begin
+        fallback = Sourcebooks.load_options(config)
+    end
+    @test same_options(fallback, defaults)
+
+    # A malformed file falls back to the defaults.
+    write(config, "[[[")
+    malformed = nothing
+    @test_logs (:warn, r"Could not read") begin
+        malformed = Sourcebooks.load_options(config)
+    end
+    @test same_options(malformed, defaults)
+
+    # Options and recent entries share one file without clobbering each other.
+    write(config, """
+    host = "0.0.0.0"
+    port = 5555
+    unknown = "keep"
+    """)
+    project_root = joinpath(root, "OptionsProject")
+    mkpath(project_root)
+    write(joinpath(project_root, "Project.toml"), "name = \"OptionsProject\"\n")
+    Sourcebooks.record_recent!(project_root; config_path=config, limit=2)
+    shared = Sourcebooks.load_options(config)
+    @test shared.host == "0.0.0.0"
+    @test shared.port == 5555
+    @test length(Sourcebooks.read_recent(config)) == 1
+    @test TOML.parsefile(config)["unknown"] == "keep"
+
+    for index in 1:3
+        dir = joinpath(root, "LimitProject$index")
+        mkpath(dir)
+        write(joinpath(dir, "Project.toml"), "name = \"LimitProject$index\"\n")
+        Sourcebooks.record_recent!(dir; config_path=config, limit=2)
+    end
+    @test length(Sourcebooks.read_recent(config)) == 2
+
+    # One struct drives the server.
+    write(config, "host = \"127.0.0.1\"\nport = 0\nlaunch_browser = false\n")
+    server_options = Sourcebooks.load_options(config)
+    state = Sourcebooks.start_server(;
+        options=server_options,
+        token=SERVER_TOKEN,
+        config_path=config,
+        frontend_dir=SERVER_FRONTEND_ROOT,
+    )
+    try
+        @test state.port > 0
+        @test state.options.host == "127.0.0.1"
+        @test state.options.port == 0
+        @test !state.options.launch_browser
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
 @testset "token comparison" begin
     @test Sourcebooks.secure_equals("abc", "abc")
     @test !Sourcebooks.secure_equals("abc", "abd")
@@ -220,8 +327,7 @@ end
 @testset "auto port fallback" begin
     config = joinpath(mktempdir(), "config.toml")
     first_state = Sourcebooks.start_server(;
-        host="127.0.0.1",
-        port=0,
+        options=Sourcebooks.SourcebooksOptions(host="127.0.0.1", port=0),
         token=SERVER_TOKEN,
         config_path=config,
         frontend_dir=SERVER_FRONTEND_ROOT,
@@ -229,9 +335,7 @@ end
     second_state = nothing
     try
         second_state = Sourcebooks.start_server(;
-            host="127.0.0.1",
-            port=nothing,
-            port_hint=first_state.port,
+            options=Sourcebooks.SourcebooksOptions(host="127.0.0.1", port_hint=first_state.port),
             token=SERVER_TOKEN,
             config_path=config,
             frontend_dir=SERVER_FRONTEND_ROOT,

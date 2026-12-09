@@ -31,13 +31,13 @@ end
 """
     ServerState
 
-Everything one local server owns: the bound address, the session token, the
-recent projects file, live sessions, and connected WebSocket clients. `lock`
-protects `sessions` and `clients`. `load_lock` serializes project opens and
-creates without blocking status reads.
+Everything one local server owns: the resolved options, the bound port, the
+session token, the recent projects file, live sessions, and connected WebSocket
+clients. `lock` protects `sessions` and `clients`. `load_lock` serializes project
+opens and creates without blocking status reads.
 """
 mutable struct ServerState
-    host::String
+    options::SourcebooksOptions
     port::Int
     token::String
     config_path::String
@@ -88,18 +88,19 @@ function listen_server(handler, host::String, port::Union{Nothing,Integer}, port
 end
 
 """
-    start_server(; host="127.0.0.1", port=nothing, port_hint=1234,
+    start_server(; options=SourcebooksOptions(), port=nothing,
         token=random_token(), config_path=default_config_path(),
         frontend_dir=default_frontend_dir())
 
 Bind the local HTTP and WebSocket server in the background and return its
-state. When `port` is `nothing`, the server scans upward from `port_hint` until
-it finds a free port. A port of `0` asks the operating system for a free port.
+state. The listen address comes from `options.host`. When `port` is `nothing`,
+the server uses `options.port` as an exact port if it is set. Otherwise it
+scans upward from `options.port_hint` until it finds a free port. A `port` of
+`0` asks the operating system for a free port.
 """
 function start_server(;
-    host::AbstractString="127.0.0.1",
+    options::SourcebooksOptions=SourcebooksOptions(),
     port::Union{Nothing,Integer}=nothing,
-    port_hint::Integer=1234,
     token::AbstractString=random_token(),
     config_path::AbstractString=default_config_path(),
     frontend_dir::AbstractString=default_frontend_dir(),
@@ -108,9 +109,10 @@ function start_server(;
     isdir(root) || throw(ArgumentError("Frontend directory not found at $root."))
     isempty(token) && throw(ArgumentError("The session token cannot be empty."))
 
+    exact_port = port === nothing ? options.port : Int(port)
     state = ServerState(
-        String(host),
-        port === nothing ? Int(port_hint) : Int(port),
+        options,
+        exact_port === nothing ? options.port_hint : exact_port,
         String(token),
         abspath(String(config_path)),
         root,
@@ -124,9 +126,9 @@ function start_server(;
     # Keep the server handle so `stop_server!` can close it.
     state.http = listen_server(
         stream -> handle_stream(state, streamed_app, stream),
-        state.host,
-        port,
-        port_hint,
+        state.options.host,
+        exact_port,
+        options.port_hint,
     )
     state.port = state.http.bound_port
     return state
@@ -264,7 +266,7 @@ end
 The launcher URL, with the session token by default.
 """
 function server_url(state::ServerState; token::Bool=true)
-    host = state.host in ("0.0.0.0", "::", "[::]") ? "127.0.0.1" : state.host
+    host = state.options.host in ("0.0.0.0", "::", "[::]") ? "127.0.0.1" : state.options.host
     host = occursin(':', host) && !startswith(host, "[") ? "[$host]" : host
     url = "http://$host:$(state.port)/"
     token && return url * "?token=" * state.token
@@ -325,6 +327,7 @@ function register_session!(state::ServerState, session::Session)
     record_recent!(session.root;
         name=session.project.name,
         config_path=state.config_path,
+        limit=state.options.recent_limit,
     )
     return id, running
 end
@@ -351,6 +354,7 @@ function open_session!(state::ServerState, root::AbstractString)
             record_recent!(running.session.root;
                 name=running.session.project.name,
                 config_path=state.config_path,
+                limit=state.options.recent_limit,
             )
             return id, running
         end
