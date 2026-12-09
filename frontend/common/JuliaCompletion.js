@@ -1,4 +1,4 @@
-import { OPERATOR_SYMBOLS, SUB_CHARMAP, SUP_CHARMAP } from "./JuliaSymbols.js";
+import { SUB_CHARMAP, SUP_CHARMAP } from "./JuliaSymbols.js";
 
 const DEBOUNCE_MS = 75;
 const SYMBOL_QUERY = /\\[\p{L}\p{N}!()+\-/:=\^_<>]*$/u;
@@ -65,17 +65,46 @@ async function symbolOptions(ctx, requestSymbols) {
   return { from: match.from, to: ctx.pos, options };
 }
 
-function operatorResult(ctx) {
+/**
+ * Return the completion label for an operator name. The `:` operator needs
+ * parentheses, so a replacement does not produce `::`.
+ */
+export function operatorCompletionText(label) {
+  return label === ":" ? `:(${label})` : `:${label}`;
+}
+
+function operatorContext(ctx) {
   const match = ctx.matchBefore(OPERATOR_QUERY);
   if (!match) return null;
-  const query = match.text.slice(1);
-  const options = OPERATOR_SYMBOLS
-    .map((operator) => `:${operator}`)
-    .filter((label) => label.startsWith(query))
-    .map((label) => ({ label, apply: label, type: "text" }));
+  // Remove the colon from the query. Julia then completes the module field
+  // normally, and the operator names arrive with the other field results.
+  const colon = match.from + 1;
+  const code = ctx.state.doc.toString();
+  return {
+    code: code.slice(0, colon) + code.slice(colon + 1),
+    pos: ctx.pos - 1,
+  };
+}
+
+function operatorItems(reply, cursor) {
+  if (!reply || !Array.isArray(reply.items)) return null;
+  const from = Math.max(0, Math.min(reply.start ?? cursor, cursor));
+  const options = reply.items.map((item) => {
+    const text = operatorCompletionText(item.label);
+    return {
+      label: text,
+      apply: text,
+      type: item.kind || undefined,
+      detail: item.detail || undefined,
+    };
+  });
   if (options.length === 0) return null;
-  // Replace the colon and the partial operator, so `Base.:` becomes `Base.:+`.
-  return { from: match.from + 1, to: ctx.pos, options };
+  return {
+    from,
+    to: cursor,
+    options,
+    validFor: /^:[^\s"'`()[\]{},.=]*$/u,
+  };
 }
 
 function isBoringContext(ctx) {
@@ -85,11 +114,11 @@ function isBoringContext(ctx) {
 }
 
 /**
- * Build a CodeMirror completion source backed by the server. Julia symbols and
- * operator names resolve locally. A server request that fails or arrives after
- * the context is stale returns no options, so typing never blocks.
+ * Build a CodeMirror completion source backed by the server. Symbols, names,
+ * and operators all come from Julia. A server request that fails or arrives
+ * after the context is stale returns no options, so typing never blocks.
  *
- * @param {(payload: { code: string, pos: number }) => Promise<any>} requestCompletion
+ * @param {(payload: { code: string, pos: number, operators?: boolean }) => Promise<any>} requestCompletion
  * @param {() => Promise<{ latex: Record<string, string>, emoji: Record<string, string> } | null>} requestSymbols
  */
 export function juliaCompletionSource(requestCompletion, requestSymbols) {
@@ -99,9 +128,9 @@ export function juliaCompletionSource(requestCompletion, requestSymbols) {
     const symbols = await symbolOptions(ctx, requestSymbols);
     if (symbols) return symbols;
     if (ctx.aborted) return null;
-    const operators = operatorResult(ctx);
-    if (operators) return operators;
-    if (isBoringContext(ctx)) return null;
+
+    const operator = operatorContext(ctx);
+    if (!operator && isBoringContext(ctx)) return null;
 
     const current = ++sequence;
     if (!ctx.explicit) {
@@ -112,14 +141,14 @@ export function juliaCompletionSource(requestCompletion, requestSymbols) {
 
     let reply;
     try {
-      reply = await requestCompletion({
-        code: ctx.state.doc.toString(),
-        pos: ctx.pos,
-      });
+      reply = await requestCompletion(operator
+        ? { code: operator.code, pos: operator.pos, operators: true }
+        : { code: ctx.state.doc.toString(), pos: ctx.pos });
     } catch {
       return null;
     }
     if (current !== sequence || ctx.aborted) return null;
+    if (operator) return operatorItems(reply, ctx.pos);
     if (!reply || !Array.isArray(reply.items) || reply.items.length === 0) return null;
 
     const from = Math.max(0, Math.min(reply.start ?? ctx.pos, ctx.pos));

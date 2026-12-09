@@ -1,6 +1,7 @@
 /**
  * Local completion data. Julia symbol maps come from the server, because the
- * Julia runtime owns those tables. Only the small fixed tables live here.
+ * Julia runtime owns those tables. Only the superscript and subscript maps
+ * live here.
  */
 
 // Superscript and subscript characters. The editor converts any run after
@@ -26,13 +27,3 @@ export const SUB_CHARMAP = {
   "l": "ₗ", "e": "ₑ", "(": "₍", "m": "ₘ", "β": "ᵦ", "γ": "ᵧ", "ι": "ͺ",
   "ρ": "ᵨ", "φ": "ᵩ", "χ": "ᵪ",
 };
-
-// Operator symbols that a workbook author may write after `Base.:`.
-export const OPERATOR_SYMBOLS = [
-  "+", "-", "*", "/", "\\", "^", "%", "÷", "⋅", "×", "∘", "∪", "∩",
-  "∈", "∉", "⊆", "⊂", "⊇", "⊃", "≤", "≥", "≠", "≈", "≡", "∼",
-  "≅", "⊗", "⊕", "⊖", "⊘", "⊙", "⊛", "±", "∓", "√", "∛", "∜",
-  "∧", "∨", "¬", "⊻", "⋆", "•", "!", "=", "<", ">", "<=", ">=",
-  "==", "===", "!=", "!==", "+=", "-=", "*=", "/=", "=>", "->", "|>",
-  "<|", "&&", "||", "&", "|", "<<", ">>", ">>>",
-];

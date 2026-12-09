@@ -110,3 +110,19 @@ end
     @test [item["label"] for item in directory["items"]] ==
         ["data/alpha.csv", "data/beta.csv"]
 end
+
+@testset "operator completions" begin
+    session = open_project(COMPLETIONS_EXAMPLE_ROOT)
+    operators = Sourcebooks.completions_payload("Base.", 5, session.workspace,
+        session.root; operators=true)
+    labels = [item["label"] for item in operators["items"]]
+    @test "+" in labels
+    @test "===" in labels
+    @test "≤" in labels
+    @test !("abs" in labels)
+    @test !("@time" in labels)
+    @test operators["too_long"] === false
+
+    names = Sourcebooks.completions_payload("Base.", 5, session.workspace, session.root)
+    @test "abs" in [item["label"] for item in names["items"]]
+end

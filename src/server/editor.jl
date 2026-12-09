@@ -401,12 +401,14 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
     elseif kind == "complete"
         code = required_string(data, "code")
         offset = required_int_field(data, "pos")
+        operators = something(optional_bool_field(data, "operators"), false)
         running = get_running_session(state, session_id)
         running === nothing && throw(KeyError(session_id))
         payload = lock(running.lock) do
             session = running.session
             Base.invokelatest(
-                completions_payload, code, offset, session.workspace, session.root,
+                completions_payload, code, offset, session.workspace, session.root;
+                operators=operators,
             )
         end
         response = Dict{String,Any}("type" => "completions")

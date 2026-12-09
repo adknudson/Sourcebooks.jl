@@ -162,6 +162,25 @@ function completion_items(results, workspace::Module)
     return items
 end
 
+"""
+    is_operator_name(label)
+
+Report whether a completion label names a Julia operator. `Meta.isoperator`
+excludes function names and macros, so the operator view stays small.
+"""
+function is_operator_name(label::AbstractString)
+    symbol = try
+        Symbol(label)
+    catch
+        return false
+    end
+    return try
+        Meta.isoperator(symbol)
+    catch
+        false
+    end
+end
+
 function completion_cursor(text::String, offset::Integer)
     offset < 0 && throw(ArgumentError("The cursor position must not be negative."))
     offset == 0 && return 0
@@ -207,14 +226,14 @@ function path_completion_results(query::String, root::AbstractString)
 end
 
 """
-    completions_payload(code, offset, workspace, root)
+    completions_payload(code, offset, workspace, root; operators=false)
 
 Return the completion result for a cursor at the zero-based character offset
 `offset`. The payload has a zero-based `start` and a `stop` bound for the text
-that a completion replaces.
+that a completion replaces. With `operators`, keep only Julia operator names.
 """
 function completions_payload(code::AbstractString, offset::Integer,
-    workspace::Module, root::AbstractString,
+    workspace::Module, root::AbstractString; operators::Bool=false,
 )
     text = String(code)
     offset < 0 && throw(ArgumentError("The cursor position must not be negative."))
@@ -246,6 +265,10 @@ function completions_payload(code::AbstractString, offset::Integer,
         REPL.REPLCompletions.completions, text, pos, workspace,
     )
     items = completion_items(results, workspace)
+    if operators
+        # Filter before the result cap, so operators never fall past the cut.
+        filter!(item -> is_operator_name(item["label"]), items)
+    end
     too_long = length(items) > MAX_COMPLETION_RESULTS
     too_long && (items = items[1:MAX_COMPLETION_RESULTS])
     start = loc === nothing ? 0 : char_offset_before(text, loc.start)

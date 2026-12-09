@@ -1447,6 +1447,13 @@ end
                 @test symbols["emoji"]["\\:cat:"] == "🐱"
                 @test !haskey(symbols, "session")
 
+                operators = ws_send_action(ws, "complete", Dict(
+                    "code" => "Base.", "pos" => 5, "operators" => true,
+                ))
+                @test operators["type"] == "completions"
+                @test any(item -> item["label"] == "+", operators["items"])
+                @test !any(item -> item["label"] == "abs", operators["items"])
+
                 table = ws_send_action(ws, "add_cell", Dict(
                     "sheet" => "calculations.jl", "code" => "(entry = 1:25,)",
                 ))
