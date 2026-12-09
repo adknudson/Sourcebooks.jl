@@ -4,6 +4,7 @@ import htm from "htm";
 import { createSessionConnection } from "./common/Connection.js";
 import { dependencyGraph, dependencyMarks } from "./common/Dependencies.js";
 import { prettytime } from "./common/TimeFormat.js";
+import { summaryWidth } from "./common/Summary.js";
 import { SheetTabs } from "./components/SheetTabs.js";
 import { Cell } from "./components/Cell.js";
 import { DiagnosticLinks } from "./components/DiagnosticLinks.js";
@@ -331,6 +332,16 @@ function EditorApp() {
     [sendAction],
   );
 
+  const handleSetCellWidth = useCallback(
+    async (cellId, width) => {
+      const cell = sessionRef.current?.cells?.[cellId];
+      if (!cell) return;
+      const metadata = { ...(cell.metadata || {}), width };
+      await sendAction("update_cell", { cell_id: cellId, metadata });
+    },
+    [sendAction],
+  );
+
   const handleMoveCellToSheet = useCallback(
     async (cellId, targetSheetName) => {
       const target = (sessionRef.current?.sheets || []).find((s) => s.name === targetSheetName);
@@ -632,7 +643,11 @@ function EditorApp() {
                       <div class="sb-cell-list">
                         ${activeCells.map(
                           (cell, index) => html`
-                            <div key=${cell.id} class="sb-cell-slot">
+                            <div
+                              key=${cell.id}
+                              class="sb-cell-slot"
+                              data-width=${currentSheet.kind === "summary" ? summaryWidth(cell.metadata) : undefined}
+                            >
                               <div
                                 class="sb-drop-zone ${dragCellId ? "dragging" : ""} ${dropSlot === index ? "active" : ""}"
                                 onDragOver=${(event) => {
@@ -668,6 +683,7 @@ function EditorApp() {
                                 onFocusNeighbor=${handleFocusNeighbor}
                                 onJump=${handleJumpToCell}
                                 onOutputPage=${handleOutputPage}
+                                onSetWidth=${handleSetCellWidth}
                                 onDragStart=${handleCellDragStart}
                                 onDragEnd=${() => {
                                   setDragCellId(null);

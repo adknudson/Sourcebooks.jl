@@ -12,6 +12,9 @@
   --sb-calculation-ink: #2748b8;
   --sb-summary-bg: #f4f0ff;
   --sb-summary-ink: #5925dc;
+  --sb-summary-surface: #f8f5ff;
+  --sb-summary-card-bg: #ffffff;
+  --sb-summary-card-border: #e6dff5;
   --sb-ok: #12b76a;
   --sb-warn: #f79009;
   --sb-err: #f04438;
@@ -52,6 +55,9 @@
     --sb-calculation-ink: #9cb4ff;
     --sb-summary-bg: #292044;
     --sb-summary-ink: #c6b0ff;
+    --sb-summary-surface: #15111f;
+    --sb-summary-card-bg: #1c1728;
+    --sb-summary-card-border: #362c4b;
     --sb-disabled-bg: rgb(139 139 139 / 18%);
 
     /* Pluto.jl dark CodeMirror syntax palette */
@@ -424,6 +430,28 @@
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--muted);
+}
+
+.sb-width-control {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.25rem;
+  padding: 0 0.3rem 0.3rem;
+}
+
+.sb-popover-menu .sb-width-control button {
+  justify-content: center;
+  padding: 0.32rem 0.2rem;
+  font-size: 0.76rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+}
+
+.sb-popover-menu .sb-width-control button[aria-checked="true"] {
+  background: var(--sb-summary-bg);
+  border-color: var(--sb-summary-ink);
+  color: var(--sb-summary-ink);
 }
 
 /* Banners */
@@ -927,15 +955,6 @@ button.sb-explorer-target > .sb-trace-tag {
   min-width: 0;
 }
 
-.sb-summary-pill {
-  font-size: 0.72rem;
-  font-weight: 700;
-  padding: 0.14rem 0.5rem;
-  border-radius: 6px;
-  background: var(--sb-summary-bg);
-  color: var(--sb-summary-ink);
-}
-
 .sb-defs {
   font-family: var(--mono);
   font-size: 0.74rem;
@@ -1009,6 +1028,118 @@ button.sb-explorer-target > .sb-trace-tag {
   position: relative;
   background: var(--sb-input-bg);
   border-radius: 0 0 9px 0;
+}
+
+/* Summary sheet cards */
+.sb-canvas.sheet-summary {
+  max-width: 1040px;
+  padding: 1.1rem;
+  background: var(--sb-summary-surface);
+  border: 1px solid var(--sb-summary-card-border);
+  border-radius: 12px;
+}
+
+.sb-canvas.sheet-summary .sb-cell-list {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.9rem;
+}
+
+.sb-canvas.sheet-summary .sb-cell-slot {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+
+.sb-canvas.sheet-summary .sb-cell-slot[data-width="half"] {
+  flex-basis: calc(50% - 0.45rem);
+}
+
+.sb-canvas.sheet-summary .sb-cell-slot[data-width="third"] {
+  flex-basis: calc(33.333% - 0.6rem);
+}
+
+.sb-canvas.sheet-summary .sb-drop-zone.tail {
+  flex: 0 0 100%;
+  margin-left: 0;
+}
+
+.sb-canvas.sheet-summary .sb-cell-body {
+  padding: 0.9rem 1rem;
+  background: var(--sb-summary-card-bg);
+  border: 1px solid var(--sb-summary-card-border);
+  border-radius: 10px;
+}
+
+.sb-canvas.sheet-summary .sb-cell-toolbar.sb-summary-header {
+  padding: 0 0 0.7rem;
+  background: transparent;
+  border: 0;
+}
+
+.sb-summary-card-title {
+  margin: 0;
+  font-size: 1.02rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.sb-canvas.sheet-summary .sb-cell-output {
+  padding: 0 0 0.75rem;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.sb-canvas.sheet-summary .sb-output-plain {
+  font-size: 0.98rem;
+  line-height: 1.55;
+  max-height: 30rem;
+}
+
+.sb-canvas.sheet-summary .sb-output-table {
+  font-size: 0.9rem;
+}
+
+.sb-canvas.sheet-summary .sb-output-table-scroll {
+  max-height: 30rem;
+}
+
+.sb-canvas.sheet-summary .sb-cell-error {
+  padding: 0.2rem 0 0.6rem;
+  background: transparent;
+  border: 0;
+}
+
+.sb-canvas.sheet-summary .sb-folded-stub {
+  margin-top: 0.6rem;
+  background: transparent;
+  border: 1px dashed var(--sb-summary-card-border);
+  border-radius: 8px;
+  padding: 0.45rem 0.7rem;
+}
+
+.sb-canvas.sheet-summary .sb-cell-input-wrap {
+  margin-top: 0.75rem;
+  background: var(--sb-input-bg);
+  border: 1px solid var(--sb-summary-card-border);
+  border-radius: 8px;
+}
+
+.sb-summary-card-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.8rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--sb-summary-card-border);
+}
+
+.sb-summary-card-footer .sb-runarea {
+  position: static;
+  margin-left: auto;
 }
 
 .sb-cm-host .cm-editor {
@@ -1320,5 +1451,16 @@ button.sb-explorer-target > .sb-trace-tag {
   .sb-sheet-header,
   .sb-add-bar {
     padding-left: 0;
+  }
+
+  .sb-canvas.sheet-summary {
+    padding: 0.7rem;
+    border-radius: 9px;
+  }
+
+  .sb-canvas.sheet-summary .sb-cell-slot,
+  .sb-canvas.sheet-summary .sb-cell-slot[data-width="half"],
+  .sb-canvas.sheet-summary .sb-cell-slot[data-width="third"] {
+    flex-basis: 100%;
   }
 }
