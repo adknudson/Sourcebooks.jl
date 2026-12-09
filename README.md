@@ -33,6 +33,35 @@ open an existing project folder or create a new one. To set the address
 yourself, call `Sourcebooks.run(; host="127.0.0.1", port=1234,
 launch_browser=false)`. Press `Ctrl+C` in Julia to stop the server.
 
+### Configuration
+
+`Sourcebooks.run()` reads `~/.config/Sourcebooks/config.toml`. Set
+`SOURCEBOOKS_CONFIG` to use another file. A missing file uses the defaults. The
+same file holds the recent projects list.
+
+```toml
+host = "127.0.0.1"
+# port = 1234
+port_hint = 1234
+launch_browser = true
+recent_limit = 20
+```
+
+`port` binds an exact port. `port_hint` is the first port to try when `port` is
+absent. When both are set, `port` wins. Without `port`, the server scans upward
+from `port_hint` when a port is busy. `recent_limit` caps the recent list.
+
+A `run` keyword overrides the config file, and the config file overrides the
+defaults:
+
+```julia
+Sourcebooks.run(; port=9000, launch_browser=false)
+```
+
+An invalid value falls back to its default and logs a warning that names the
+file and the key. A malformed file also uses the defaults, so the server still
+starts.
+
 ## A project on disk
 
 ```text
