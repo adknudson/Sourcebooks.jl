@@ -281,6 +281,25 @@ end
         @test value(s, :total) == 17
     end
 
+    @testset "new cells fold by sheet kind" begin
+        s = open_project(REACTIVITY_EXAMPLE_ROOT)
+        summary_id = UUID("84000000-0000-4000-8000-000000000001")
+        calc_id = UUID("84000000-0000-4000-8000-000000000002")
+        open_summary_id = UUID("84000000-0000-4000-8000-000000000003")
+
+        add_cell!(s, "summary.jl", "summary_note = \"new\""; id=summary_id)
+        @test Sourcebooks.get_cell(s, summary_id).layer === :summary
+        @test Sourcebooks.get_cell(s, summary_id).folded
+
+        add_cell!(s, "calculations.jl", "calculation_note = 1"; id=calc_id)
+        @test Sourcebooks.get_cell(s, calc_id).layer === :calculation
+        @test !Sourcebooks.get_cell(s, calc_id).folded
+
+        # An explicit value still wins on a summary sheet.
+        add_cell!(s, "summary.jl", "open_note = 2"; id=open_summary_id, folded=false)
+        @test !Sourcebooks.get_cell(s, open_summary_id).folded
+    end
+
     @testset "disable, enable, and fold cells" begin
         s = open_project(REACTIVITY_EXAMPLE_ROOT)
         set_folded!(s, REACTIVE_TOTAL_ID)

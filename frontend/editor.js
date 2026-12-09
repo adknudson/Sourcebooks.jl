@@ -260,7 +260,7 @@ function EditorApp() {
 
   const handleAddCell = useCallback(
     async (sheetName, index) => {
-      const payload = { sheet: sheetName, code: "", folded: false };
+      const payload = { sheet: sheetName, code: "" };
       if (index != null) payload.index = index;
       const reply = await sendAction("add_cell", payload);
       if (reply?.cell_id) {

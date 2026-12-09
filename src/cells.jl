@@ -6,6 +6,13 @@ The two allowed Sourcebooks cell layers. The default layer is `:calculation`.
 const CELL_LAYERS = (:calculation, :summary)
 
 """
+    CELL_WIDTHS
+
+The allowed summary card widths. `full` is the default.
+"""
+const CELL_WIDTHS = ("full", "half", "third")
+
+"""
     Cell(code; id=uuid4(), sheet=nothing, layer=:calculation, folded=false, disabled=false, metadata=Dict())
 
 One reactive cell loaded from a sheet file. `code` holds the exact cell source.
@@ -72,3 +79,31 @@ end
 
 # Equal cells share a constant id, so hashing id stays stable across field mutations.
 Base.hash(cell::Cell, h::UInt) = hash(cell.id, h)
+
+"""
+    validate_cell_metadata(metadata)
+
+Check presentation metadata for one cell. `width` must be one of `full`, `half`,
+or `third`, and `title` must be text. Other keys pass through unchanged. Throw
+`ArgumentError` for a bad value, so invalid metadata never reaches a saved file.
+"""
+function validate_cell_metadata(metadata::AbstractDict)
+    checked = Dict{String,Any}()
+    for (key, value) in metadata
+        name = string(key)
+        if name == "width"
+            value isa AbstractString || throw(ArgumentError("The cell width must be text."))
+            width = String(value)
+            width in CELL_WIDTHS || throw(ArgumentError(
+                "The cell width must be one of $(join(CELL_WIDTHS, ", ")), got $(repr(width)).",
+            ))
+            checked[name] = width
+        elseif name == "title"
+            value isa AbstractString || throw(ArgumentError("The cell title must be text."))
+            checked[name] = String(value)
+        else
+            checked[name] = value
+        end
+    end
+    return checked
+end
