@@ -1,0 +1,190 @@
+/* Read-only print page. Always light, with no app chrome. */
+.print-body {
+  --ink: #111111;
+  --muted: #444444;
+  --line: #c9c9c9;
+  --panel: #ffffff;
+  --code-bg: #f4f4f4;
+  --sb-editor-bg: #ffffff;
+  --sb-cell-bg: #ffffff;
+  --sb-input-bg: #ffffff;
+  --sb-summary-surface: #ffffff;
+  --sb-summary-card-bg: #ffffff;
+  --sb-summary-card-border: #c9c9c9;
+  --sb-summary-ink: #111111;
+  --sb-summary-bg: #f0f0f0;
+  --sb-runarea-bg: #ffffff;
+  --sb-runarea-ink: #444444;
+  --sb-ok: #111111;
+  --sb-warn: #111111;
+  --sb-err: #111111;
+
+  margin: 0;
+  background: #ffffff;
+  color: #111111;
+  font-family: var(--sans);
+}
+
+.print-app {
+  max-width: 210mm;
+  margin: 0 auto;
+  padding: 10mm;
+}
+
+.print-boot,
+.print-error {
+  margin: 3rem auto;
+  max-width: 32rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+.print-error {
+  color: #111111;
+}
+
+.print-sheet {
+  margin: 0 0 2rem;
+}
+
+.print-sheet + .print-sheet {
+  break-before: page;
+  page-break-before: always;
+}
+
+.print-sheet-header h1 {
+  margin: 0 0 1rem;
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+.print-cards {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.print-card {
+  flex: 0 0 100%;
+  min-width: 0;
+  padding: 0.9rem 1rem;
+  background: #ffffff;
+  border: 1px solid var(--sb-summary-card-border);
+  border-radius: 8px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.print-card[data-width="half"] {
+  flex-basis: calc(50% - 0.5rem);
+}
+
+.print-card[data-width="third"] {
+  flex-basis: calc(33.333% - 0.67rem);
+}
+
+.print-card-title {
+  margin: 0 0 0.55rem;
+  font-size: 1rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.print-card-output {
+  min-width: 0;
+}
+
+.print-card .sb-output-plain,
+.print-card .sb-output-html,
+.print-card .sb-output-table-scroll {
+  max-height: none;
+  overflow: visible;
+}
+
+.print-card .sb-output-table {
+  width: 100%;
+  font-size: 0.82rem;
+}
+
+.print-card .sb-output-table th,
+.print-card .sb-output-table td {
+  padding: 0.22rem 0.35rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.print-card .sb-output-pages {
+  display: none;
+}
+
+.print-card-error {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+}
+
+.print-empty {
+  margin: 0;
+  color: var(--muted);
+}
+
+.print-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 1rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+@media (max-width: 720px) {
+  .print-app {
+    padding: 0.75rem;
+  }
+
+  .print-card,
+  .print-card[data-width="half"],
+  .print-card[data-width="third"] {
+    flex-basis: 100%;
+  }
+}
+
+@page {
+  margin: 16mm 14mm 18mm;
+}
+
+@media print {
+  .print-body {
+    background: #ffffff;
+    color: #111111;
+  }
+
+  .print-app {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .print-boot {
+    display: none;
+  }
+
+  .print-sheet {
+    margin: 0;
+  }
+
+  .print-sheet + .print-sheet {
+    break-before: page;
+    page-break-before: always;
+  }
+
+  .print-card,
+  .print-card table,
+  .print-card tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

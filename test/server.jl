@@ -792,6 +792,41 @@ end
             @test server_get("$base/api/sessions/$(uuid4())").status == 404
         end
 
+        @testset "print route" begin
+            unauth = HTTP.get("$base/print/$session_id"; cookies=false, status_exception=false)
+            @test unauth.status == 403
+
+            page = server_get("$base/print/$session_id?sheet=summary.jl&token=$SERVER_TOKEN";
+                headers=Pair{String,String}[])
+            @test page.status == 200
+            @test occursin("text/html", HTTP.header(page, "Content-Type"))
+            page_body = response_text(page)
+            @test occursin("summary.jl", page_body)
+            @test occursin("/assets/print.js", page_body)
+
+            all = server_get("$base/print/$session_id")
+            @test all.status == 200
+            @test occursin("summary.jl", response_text(all))
+
+            calc = server_get("$base/print/$session_id?sheet=inputs.jl")
+            @test calc.status == 400
+            @test occursin("Only summary sheets", response_text(calc))
+
+            missing = server_get("$base/print/$session_id?sheet=missing.jl")
+            @test missing.status == 404
+
+            invalid = server_get("$base/print/not-a-uuid")
+            @test invalid.status == 400
+
+            absent = server_get("$base/print/$(uuid4())")
+            @test absent.status == 404
+
+            before = response_msgpack(server_get("$base/api/sessions/$session_id"))["last_saved"]
+            server_get("$base/print/$session_id?sheet=summary.jl")
+            after = response_msgpack(server_get("$base/api/sessions/$session_id"))["last_saved"]
+            @test after == before
+        end
+
         @testset "websocket subscribe, cell edits, auto-save, sheets, and imports" begin
             ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$session_id"
             HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
