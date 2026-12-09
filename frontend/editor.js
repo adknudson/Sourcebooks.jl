@@ -51,6 +51,8 @@ import { SheetTabs } from "./components/SheetTabs.js";
 import { Cell } from "./components/Cell.js";
 import { DiagnosticLinks } from "./components/DiagnosticLinks.js";
 import { ImportsPanel } from "./components/ImportsPanel.js";
+import { ProjectTree } from "./components/ProjectTree.js";
+import { TextViewer } from "./components/TextViewer.js";
 import { VariableExplorer } from "./components/VariableExplorer.js";
 import { ThemePicker } from "./components/ThemePicker.js";
 import { getThemePayload, initTheme, subscribeTheme } from "./theme.js";
@@ -114,6 +116,11 @@ function EditorApp() {
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 720px)").matches);
   const [narrowTool, setNarrowTool] = useState(/** @type {string | null} */ (null));
   const [toolDrag, setToolDrag] = useState(/** @type {{ toolId: string, startX: number, startY: number, x: number, y: number, active: boolean } | null} */ (null));
+  const [fileDocs, setFileDocs] = useState(/** @type {Record<string, any>} */ ({}));
+  const [projectTree, setProjectTree] = useState(/** @type {any} */ (null));
+  const [treeLoading, setTreeLoading] = useState(false);
+  const [treeError, setTreeError] = useState("");
+  const [treeTruncated, setTreeTruncated] = useState(false);
 
   useEffect(() => {
     const unsubscribe = subscribeTheme((dark, next) => setThemeError(next?.error || ""));
@@ -137,6 +144,9 @@ function EditorApp() {
   const layoutRef = useRef(layout);
   const layoutVersionRef = useRef(-1);
   const layoutLoadedRef = useRef(false);
+  const fileDocsRef = useRef(fileDocs);
+  fileDocsRef.current = fileDocs;
+  const fileRequests = useRef(new Set());
   const suppressStripClickRef = useRef(0);
   const viewWrapRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const viewMenuRef = usePopoverPosition(viewMenuOpen, "start");
@@ -286,6 +296,115 @@ function EditorApp() {
     });
   }, [updateLayout]);
 
+  // Read-only requests stay outside the save indicator and the project lock.
+  const request = useCallback(async (type, payload = {}) => {
+    const conn = connectionRef.current;
+    if (!conn) throw new Error("Not connected to the server.");
+    return conn.send(type, payload);
+  }, []);
+
+  const refreshProjectTree = useCallback(async () => {
+    setTreeLoading(true);
+    setTreeError("");
+    try {
+      const reply = await request("list_project_files");
+      setProjectTree(reply.tree ?? null);
+      setTreeTruncated(Boolean(reply.truncated));
+    } catch (err) {
+      setTreeError(err?.message || "Could not list project files.");
+    } finally {
+      setTreeLoading(false);
+    }
+  }, [request]);
+
+  const loadFile = useCallback(async (path) => {
+    if (!path || fileRequests.current.has(path)) return;
+    if (fileDocsRef.current[path]?.status === "ready") return;
+    fileRequests.current.add(path);
+    setFileDocs((prev) => ({
+      ...prev,
+      [path]: { ...(prev[path] || {}), status: "loading", loading: true },
+    }));
+    try {
+      const reply = await request("read_text_file", { path });
+      setFileDocs((prev) => ({
+        ...prev,
+        [path]: { status: "ready", data: reply, loading: false, stale: false },
+      }));
+    } catch (err) {
+      setFileDocs((prev) => ({
+        ...prev,
+        [path]: {
+          status: "error",
+          error: err?.message || "Could not read this file.",
+          loading: false,
+        },
+      }));
+    } finally {
+      fileRequests.current.delete(path);
+    }
+  }, [request]);
+
+  const reloadFile = useCallback(async (path) => {
+    setFileDocs((prev) => ({
+      ...prev,
+      [path]: { ...(prev[path] || {}), loading: true },
+    }));
+    try {
+      const reply = await request("read_text_file", { path });
+      const previous = fileDocsRef.current[path]?.data;
+      const changed = previous && (
+        previous.mtime !== reply.mtime ||
+        previous.size !== reply.size ||
+        previous.text !== reply.text
+      );
+      if (changed) {
+        setFileDocs((prev) => ({
+          ...prev,
+          [path]: {
+            ...(prev[path] || {}),
+            status: "ready",
+            loading: false,
+            stale: true,
+            pending: reply,
+          },
+        }));
+      } else {
+        setFileDocs((prev) => ({
+          ...prev,
+          [path]: { status: "ready", data: reply, loading: false, stale: false },
+        }));
+      }
+    } catch (err) {
+      setFileDocs((prev) => ({
+        ...prev,
+        [path]: {
+          ...(prev[path] || {}),
+          status: "error",
+          error: err?.message || "Could not read this file.",
+          loading: false,
+        },
+      }));
+    }
+  }, [request]);
+
+  const acceptChangedFile = useCallback((path) => {
+    setFileDocs((prev) => {
+      const entry = prev[path];
+      if (!entry?.pending) return prev;
+      return {
+        ...prev,
+        [path]: { status: "ready", data: entry.pending, loading: false, stale: false },
+      };
+    });
+  }, []);
+
+  const sheetOrderKey = (session?.sheet_order || []).join("|");
+  useEffect(() => {
+    if (!session) return;
+    refreshProjectTree();
+  }, [session?.id, sheetOrderKey, refreshProjectTree]);
+
   const handleOutputPage = useCallback(async (cellId, page) => {
     const conn = connectionRef.current;
     if (!conn) throw new Error("Not connected to the server.");
@@ -315,6 +434,20 @@ function EditorApp() {
   const activeGroup = useMemo(() => activeGroupOf(editors), [editors]);
   const activeTab = activeGroup ? activeTabOf(activeGroup) : null;
   const activeSheet = activeTab?.kind === "sheet" ? activeTab.id : null;
+
+  useEffect(() => {
+    if (!session) return;
+    const paths = new Set();
+    for (const group of allGroups(editors.root)) {
+      for (const tab of group.tabs) {
+        if (tab.kind === "file") paths.add(tab.id);
+      }
+    }
+    for (const path of paths) {
+      const entry = fileDocsRef.current[path];
+      if (!entry) loadFile(path);
+    }
+  }, [editors, session, loadFile]);
 
   const currentSheet = useMemo(() => {
     if (!session || !activeSheet) return null;
@@ -601,6 +734,12 @@ function EditorApp() {
     updateEditors((current) => openDocument(current, groupId, sheetTab(name)));
   }, [updateEditors]);
 
+  const openFile = useCallback((path) => {
+    const groupId = layoutRef.current.editors.activeGroup;
+    updateEditors((current) => openDocument(current, groupId, { kind: "file", id: path }));
+    loadFile(path);
+  }, [loadFile, updateEditors]);
+
   const openTabFromGroup = useCallback((groupId, key) => {
     updateEditors((current) => setActiveTab(focusGroup(current, groupId), groupId, key));
   }, [updateEditors]);
@@ -825,16 +964,28 @@ function EditorApp() {
   const renderToolBody = (toolId) => {
     if (toolId === "explorer") {
       return html`
-        <div class="sb-explorer-sheetbar">
-          <${SheetTabs}
-            sheets=${session.sheets || []}
-            activeSheet=${activeSheet}
-            marks=${marks}
-            onSelectSheet=${selectSheet}
-            onAddSheet=${handleAddSheet}
-            onRenameSheet=${handleRenameSheet}
-            onDeleteSheet=${handleDeleteSheet}
-            onMoveSheet=${handleMoveSheet}
+        <div class="sb-explorer-body">
+          <div class="sb-explorer-sheetbar">
+            <${SheetTabs}
+              sheets=${session.sheets || []}
+              activeSheet=${activeSheet}
+              marks=${marks}
+              onSelectSheet=${selectSheet}
+              onAddSheet=${handleAddSheet}
+              onRenameSheet=${handleRenameSheet}
+              onDeleteSheet=${handleDeleteSheet}
+              onMoveSheet=${handleMoveSheet}
+            />
+          </div>
+          <${ProjectTree}
+            tree=${projectTree}
+            loading=${treeLoading}
+            error=${treeError}
+            truncated=${treeTruncated}
+            sheetNames=${session.sheet_order || []}
+            onRefresh=${refreshProjectTree}
+            onOpenFile=${openFile}
+            onOpenSheet=${selectSheet}
           />
         </div>
       `;
@@ -990,6 +1141,16 @@ function EditorApp() {
               `
             : null}
         </div>
+      `;
+    } else if (tab.kind === "file") {
+      body = html`
+        <${TextViewer}
+          path=${tab.id}
+          entry=${fileDocs[tab.id]}
+          onReload=${() => reloadFile(tab.id)}
+          onAcceptChanged=${() => acceptChangedFile(tab.id)}
+          onClose=${() => closeTabFromGroup(group.id, tabKey(tab))}
+        />
       `;
     } else if (tab.kind !== "sheet") {
       body = html`<div class="sb-editor-empty"><p>Unknown document: <code>${tab.id}</code>.</p></div>`;
