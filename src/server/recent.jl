@@ -19,8 +19,9 @@ const TIMESTAMP_FORMAT = dateformat"yyyy-mm-ddTHH:MM:SS"
 
 Typed launcher options. `port` is an exact port, and `nothing` lets the server
 choose one. `port_hint` is the first port to try when `port` is `nothing`.
-`recent_limit` caps the recent projects list. Options come from the config file,
-and a `run` keyword overrides the matching option.
+`recent_limit` caps the recent projects list. `theme` is `system`, `light`,
+`dark`, or an imported theme file name. Options come from the config file, and
+a `run` keyword overrides the matching option.
 """
 Base.@kwdef struct SourcebooksOptions
     host::String = "127.0.0.1"
@@ -28,6 +29,7 @@ Base.@kwdef struct SourcebooksOptions
     port_hint::Int = 1234
     launch_browser::Bool = true
     recent_limit::Int = RECENT_LIMIT
+    theme::String = "system"
 end
 
 function canonical_path(root::AbstractString)
@@ -115,6 +117,9 @@ function load_options(config_path::AbstractString=default_config_path())
         value -> value isa Bool, "true or false")
     recent_limit = config_option(data, config_path, "recent_limit", defaults.recent_limit,
         value -> value isa Integer && value >= 1, "an integer of at least 1")
+    theme = config_option(data, config_path, "theme", defaults.theme,
+        value -> value isa AbstractString && valid_theme_selection(String(value)),
+        "system, light, dark, or a theme file name")
 
     return SourcebooksOptions(;
         host=String(host),
@@ -122,6 +127,7 @@ function load_options(config_path::AbstractString=default_config_path())
         port_hint=Int(port_hint),
         launch_browser=Bool(launch_browser),
         recent_limit=Int(recent_limit),
+        theme=String(theme),
     )
 end
 
@@ -157,24 +163,18 @@ function read_recent(config_path::AbstractString=default_config_path())
     return recent
 end
 
-function write_recent(recent::Vector{RecentProject}, config_path::AbstractString)
-    mkpath(dirname(config_path))
-    # Keep other config keys, such as launcher options, when the recent list is
-    # rewritten.
+function read_config_data(config_path::AbstractString)
+    isfile(config_path) || return Dict{String,Any}()
     data = try
-        isfile(config_path) ? TOML.parsefile(config_path) : Dict{String,Any}()
+        TOML.parsefile(config_path)
     catch
-        Dict{String,Any}()
+        return Dict{String,Any}()
     end
-    data isa AbstractDict || (data = Dict{String,Any}())
-    data["recent"] = [
-        Dict(
-            "name" => entry.name,
-            "root" => entry.root,
-            "last_opened" => entry.last_opened,
-        )
-        for entry in recent
-    ]
+    return data isa AbstractDict ? Dict{String,Any}(data) : Dict{String,Any}()
+end
+
+function write_config_data(data::AbstractDict, config_path::AbstractString)
+    mkpath(dirname(config_path))
     text = sprint(io -> TOML.print(io, data; sorted=true))
     temp = "$(config_path).$(uuid4()).tmp"
     try
@@ -186,6 +186,20 @@ function write_recent(recent::Vector{RecentProject}, config_path::AbstractString
         rm(temp; force=true)
         rethrow()
     end
+    return data
+end
+
+function write_recent(recent::Vector{RecentProject}, config_path::AbstractString)
+    data = read_config_data(config_path)
+    data["recent"] = [
+        Dict(
+            "name" => entry.name,
+            "root" => entry.root,
+            "last_opened" => entry.last_opened,
+        )
+        for entry in recent
+    ]
+    write_config_data(data, config_path)
     return recent
 end
 

@@ -11,6 +11,7 @@ using RelocatableFolders: @path
 using HypertextLiteral: @htl
 import Base64
 import HTTP
+import JSON
 import Markdown
 import MsgPack
 import REPL
