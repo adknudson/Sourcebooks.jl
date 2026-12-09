@@ -105,6 +105,7 @@ function EditorApp() {
   const [fatalError, setFatalError] = useState("");
   const [banner, setBanner] = useState(/** @type {{ kind: string, title?: string, message: string, cells?: string[] } | null} */ (null));
   const [importsSaving, setImportsSaving] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const [focusCell, setFocusCell] = useState(/** @type {{ groupId: string, cellId: string } | null} */ (null));
   const [jumpTarget, setJumpTarget] = useState(/** @type {{ groupId: string, cellId: string } | null} */ (null));
   const [dragCellId, setDragCellId] = useState(/** @type {string | null} */ (null));
@@ -486,6 +487,40 @@ function EditorApp() {
 
     await runCodeAction("run_multiple_cells", { updates }, updates.map((update) => update.cell_id));
   }, [runCodeAction]);
+
+  const handleRestartProject = useCallback(async () => {
+    if (restarting) return;
+    const current = sessionRef.current;
+    if (!current) return;
+    const confirmed = window.confirm(
+      "Restart the project?\n\nEvery runnable cell reruns in a fresh workspace. " +
+        "Side effects such as random values and file writes repeat. " +
+        "Project files are not changed.",
+    );
+    if (!confirmed) return;
+
+    // Show the same per-cell run indicator for the whole workbook. Disabled
+    // cells never run, so they stay quiet.
+    const busyIds = Object.values(current.cells ?? {})
+      .filter((cell) => cell.status !== "disabled")
+      .map((cell) => cell.id);
+    setRestarting(true);
+    setRunningIds((prev) => new Set([...prev, ...busyIds]));
+    try {
+      await request("restart_project");
+    } catch (err) {
+      setBanner(formatActionError(err));
+    } finally {
+      setRestarting(false);
+      setRunningIds((prev) => {
+        const next = new Set(prev);
+        for (const id of busyIds) {
+          if (!pendingRuns.current.has(id)) next.delete(id);
+        }
+        return next;
+      });
+    }
+  }, [request, restarting]);
 
   // Ctrl+S / Cmd+S runs all modified cells and saves, matching Pluto.jl.
   useEffect(() => {
@@ -1418,6 +1453,16 @@ function EditorApp() {
                   </button>
                 `
               : null}
+
+            <button
+              type="button"
+              class="secondary sb-topbar-btn sb-restart-btn"
+              disabled=${restarting}
+              title="Rerun every cell in a fresh workspace"
+              onClick=${handleRestartProject}
+            >
+              ${restarting ? "Restarting…" : "Restart project"}
+            </button>
 
             <div class="sb-view-wrap" ref=${viewWrapRef}>
               <button
