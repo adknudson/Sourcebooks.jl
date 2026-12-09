@@ -705,6 +705,17 @@ button.sb-explorer-target > .sb-trace-tag {
   flex-wrap: wrap;
 }
 
+.sb-sheet-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.sb-print-btn {
+  padding: 0.3rem 0.7rem;
+  font-size: 0.8rem;
+}
+
 .sb-sheet-kind-badge {
   font-size: 0.74rem;
   font-weight: 700;

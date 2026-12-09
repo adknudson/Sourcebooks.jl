@@ -175,6 +175,60 @@ end
 serve_index(state::ServerState) = serve_html_file(state, "index.html", "Frontend index not found.")
 serve_editor(state::ServerState) = serve_html_file(state, "editor.html", "Frontend editor not found.")
 
+function html_escape(text::AbstractString)
+    return replace(String(text),
+        '&' => "&amp;",
+        '<' => "&lt;",
+        '>' => "&gt;",
+        '"' => "&quot;",
+    )
+end
+
+"""
+    serve_print_page(state, id, requested_sheet)
+
+Serve the read-only print page for one live session. When `requested_sheet` is
+set, it must name a summary sheet. Otherwise the page includes every summary
+sheet in tab order. The route reads the live session and never runs or saves
+cells.
+"""
+function serve_print_page(
+    state::ServerState,
+    id::UUID,
+    requested_sheet::Union{Nothing,AbstractString},
+)
+    running = get_running_session(state, id)
+    running === nothing && return text_response(404, "Session not found.")
+
+    project_name, all_sheets = lock(running.lock) do
+        (running.session.project.name, ordered_sheets(running.session))
+    end
+    summary_sheets = [sheet for sheet in all_sheets if sheet.kind === :summary]
+
+    if requested_sheet !== nothing && !isempty(requested_sheet)
+        selected = findfirst(sheet -> sheet.name == requested_sheet, summary_sheets)
+        if selected === nothing
+            any(sheet -> sheet.name == requested_sheet, all_sheets) ||
+                return text_response(404, "Sheet not found.")
+            return text_response(400, "Only summary sheets can print.")
+        end
+        summary_sheets = [summary_sheets[selected]]
+    end
+    isempty(summary_sheets) &&
+        return text_response(400, "This project has no summary sheets to print.")
+
+    names = [sheet.name for sheet in summary_sheets]
+    title = "$project_name — $(join(names, ", "))"
+    path = joinpath(state.frontend_dir, "print.html")
+    isfile(path) || return text_response(500, "Print page not found.")
+    html = replace(read(path, String),
+        "{{SOURCEBOOKS_PRINT_TITLE}}" => html_escape(title))
+    return text_response(200, html;
+        content_type="text/html; charset=utf-8",
+        cache_control="no-store",
+    )
+end
+
 function serve_asset(state::ServerState, name::AbstractString)
     path = asset_file(state, name)
     path === nothing && return text_response(404, "Asset not found.")
@@ -270,6 +324,11 @@ function http_router(state::ServerState)
     HTTP.register!(router, "GET", "/ping", _ -> text_response(200, "OK!"))
     HTTP.register!(router, "GET", "/", _ -> serve_index(state))
     HTTP.register!(router, "GET", "/edit", _ -> serve_editor(state))
+    HTTP.register!(router, "GET", "/print/{id}", function (req::HTTP.Request)
+        id = parse_route_uuid(HTTP.getparams(req)["id"])
+        id === nothing && return text_response(400, "Invalid session id.")
+        return serve_print_page(state, id, request_query_param(req, "sheet"))
+    end)
     HTTP.register!(router, "GET", "/favicon.ico", _ -> HTTP.Response(204))
     HTTP.register!(router, "GET", "/assets/**", function (req::HTTP.Request)
         path = String(HTTP.URI(req.target).path)

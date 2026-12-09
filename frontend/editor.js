@@ -14,13 +14,15 @@ import { VariableExplorer } from "./components/VariableExplorer.js";
 const html = htm.bind(h);
 
 // Remove the one-time token parameter while keeping the session id in the URL.
-if (new URLSearchParams(location.search).has("token")) {
+const initialParams = new URLSearchParams(location.search);
+const initialToken = initialParams.get("token") || "";
+if (initialParams.has("token")) {
   const clean = new URL(location.href);
   clean.searchParams.delete("token");
   history.replaceState(null, "", clean.pathname + clean.search + clean.hash);
 }
 
-const initialSessionId = new URLSearchParams(location.search).get("id") || "";
+const initialSessionId = initialParams.get("id") || "";
 
 function formatActionError(err) {
   if (err && err.code === "sheet_cycle" && Array.isArray(err.sheets)) {
@@ -342,6 +344,13 @@ function EditorApp() {
     [sendAction],
   );
 
+  const handlePrintSheet = useCallback(() => {
+    if (!session || !currentSheet || currentSheet.kind !== "summary") return;
+    const params = new URLSearchParams({ sheet: currentSheet.name });
+    if (initialToken) params.set("token", initialToken);
+    window.open(`/print/${session.id}?${params.toString()}`, "_blank", "noopener");
+  }, [session, currentSheet]);
+
   const handleMoveCellToSheet = useCallback(
     async (cellId, targetSheetName) => {
       const target = (sessionRef.current?.sheets || []).find((s) => s.name === targetSheetName);
@@ -631,6 +640,15 @@ function EditorApp() {
                         : "Define inputs and Transform calculations. Press Shift+Enter to run, Ctrl+Enter to run and add below."}
                     </span>
                   </div>
+                  ${currentSheet.kind === "summary"
+                    ? html`
+                        <div class="sb-sheet-actions">
+                          <button type="button" class="secondary sb-print-btn" onClick=${handlePrintSheet}>
+                            Print
+                          </button>
+                        </div>
+                      `
+                    : null}
                 </div>
 
                 ${activeCells.length === 0
