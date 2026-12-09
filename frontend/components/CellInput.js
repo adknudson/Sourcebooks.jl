@@ -30,11 +30,18 @@ import {
   moveLineUp,
   placeholder,
   rectangularSelection,
+  StateEffect,
   syntaxHighlighting,
   tags,
 } from "../imports/CodemirrorPlutoSetup.js";
 
 const html = htm.bind(h);
+
+// Undo and redo live in the CodeMirror state, not in the DOM. Keep one state
+// per cell while its editor is unmounted, so a sheet switch or a fold does not
+// drop the history.
+/** @type {Map<string, { code: string, state: EditorState }>} */
+const savedEditorStates = new Map();
 
 // Match Pluto.jl's Julia syntax highlighting tag mapping.
 const plutoJuliaHighlight = HighlightStyle.define(
@@ -211,40 +218,47 @@ export function CellInput({
       },
     ];
 
-    const state = EditorState.create({
-      doc: localCode,
-      extensions: [
-        themeCompartment.of(EditorView.theme({}, { dark: media.matches })),
-        readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
-        Prec.highest(keymap.of(sourcebooksKeymap)),
-        syntaxHighlighting(plutoJuliaHighlight),
-        julia(),
-        lineNumbers(),
-        highlightSpecialChars(),
-        history(),
-        drawSelection(),
-        EditorState.allowMultipleSelections.of(true),
-        indentOnInput(),
-        EditorState.tabSize.of(4),
-        indentUnit.of("    "),
-        closeBrackets(),
-        bracketMatching(),
-        highlightSelectionMatches({ minSelectionLength: 2, wholeWords: true }),
-        rectangularSelection({
-          eventFilter: (e) => e.altKey && e.shiftKey && e.button === 0,
-        }),
-        placeholder(placeholderText),
-        keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...foldKeymap]),
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged && !syncingRef.current) {
-            callbacksRef.current.onChange(update.state.doc.toString());
-          }
-        }),
-      ],
-    });
+    const extensions = [
+      themeCompartment.of(EditorView.theme({}, { dark: media.matches })),
+      readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
+      Prec.highest(keymap.of(sourcebooksKeymap)),
+      syntaxHighlighting(plutoJuliaHighlight),
+      julia(),
+      lineNumbers(),
+      highlightSpecialChars(),
+      history(),
+      drawSelection(),
+      EditorState.allowMultipleSelections.of(true),
+      indentOnInput(),
+      EditorState.tabSize.of(4),
+      indentUnit.of("    "),
+      closeBrackets(),
+      bracketMatching(),
+      highlightSelectionMatches({ minSelectionLength: 2, wholeWords: true }),
+      rectangularSelection({
+        eventFilter: (e) => e.altKey && e.shiftKey && e.button === 0,
+      }),
+      placeholder(placeholderText),
+      keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...foldKeymap]),
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged && !syncingRef.current) {
+          callbacksRef.current.onChange(update.state.doc.toString());
+        }
+      }),
+    ];
+
+    // Restore only when the code still matches. History against a different
+    // document would undo to the wrong text.
+    const cached = savedEditorStates.get(cellId);
+    savedEditorStates.delete(cellId);
+    const restored = cached && cached.code === localCode ? cached.state : null;
+    const state = restored ?? EditorState.create({ doc: localCode, extensions });
 
     const view = new EditorView({ state, parent: host });
     viewRef.current = view;
+    if (restored) {
+      view.dispatch({ effects: StateEffect.reconfigure.of(extensions) });
+    }
 
     if (focusAfterCreation) {
       requestAnimationFrame(() => {
@@ -267,6 +281,10 @@ export function CellInput({
 
     return () => {
       media.removeEventListener("change", onSchemeChange);
+      savedEditorStates.set(cellId, {
+        code: view.state.doc.toString(),
+        state: view.state,
+      });
       view.destroy();
       viewRef.current = null;
     };
