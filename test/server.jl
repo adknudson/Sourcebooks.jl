@@ -313,6 +313,12 @@ end
     end
     @test same_options(fallback, defaults)
 
+    write(config, "port = true\nport_hint = false\nrecent_limit = true\n")
+    @test_logs (:warn, r"`port`") (:warn, r"`port_hint`") (:warn, r"`recent_limit`") begin
+        fallback = Sourcebooks.load_options(config)
+    end
+    @test same_options(fallback, defaults)
+
     # A malformed file falls back to the defaults.
     write(config, "[[[")
     malformed = nothing

@@ -110,13 +110,13 @@ function load_options(config_path::AbstractString=default_config_path())
     host = config_option(data, config_path, "host", defaults.host,
         value -> value isa AbstractString && !isempty(value), "a non-empty string")
     port = config_option(data, config_path, "port", defaults.port,
-        value -> value isa Integer && 0 <= value <= 65535, "an integer from 0 to 65535")
+        value -> value isa Signed && 0 <= value <= 65535, "an integer from 0 to 65535")
     port_hint = config_option(data, config_path, "port_hint", defaults.port_hint,
-        value -> value isa Integer && 0 <= value <= 65535, "an integer from 0 to 65535")
+        value -> value isa Signed && 0 <= value <= 65535, "an integer from 0 to 65535")
     launch_browser = config_option(data, config_path, "launch_browser", defaults.launch_browser,
         value -> value isa Bool, "true or false")
     recent_limit = config_option(data, config_path, "recent_limit", defaults.recent_limit,
-        value -> value isa Integer && value >= 1, "an integer of at least 1")
+        value -> value isa Signed && value >= 1, "an integer of at least 1")
     theme = config_option(data, config_path, "theme", defaults.theme,
         value -> value isa AbstractString && valid_theme_selection(String(value)),
         "system, light, dark, or a theme file name")
