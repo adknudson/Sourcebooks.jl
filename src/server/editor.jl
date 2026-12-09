@@ -6,6 +6,7 @@ const EDITOR_MESSAGE_TYPES = Set((
     "subscribe",
     "get_output_page",
     "complete",
+    "complete_symbols",
     "list_packages",
     "restart_project",
     "add_cell",
@@ -411,6 +412,14 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         response = Dict{String,Any}("type" => "completions")
         merge!(response, payload)
         return with_request_id(response, request_id)
+    elseif kind == "complete_symbols"
+        # These tables come from Julia itself, so the browser stays in step
+        # with the running version. The client asks once and caches the result.
+        return with_request_id(Dict{String,Any}(
+            "type" => "symbols",
+            "latex" => REPL.REPLCompletions.latex_symbols,
+            "emoji" => REPL.REPLCompletions.emoji_symbols,
+        ), request_id)
     elseif kind == "restart_project"
         running = get_running_session(state, session_id)
         running === nothing && throw(KeyError(session_id))

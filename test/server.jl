@@ -1440,6 +1440,13 @@ end
                 @test any(entry -> entry["name"] == "TOML", packages["installed"])
                 @test !haskey(packages, "session")
 
+                symbols = ws_send_action(ws, "complete_symbols")
+                @test symbols["type"] == "symbols"
+                @test symbols["latex"]["\\alpha"] == "α"
+                @test symbols["latex"]["\\^2"] == "²"
+                @test symbols["emoji"]["\\:cat:"] == "🐱"
+                @test !haskey(symbols, "session")
+
                 table = ws_send_action(ws, "add_cell", Dict(
                     "sheet" => "calculations.jl", "code" => "(entry = 1:25,)",
                 ))

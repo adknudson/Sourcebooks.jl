@@ -1,16 +1,8 @@
-import {
-  EMOJI_SYMBOLS,
-  LATEX_SYMBOLS,
-  OPERATOR_SYMBOLS,
-  SUB_CHARMAP,
-  SUP_CHARMAP,
-} from "./JuliaSymbols.js";
+import { OPERATOR_SYMBOLS, SUB_CHARMAP, SUP_CHARMAP } from "./JuliaSymbols.js";
 
 const DEBOUNCE_MS = 75;
 const SYMBOL_QUERY = /\\[\p{L}\p{N}!()+\-/:=\^_<>]*$/u;
 const OPERATOR_QUERY = /\.:[^\s"'`()[\]{},.=]*$/u;
-const LATEX_ENTRIES = Object.entries(LATEX_SYMBOLS);
-const EMOJI_ENTRIES = Object.entries(EMOJI_SYMBOLS);
 
 /**
  * Convert a `\^` or `\_` run to superscript or subscript characters. Return
@@ -30,7 +22,7 @@ export function unicodeScript(text) {
   return converted || null;
 }
 
-function symbolOptions(ctx) {
+async function symbolOptions(ctx, requestSymbols) {
   const match = ctx.matchBefore(SYMBOL_QUERY);
   if (!match) return null;
   const text = match.text;
@@ -50,13 +42,21 @@ function symbolOptions(ctx) {
     };
   }
 
+  let symbols;
+  try {
+    symbols = await requestSymbols();
+  } catch {
+    return null;
+  }
+  if (!symbols || ctx.aborted) return null;
+
   const options = [];
-  for (const [label, symbol] of LATEX_ENTRIES) {
+  for (const [label, symbol] of Object.entries(symbols.latex || {})) {
     if (label.startsWith(text)) {
       options.push({ label, apply: symbol, detail: symbol, type: "text" });
     }
   }
-  for (const [label, symbol] of EMOJI_ENTRIES) {
+  for (const [label, symbol] of Object.entries(symbols.emoji || {})) {
     if (label.startsWith(text)) {
       options.push({ label, apply: symbol, detail: symbol, type: "text" });
     }
@@ -90,13 +90,15 @@ function isBoringContext(ctx) {
  * the context is stale returns no options, so typing never blocks.
  *
  * @param {(payload: { code: string, pos: number }) => Promise<any>} requestCompletion
+ * @param {() => Promise<{ latex: Record<string, string>, emoji: Record<string, string> } | null>} requestSymbols
  */
-export function juliaCompletionSource(requestCompletion) {
+export function juliaCompletionSource(requestCompletion, requestSymbols) {
   let sequence = 0;
 
   return async (ctx) => {
-    const symbols = symbolOptions(ctx);
+    const symbols = await symbolOptions(ctx, requestSymbols);
     if (symbols) return symbols;
+    if (ctx.aborted) return null;
     const operators = operatorResult(ctx);
     if (operators) return operators;
     if (isBoringContext(ctx)) return null;

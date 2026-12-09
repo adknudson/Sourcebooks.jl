@@ -146,6 +146,7 @@ function EditorApp() {
   const localCodesRef = useRef(localCodes);
   localCodesRef.current = localCodes;
   const pendingRuns = useRef(new Map());
+  const completionSymbolsRef = useRef(/** @type {Promise<any> | null} */ (null));
   const layoutRef = useRef(layout);
   const layoutVersionRef = useRef(-1);
   const layoutLoadedRef = useRef(false);
@@ -302,6 +303,20 @@ function EditorApp() {
     (payload) => request("complete", payload),
     [request],
   );
+
+  // Julia owns the LaTeX and emoji tables. Fetch them once per editor and share
+  // the promise between cells.
+  const requestCompletionSymbols = useCallback(() => {
+    if (!completionSymbolsRef.current) {
+      completionSymbolsRef.current = request("complete_symbols")
+        .then((reply) => ({ latex: reply.latex || {}, emoji: reply.emoji || {} }))
+        .catch((err) => {
+          completionSymbolsRef.current = null;
+          throw err;
+        });
+    }
+    return completionSymbolsRef.current;
+  }, [request]);
 
   const refreshProjectTree = useCallback(async () => {
     setTreeLoading(true);
@@ -1244,6 +1259,7 @@ function EditorApp() {
                             onRunCell=${handleRunCell}
                             onRunAndAdd=${(id) => handleRunAndAdd(group.id, id)}
                             onComplete=${requestCompletion}
+                            onCompleteSymbols=${requestCompletionSymbols}
                             onAddBefore=${(id) => handleAddRelative(group.id, sheet, id, -1)}
                             onAddAfter=${(id) => handleAddRelative(group.id, sheet, id, +1)}
                             onDelete=${handleDeleteCell}
