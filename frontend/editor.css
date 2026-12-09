@@ -1837,6 +1837,10 @@ button.sb-explorer-target > .sb-trace-tag {
   border-right: 1px solid var(--line);
 }
 
+.sb-side > .sb-edge-pane {
+  flex: none;
+}
+
 .sb-side-right .sb-edge-pane {
   border-right: 0;
   border-left: 1px solid var(--line);
@@ -1950,14 +1954,22 @@ button.sb-explorer-target > .sb-trace-tag {
   border-right: 1px solid var(--line);
 }
 
+.sb-strip-left,
 .sb-strip-right {
-  flex-direction: row;
+  flex-direction: column;
+}
+
+.sb-strip-right {
   border-right: 0;
   border-left: 1px solid var(--line);
 }
 
-.sb-strip-left {
-  flex-direction: column;
+:is(.sb-strip-left, .sb-strip-right) > [data-strip-slot="1"] {
+  margin-top: auto;
+}
+
+:is(.sb-strip-left, .sb-strip-right) > [data-strip-slot="1"] + [data-strip-slot="1"] {
+  margin-top: 0;
 }
 
 .sb-strip-bottom {

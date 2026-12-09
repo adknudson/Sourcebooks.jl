@@ -1018,7 +1018,7 @@ function EditorApp() {
     if (entries.length === 0) return null;
     return html`
       <div class="sb-strip sb-strip-${edge}" role="toolbar" aria-label=${`${edge} tools`}>
-        ${entries.map(({ toolId, slot }) => {
+        ${entries.map(({ toolId, index, slot }) => {
           const definition = toolDefinition(toolId);
           const active = slot.visible && slot.active === toolId;
           return html`
@@ -1026,6 +1026,7 @@ function EditorApp() {
               type="button"
               key=${toolId}
               class="sb-strip-btn ${active ? "active" : ""}"
+              data-strip-slot=${index}
               aria-pressed=${active}
               aria-label=${toolTitle(toolId)}
               title=${toolTitle(toolId)}
@@ -1588,7 +1589,7 @@ function EditorApp() {
                 ${renderStrip("left")}
                 ${leftSize > 0
                   ? html`
-                      <div class="sb-edge-pane" style=${`flex: 0 0 ${leftSize}px;`}>
+                      <div class="sb-edge-pane" style=${`width: ${leftSize}px;`}>
                         ${renderEdgeSlots("left")}
                       </div>
                       <div
@@ -1646,7 +1647,7 @@ function EditorApp() {
                         onPointerDown=${(event) => beginSplitterDrag("right", event)}
                         onKeyDown=${(event) => onSplitterKey("right", event)}
                       ></div>
-                      <div class="sb-edge-pane" style=${`flex: 0 0 ${rightSize}px;`}>
+                      <div class="sb-edge-pane" style=${`width: ${rightSize}px;`}>
                         ${renderEdgeSlots("right")}
                       </div>
                     `
@@ -1694,5 +1695,7 @@ function EditorApp() {
 }
 
 initTheme().finally(() => {
-  render(html`<${EditorApp} />`, document.getElementById("app"));
+  const app = document.getElementById("app");
+  app.replaceChildren();
+  render(html`<${EditorApp} />`, app);
 });
