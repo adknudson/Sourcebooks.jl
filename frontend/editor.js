@@ -295,6 +295,13 @@ function EditorApp() {
     return conn.send(type, payload);
   }, []);
 
+  // Completion is read-only. The editor source catches failures, so a slow
+  // request never blocks typing.
+  const requestCompletion = useCallback(
+    (payload) => request("complete", payload),
+    [request],
+  );
+
   const refreshProjectTree = useCallback(async () => {
     setTreeLoading(true);
     setTreeError("");
@@ -961,6 +968,7 @@ function EditorApp() {
           importError=${session.import_error}
           saving=${importsSaving}
           onApply=${handleApplyImports}
+          requestPackages=${() => request("list_packages")}
         />
       `;
     }
@@ -1200,6 +1208,7 @@ function EditorApp() {
                             onChangeCode=${handleChangeCode}
                             onRunCell=${handleRunCell}
                             onRunAndAdd=${(id) => handleRunAndAdd(group.id, id)}
+                            onComplete=${requestCompletion}
                             onAddBefore=${(id) => handleAddRelative(group.id, sheet, id, -1)}
                             onAddAfter=${(id) => handleAddRelative(group.id, sheet, id, +1)}
                             onDelete=${handleDeleteCell}
