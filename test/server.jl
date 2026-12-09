@@ -1723,6 +1723,7 @@ end
         write(joinpath(root, ".sourcebooks.user", "layout.json"), "{}")
         mkpath(joinpath(root, "node_modules", "pkg"))
         write(joinpath(root, "node_modules", "pkg", "index.js"), "hidden\n")
+        write(joinpath(root, "venv"), "A regular file\n")
         write(joinpath(root, "binary.dat"), UInt8[0x61, 0x00, 0x62])
         write(joinpath(root, "invalid.txt"), UInt8[0x61, 0xff, 0x62])
         write(joinpath(root, "large.txt"), repeat("x", 64))
@@ -1732,6 +1733,7 @@ end
         @test "README.md" in paths
         @test "src" in paths
         @test "src/sheet1.jl" in paths
+        @test "venv" in paths
         @test ".git" ∉ paths
         @test ".sourcebooks.user" ∉ paths
         @test "node_modules" ∉ paths
@@ -1753,6 +1755,10 @@ end
         @test payload["binary"] === false
         @test payload["truncated"] === false
         @test payload["invalid_utf8"] === false
+        write(joinpath(root, "replacement.md"), "# Tree\n")
+        mv(joinpath(root, "replacement.md"), joinpath(root, "README.md"); force=true)
+        @test haskey(payload, "revision")
+        @test Sourcebooks.read_text_file_payload(root, "README.md")["revision"] != get(payload, "revision", nothing)
 
         binary = Sourcebooks.read_text_file_payload(root, "binary.dat")
         @test binary["binary"] === true
@@ -1762,19 +1768,38 @@ end
         @test capped_text["truncated"] === true
         @test length(capped_text["text"]) == 8
 
+        write(joinpath(root, "unicode.txt"), repeat("x", Sourcebooks.MAX_TEXT_BYTES - 1) * "界")
+        capped_unicode = Sourcebooks.read_text_file_payload(root, "unicode.txt")
+        @test capped_unicode["truncated"] === true
+        @test capped_unicode["invalid_utf8"] === false
+        @test ncodeunits(capped_unicode["text"]) == Sourcebooks.MAX_TEXT_BYTES - 1
+
+        write(joinpath(root, "invalid-tail.txt"), UInt8[0x61, 0xe0, 0x80, 0x62])
+        invalid_tail = Sourcebooks.read_text_file_payload(root, "invalid-tail.txt"; limit=3)
+        @test invalid_tail["truncated"] === true
+        @test invalid_tail["invalid_utf8"] === true
+
         invalid = Sourcebooks.read_text_file_payload(root, "invalid.txt")
         @test invalid["invalid_utf8"] === true
         @test invalid["text"] == "a\ufffdb"
 
-        # A symlink anywhere in the path is rejected.
         if !Sys.iswindows()
-            link = joinpath(root, "outside-link")
-            try
-                symlink("/etc/passwd", link)
-                @test_throws ArgumentError Sourcebooks.read_text_file_payload(root, "outside-link")
-                @test_throws ArgumentError Sourcebooks.safe_project_path(root, "outside-link")
-            catch err
-                err isa Base.IOError || rethrow()
+            write(joinpath(root, "src\\sheet1.jl"), "A literal backslash\n")
+            @test "src\\sheet1.jl" in tree_paths(Sourcebooks.project_file_tree(root)["tree"])
+            @test Sourcebooks.read_text_file_payload(root, "src\\sheet1.jl")["text"] == "A literal backslash\n"
+
+            mktempdir() do links
+                symlink(root, joinpath(links, "project"))
+                symlink(joinpath(root, "README.md"), joinpath(root, "file-link"))
+                symlink(joinpath(root, "src"), joinpath(root, "dir-link"))
+                @test_throws ArgumentError Sourcebooks.read_text_file_payload(root, "file-link")
+                @test_throws ArgumentError Sourcebooks.read_text_file_payload(root, "dir-link/sheet1.jl")
+                @test_throws ArgumentError Sourcebooks.safe_project_path(root, "dir-link/sheet1.jl")
+                linked_listing = Sourcebooks.project_file_tree(joinpath(links, "project"))
+                linked_paths = tree_paths(linked_listing["tree"])
+                @test "src/sheet1.jl" in linked_paths
+                @test "dir-link" ∉ linked_paths
+                @test "file-link" ∉ linked_paths
             end
         end
     end

@@ -1,7 +1,8 @@
 const MAX_TEXT_BYTES = 1_048_576
 const MAX_PROJECT_TREE_ENTRIES = 5_000
-const HIDDEN_PROJECT_NAMES = Set((".git", ".sourcebooks.user"))
 const HEAVY_PROJECT_NAMES = Set(("node_modules", ".CondaPkg", ".venv", "venv", "__pycache__", ".cache"))
+
+project_wire_path(path::AbstractString) = Sys.iswindows() ? replace(path, '\\' => '/') : String(path)
 
 """
     safe_project_path(root, relative)
@@ -11,81 +12,91 @@ absolute, leaves the root, or passes through a symbolic link.
 """
 function safe_project_path(root::AbstractString, relative::AbstractString)
     root = canonical_path(root)
-    raw = String(relative)
+    raw = project_wire_path(relative)
     isempty(raw) && return root
     occursin('\0', raw) && throw(ArgumentError("Invalid file path."))
     isabspath(raw) && throw(ArgumentError("File paths must be relative to the project."))
-    parts = split(replace(raw, '\\' => '/'), '/')
+    parts = split(raw, '/')
     any(part -> part in ("", ".", ".."), parts) && throw(ArgumentError("Invalid file path."))
-    candidate = normpath(joinpath(root, parts...))
-    separator = string(Base.Filesystem.path_separator)
-    (candidate == normpath(root) || startswith(candidate, normpath(root) * separator)) ||
-        throw(ArgumentError("File paths must stay inside the project."))
+    if Sys.iswindows() && (occursin(':', raw) || any(part -> endswith(part, '.') || endswith(part, ' '), parts))
+        throw(ArgumentError("Invalid file path."))
+    end
 
-    current = normpath(root)
+    current = root
     for part in parts
         current = joinpath(current, part)
         islink(current) && throw(ArgumentError("Symbolic links are not supported."))
     end
-    return candidate
+    return current
 end
 
-function file_mtime(path::AbstractString)
-    return Dates.format(Dates.unix2datetime(stat(path).mtime), TIMESTAMP_FORMAT)
-end
-
-function relative_project_path(root::AbstractString, path::AbstractString)
-    path == root && return ""
-    relative = relpath(path, root)
-    return replace(relative, '\\' => '/')
-end
-
-function build_project_tree(root, path, show_hidden, counter, limit, truncated)
-    islink(path) && return nothing
-    relative = relative_project_path(root, path)
-    if isdir(path)
-        entry = Dict{String,Any}(
-            "name" => path == root ? basename(root) : basename(path),
-            "path" => relative,
-            "kind" => "dir",
-            "children" => Any[],
-        )
-        names = try
-            readdir(path)
-        catch
-            String[]
+function with_project_directory(f, path)
+    if Sys.islinux() && isdir("/proc/self/fd")
+        fs = Base.Filesystem
+        dir = fs.open(path, fs.JL_O_RDONLY | fs.JL_O_DIRECTORY | fs.JL_O_NOFOLLOW)
+        # The descriptor keeps child lookups in the directory that we opened.
+        try
+            return f("/proc/self/fd/$(reinterpret(Cint, fd(dir)))")
+        finally
+            close(dir)
         end
-        paths = [joinpath(path, name) for name in names]
-        sort!(paths; by=child -> (isdir(child) ? 0 : 1, lowercase(basename(child))))
-        for child in paths
-            name = basename(child)
-            islink(child) && continue
-            if isdir(child)
-                (name in HEAVY_PROJECT_NAMES || (!show_hidden && startswith(name, "."))) && continue
-            elseif !show_hidden && (startswith(name, ".") || name in HEAVY_PROJECT_NAMES)
+    end
+    before = lstat(path)
+    resolved = realpath(path)
+    if !isdir(before) || relpath(resolved, path) != "."
+        throw(ArgumentError("Symbolic links are not supported."))
+    end
+    result = f(path)
+    after = lstat(path)
+    if !isdir(after) || after.device != before.device || after.inode != before.inode || realpath(path) != resolved
+        throw(ArgumentError("The directory changed while it was read. Try again."))
+    end
+    return result
+end
+
+function with_project_parent(f, path, parts, i=1)
+    return with_project_directory(path) do dir
+        child = joinpath(dir, parts[i])
+        return i == length(parts) ? f(child) : with_project_parent(f, child, parts, i + 1)
+    end
+end
+
+file_mtime(stats) = Dates.format(Dates.unix2datetime(stats.mtime), TIMESTAMP_FORMAT)
+
+function project_tree_children(path, relative, show_hidden, counter, limit, truncated)
+    children = Any[]
+    with_project_directory(path) do dir
+        entries = Tuple{String,Base.StatStruct}[]
+        for name in readdir(dir; sort=false)
+            !show_hidden && startswith(name, ".") && continue
+            stats = lstat(joinpath(dir, name))
+            if !(isdir(stats) || isfile(stats)) || (isdir(stats) && name in HEAVY_PROJECT_NAMES)
                 continue
             end
+            push!(entries, (name, stats))
+        end
+        sort!(entries; by=((name, stats),) -> (isdir(stats) ? 0 : 1, lowercase(name), name))
+        for (name, stats) in entries
             counter[] >= limit && (truncated[] = true; break)
             counter[] += 1
-            built = build_project_tree(root, child, show_hidden, counter, limit, truncated)
-            built === nothing || push!(entry["children"], built)
+            child_path = isempty(relative) ? name : "$relative/$name"
+            if isdir(stats)
+                nested = try
+                    project_tree_children(joinpath(dir, name), child_path, show_hidden, counter, limit, truncated)
+                catch err
+                    err isa Union{Base.IOError,SystemError,ArgumentError} || rethrow()
+                    continue
+                end
+                push!(children, Dict("name" => name, "path" => child_path, "kind" => "dir", "children" => nested))
+            else
+                push!(children, Dict(
+                    "name" => name, "path" => child_path, "kind" => "file",
+                    "size" => Int(stats.size), "mtime" => file_mtime(stats),
+                ))
+            end
         end
-        return entry
-    elseif isfile(path)
-        stats = try
-            stat(path)
-        catch
-            return nothing
-        end
-        return Dict{String,Any}(
-            "name" => basename(path),
-            "path" => relative,
-            "kind" => "file",
-            "size" => Int(stats.size),
-            "mtime" => Dates.format(Dates.unix2datetime(stats.mtime), TIMESTAMP_FORMAT),
-        )
     end
-    return nothing
+    return children
 end
 
 """
@@ -101,20 +112,48 @@ function project_file_tree(root::AbstractString; show_hidden::Bool=false,
     isdir(clean) || throw(ArgumentError("Project directory not found: $clean."))
     counter = Ref(0)
     truncated = Ref(false)
-    tree = build_project_tree(clean, clean, show_hidden, counter, limit, truncated)
+    children = project_tree_children(realpath(clean), "", show_hidden, counter, limit, truncated)
+    tree = Dict("name" => basename(clean), "path" => "", "kind" => "dir", "children" => children)
     return Dict{String,Any}("tree" => tree, "truncated" => truncated[])
 end
 
-function decode_text_bytes(bytes)
+function incomplete_utf8(char)
+    bytes = codeunits(string(char))
+    lead = first(bytes)
+    width = if 0xc2 <= lead <= 0xdf
+        2
+    elseif 0xe0 <= lead <= 0xef
+        3
+    elseif 0xf0 <= lead <= 0xf4
+        4
+    else
+        return false
+    end
+    length(bytes) < width || return false
+    # Complete the character to distinguish a partial character from invalid bytes.
+    completed = UInt8[bytes...]
+    if length(completed) == 1
+        push!(completed, lead == 0xe0 ? 0xa0 : lead == 0xf0 ? 0x90 : 0x80)
+    end
+    append!(completed, fill(0x80, width - length(completed)))
+    return isvalid(String(completed))
+end
+
+function decode_text_bytes(bytes, truncated)
     raw = String(bytes)
     isvalid(raw) && return raw, false
-    # Julia strings can hold invalid UTF-8. Replace each invalid character so
-    # the browser always receives valid JSON text.
     output = IOBuffer()
-    for char in raw
-        print(output, isvalid(char) ? char : '\ufffd')
+    invalid = false
+    for i in eachindex(raw)
+        char = raw[i]
+        if isvalid(char)
+            print(output, char)
+        elseif !(truncated && i == lastindex(raw) && incomplete_utf8(char))
+            print(output, '\ufffd')
+            invalid = true
+        end
     end
-    return String(take!(output)), true
+    return String(take!(output)), invalid
 end
 
 """
@@ -127,38 +166,54 @@ error.
 function read_text_file_payload(root::AbstractString, relative::AbstractString;
     limit::Integer=MAX_TEXT_BYTES,
 )
-    path = safe_project_path(root, relative)
-    isfile(path) || throw(ArgumentError("File not found: $(relative)."))
-    before = try
-        stat(path)
-    catch
-        throw(ArgumentError("File not found: $(relative)."))
+    clean = realpath(canonical_path(root))
+    path = safe_project_path(clean, relative)
+    expected = lstat(path)
+    isfile(expected) || throw(ArgumentError("File not found: $(relative)."))
+    retry = ArgumentError("The file changed while it was read. Try again.")
+    revision(stats) = (stats.device, stats.inode, stats.size, stats.mtime, stats.ctime)
+    bytes, before = try
+        with_project_parent(clean, split(project_wire_path(relative), '/')) do child
+            fs = Base.Filesystem
+            io = fs.open(child, fs.JL_O_RDONLY | fs.JL_O_NOFOLLOW | fs.JL_O_NONBLOCK)
+            try
+                before = stat(io)
+                isfile(before) && revision(before) == revision(expected) || throw(retry)
+                count = min(Int(before.size), limit)
+                bytes = read(io, count)
+                length(bytes) == count && revision(stat(io)) == revision(before) || throw(retry)
+                return bytes, before
+            finally
+                close(io)
+            end
+        end
+    catch err
+        err isa Union{Base.IOError,SystemError,EOFError} || rethrow()
+        throw(retry)
     end
+    current = try
+        lstat(safe_project_path(clean, relative))
+    catch err
+        err isa Union{Base.IOError,SystemError,ArgumentError} || rethrow()
+        throw(retry)
+    end
+    revision(current) == revision(before) || throw(retry)
     size = Int(before.size)
-    bytes = open(path, "r") do io
-        read(io, min(size, limit))
-    end
-    after = try
-        stat(path)
-    catch
-        throw(ArgumentError("The file changed while it was read. Try again."))
-    end
-    (size == Int(after.size) && before.mtime == after.mtime) || throw(ArgumentError(
-        "The file changed while it was read. Try again.",
-    ))
+    truncated = size > limit
 
     binary = any(==(0x00), bytes)
     text = ""
     invalid_utf8 = false
     if !binary
-        text, invalid_utf8 = decode_text_bytes(bytes)
+        text, invalid_utf8 = decode_text_bytes(bytes, truncated)
     end
     return Dict{String,Any}(
-        "path" => replace(String(relative), '\\' => '/'),
+        "path" => project_wire_path(relative),
         "text" => text,
         "size" => size,
-        "mtime" => Dates.format(Dates.unix2datetime(before.mtime), TIMESTAMP_FORMAT),
-        "truncated" => size > limit,
+        "mtime" => file_mtime(before),
+        "revision" => join(revision(before), ':'),
+        "truncated" => truncated,
         "binary" => binary,
         "invalid_utf8" => invalid_utf8,
     )
