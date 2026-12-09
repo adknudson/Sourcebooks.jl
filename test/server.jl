@@ -53,6 +53,8 @@ end
     @test isdir(frontend)
     @test frontend == normpath(joinpath(pkgdir(Sourcebooks), "frontend"))
     @test isfile(joinpath(frontend, "editor.html"))
+    @test isfile(joinpath(frontend, "theme.js"))
+    @test isfile(joinpath(frontend, "theme-map.js"))
 end
 
 @testset "trailing semicolon output suppression" begin
@@ -549,6 +551,8 @@ end
 
             for (asset, mime) in [
                 ("editor.js", "text/javascript"),
+                ("theme.js", "text/javascript"),
+                ("theme-map.js", "text/javascript"),
                 ("editor.css", "text/css"),
                 ("fonts/juliamono.css", "text/css"),
                 ("imports/CodemirrorPlutoSetup.js", "text/javascript"),
@@ -564,6 +568,13 @@ end
                 @test asset_resp.status == 200
                 @test occursin(mime, HTTP.header(asset_resp, "Content-Type"))
             end
+
+            theme_asset = response_text(server_get(base * "/assets/theme.js"))
+            @test occursin("initTheme", theme_asset)
+            @test occursin("isDarkTheme", theme_asset)
+            mapping_asset = response_text(server_get(base * "/assets/theme-map.js"))
+            @test occursin("themeVariables", mapping_asset)
+            @test occursin("--cm-color-comment", mapping_asset)
 
             response = server_get(base * "/assets/missing.js")
             @test response.status == 404

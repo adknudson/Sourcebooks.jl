@@ -2,6 +2,7 @@ import { h, render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { pack, unpack } from "./msgpack.js";
+import { initTheme } from "./theme.js";
 
 const html = htm.bind(h);
 
@@ -473,4 +474,6 @@ function Home() {
   `;
 }
 
-render(html`<${Home} />`, document.getElementById("app"));
+initTheme().finally(() => {
+  render(html`<${Home} />`, document.getElementById("app"));
+});

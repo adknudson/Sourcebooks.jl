@@ -10,6 +10,7 @@ import { Cell } from "./components/Cell.js";
 import { DiagnosticLinks } from "./components/DiagnosticLinks.js";
 import { ImportsDrawer } from "./components/ImportsDrawer.js";
 import { VariableExplorer } from "./components/VariableExplorer.js";
+import { initTheme } from "./theme.js";
 
 const html = htm.bind(h);
 
@@ -762,4 +763,6 @@ function EditorApp() {
   `;
 }
 
-render(html`<${EditorApp} />`, document.getElementById("app"));
+initTheme().finally(() => {
+  render(html`<${EditorApp} />`, document.getElementById("app"));
+});
