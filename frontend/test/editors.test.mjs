@@ -179,6 +179,25 @@ test("removeMissingSheets closes only missing sheet tabs", () => {
   assert.equal(removeMissingSheets(pruned, ["sheet2.jl"]), pruned);
 });
 
+test("file tabs restore and survive missing-sheet pruning", () => {
+  let editors = openDocument(defaultEditors(), "g1", { kind: "file", id: "README.md" });
+  editors = openDocument(editors, "g1", { kind: "file", id: "src/sheet1.jl" });
+  const restored = normalizeEditors(JSON.parse(JSON.stringify(editors)));
+  assert.deepEqual(findGroup(restored.root, "g1").tabs.map(tabKey), [
+    "file:README.md",
+    "file:src/sheet1.jl",
+  ]);
+  const pruned = removeMissingSheets(restored, []);
+  assert.equal(pruned, restored);
+});
+
+test("a missing file tab is kept so the UI can show a notice", () => {
+  let editors = openDocument(defaultEditors(), "g1", { kind: "file", id: "gone.md" });
+  const restored = normalizeEditors(JSON.parse(JSON.stringify(editors)));
+  const pruned = removeMissingSheets(restored, ["sheet1.jl"]);
+  assert.deepEqual(findGroup(pruned.root, "g1").tabs.map(tabKey), ["file:gone.md"]);
+});
+
 test("restore keeps unknown document kinds and unknown fields", () => {
   const raw = {
     activeGroup: "g1",

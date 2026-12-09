@@ -17,6 +17,8 @@ const EDITOR_MESSAGE_TYPES = Set((
     "move_sheet",
     "set_imports",
     "set_layout",
+    "list_project_files",
+    "read_text_file",
 ))
 
 function truncate_text(text::AbstractString, limit::Int=MAX_DIAGNOSTIC_CHARS)
@@ -565,6 +567,31 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
             "type" => "ack",
             "session" => snapshot,
         ), request_id)
+    elseif kind == "list_project_files"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        root = lock(running.lock) do
+            canonical_path(running.session.root)
+        end
+        show_hidden = something(optional_bool_field(data, "show_hidden"), false)
+        listing = project_file_tree(root; show_hidden=show_hidden)
+        return with_request_id(Dict{String,Any}(
+            "type" => "project_files",
+            "tree" => listing["tree"],
+            "truncated" => listing["truncated"],
+        ), request_id)
+    elseif kind == "read_text_file"
+        relative = optional_string_field(data, "path")
+        relative === nothing && throw(ArgumentError("Missing text field \"path\"."))
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        root = lock(running.lock) do
+            canonical_path(running.session.root)
+        end
+        payload = read_text_file_payload(root, relative)
+        response = Dict{String,Any}("type" => "text_file")
+        merge!(response, payload)
+        return with_request_id(response, request_id)
     elseif kind == "set_layout"
         body = optional_string_field(data, "layout")
         body === nothing && throw(ArgumentError("Missing text field \"layout\"."))

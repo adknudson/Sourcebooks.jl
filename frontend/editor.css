@@ -1600,6 +1600,215 @@ button.sb-explorer-target > .sb-trace-tag {
   margin-top: 0.35rem;
 }
 
+/* Project tree and read-only text tabs */
+.sb-explorer-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sb-project-tree {
+  border-top: 1px solid var(--line);
+  padding: 0.45rem 0.45rem 0.85rem;
+}
+
+.sb-project-tree-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.sb-project-tree-header h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.sb-tree-refresh {
+  padding: 0.12rem 0.4rem;
+  font-size: 0.72rem;
+}
+
+.sb-tree-root,
+.sb-tree-children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sb-tree-root {
+  margin-top: 0.3rem;
+}
+
+.sb-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: 100%;
+  padding: 0.2rem 0.3rem;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.82rem;
+  text-align: left;
+}
+
+.sb-tree-row:hover {
+  background: var(--code-bg);
+}
+
+.sb-tree-row.selected {
+  background: var(--code-bg);
+  border-color: var(--line);
+}
+
+.sb-tree-row.sheet .sb-tree-name {
+  font-weight: 600;
+}
+
+.sb-tree-icon {
+  width: 1rem;
+  flex: 0 0 1rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.sb-tree-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-tree-tag {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.62rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.sb-tree-error {
+  margin: 0.35rem 0;
+  color: var(--error);
+  font-size: 0.8rem;
+}
+
+.sb-open-path {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.3rem;
+  margin-top: 0.7rem;
+}
+
+.sb-open-path label {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.sb-open-path input {
+  min-width: 0;
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--ink);
+  background: var(--sb-input-bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.24rem 0.4rem;
+}
+
+.sb-text-view {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.sb-text-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 0 0 auto;
+  padding: 0.35rem 0.6rem;
+  background: var(--code-bg);
+  border-bottom: 1px solid var(--line);
+}
+
+.sb-text-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+}
+
+.sb-text-readonly {
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.sb-text-reload,
+.sb-text-close {
+  padding: 0.14rem 0.4rem;
+  font-size: 0.74rem;
+}
+
+.sb-text-editor {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sb-text-editor.hidden {
+  display: none;
+}
+
+.sb-text-editor .cm-editor {
+  height: 100%;
+}
+
+.sb-text-editor .cm-scroller {
+  overflow: auto;
+}
+
+.sb-text-notice {
+  flex: 0 0 auto;
+  padding: 0.6rem 0.8rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.84rem;
+}
+
+.sb-text-notice p {
+  margin: 0.2rem 0 0;
+}
+
+.sb-text-notice.error {
+  background: var(--error-bg);
+  color: var(--error);
+}
+
+.sb-text-notice.notice {
+  background: var(--notice-bg);
+  color: var(--notice);
+}
+
+.sb-text-loading {
+  padding: 0.8rem;
+}
+
 /* Tool window shell */
 .sb-workspace {
   overflow: hidden;
