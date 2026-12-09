@@ -73,7 +73,7 @@ function StatusDot({ status }) {
   return html`<span class="status-dot ${status}" title=${status}></span>`;
 }
 
-function RecentProjects({ recent, onOpen, busy }) {
+function RecentProjects({ recent, onOpen, onForget, busy }) {
   if (!recent.length) {
     return html`<p class="empty">No recent projects yet. Open one below.</p>`;
   }
@@ -87,13 +87,24 @@ function RecentProjects({ recent, onOpen, busy }) {
               <code class="path">${entry.root}</code>
               <span class="muted">Last opened ${formatTime(entry.last_opened)}</span>
             </div>
-            <button
-              class="secondary"
-              disabled=${busy !== ""}
-              onClick=${() => onOpen(entry.root)}
-            >
-              Open
-            </button>
+            <div class="row-actions">
+              <button
+                class="secondary"
+                disabled=${busy !== ""}
+                onClick=${() => onOpen(entry.root)}
+              >
+                Open
+              </button>
+              <button
+                class="secondary project-forget"
+                title=${`Forget ${entry.name}`}
+                aria-label=${`Forget ${entry.name}`}
+                disabled=${busy !== ""}
+                onClick=${() => onForget(entry.root)}
+              >
+                Forget
+              </button>
+            </div>
           </li>
         `,
       )}
@@ -403,6 +414,41 @@ function Home() {
     }
   }
 
+  async function clearRecent() {
+    if (!window.confirm("Clear the recent projects list? Open sessions are not affected.")) {
+      return;
+    }
+    setBusy("recent-clear");
+    setError("");
+    setNotice("");
+    try {
+      const result = await requestMsgPack("/api/recent/clear", { method: "POST" });
+      if (result.home) setHome(result.home);
+      setNotice("Recent projects cleared.");
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function forgetRecent(root) {
+    setBusy(`forget:${root}`);
+    setError("");
+    setNotice("");
+    try {
+      const result = await requestMsgPack("/api/recent/forget", {
+        method: "POST",
+        payload: { root },
+      });
+      if (result.home) setHome(result.home);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function closeSession(id) {
     setBusy(id);
     setError("");
@@ -446,8 +492,28 @@ function Home() {
       : html`
           <main class="layout">
             <section class="panel">
-              <h2>Recent projects</h2>
-              <${RecentProjects} recent=${home.recent} onOpen=${openRecent} busy=${busy} />
+              <div class="panel-heading">
+                <h2>Recent projects</h2>
+                ${home.recent.length
+                  ? html`
+                      <button
+                        type="button"
+                        class="secondary"
+                        disabled=${busy !== ""}
+                        title="Clear the recent projects list"
+                        onClick=${clearRecent}
+                      >
+                        Clear
+                      </button>
+                    `
+                  : null}
+              </div>
+              <${RecentProjects}
+                recent=${home.recent}
+                onOpen=${openRecent}
+                onForget=${forgetRecent}
+                busy=${busy}
+              />
             </section>
 
             <section class="panel">
