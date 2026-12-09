@@ -1,5 +1,6 @@
 include("msgpack.jl")
 include("recent.jl")
+include("layout.jl")
 include("state.jl")
 include("theme.jl")
 include("output.jl")

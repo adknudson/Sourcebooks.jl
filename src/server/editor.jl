@@ -16,6 +16,7 @@ const EDITOR_MESSAGE_TYPES = Set((
     "delete_sheet",
     "move_sheet",
     "set_imports",
+    "set_layout",
 ))
 
 function truncate_text(text::AbstractString, limit::Int=MAX_DIAGNOSTIC_CHARS)
@@ -181,6 +182,8 @@ function session_state_payload_unlocked(id::UUID, running::RunningSession)
         "last_saved" => running.last_saved,
         "imports" => copy(session.project.imports),
         "import_error" => import_error,
+        "layout" => running.layout,
+        "layout_version" => running.layout_version,
         "sheet_order" => copy(session.project.sheet_order),
         "include_order" => copy(session.project.includes),
         "sheets" => sheets,
@@ -561,6 +564,35 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         return with_request_id(Dict{String,Any}(
             "type" => "ack",
             "session" => snapshot,
+        ), request_id)
+    elseif kind == "set_layout"
+        body = optional_string_field(data, "layout")
+        body === nothing && throw(ArgumentError("Missing text field \"layout\"."))
+        sizeof(body) <= MAX_LAYOUT_BYTES || throw(ArgumentError(
+            "The layout is larger than $(MAX_LAYOUT_BYTES) bytes.",
+        ))
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+
+        version = 0
+        warning = nothing
+        lock(running.lock) do
+            running.layout = body
+            running.layout_version += 1
+            version = running.layout_version
+            try
+                write_layout(state.config_path, running.session.root, body)
+            catch err
+                # A read-only state directory must not block the editor. Keep
+                # the layout in memory and report one notice.
+                warning = "The layout could not be saved: $(sprint(showerror, err))"
+            end
+        end
+        broadcast_layout!(state, session_id, body, version; exclude_client=client.id)
+        return with_request_id(Dict{String,Any}(
+            "type" => "ack",
+            "layout_version" => version,
+            "warning" => warning,
         ), request_id)
     end
 

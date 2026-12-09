@@ -1,0 +1,184 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  MAX_LAYOUT_BYTES,
+  MAX_TOOL_SIZE,
+  MIN_TOOL_SIZE,
+  cloneLayout,
+  defaultLayout,
+  edgeSize,
+  findTool,
+  hideAllTools,
+  hideTool,
+  mergeLayout,
+  moveTool,
+  parseLayout,
+  serializeLayout,
+  setActiveTool,
+  setEdgeSize,
+  setSlotSize,
+  setSlotVisible,
+  showTool,
+  slotPlacementValue,
+  toolsForEdge,
+  toggleTool,
+  visibleSlots,
+} from "../common/Layout.js";
+
+test("the default layout places the three built-in tools", () => {
+  const layout = defaultLayout();
+  assert.deepEqual(layout.toolAreas.left[0].tools, ["explorer"]);
+  assert.equal(layout.toolAreas.left[0].visible, true);
+  assert.deepEqual(layout.toolAreas.left[1].tools, ["imports"]);
+  assert.equal(layout.toolAreas.left[1].visible, false);
+  assert.deepEqual(layout.toolAreas.right[0].tools, ["variables"]);
+  assert.equal(layout.toolAreas.right[0].visible, true);
+  assert.deepEqual(layout.toolAreas.bottom, []);
+});
+
+test("parse falls back with a warning on malformed JSON", () => {
+  const { layout, warning } = parseLayout("{not json");
+  assert.match(warning, /not valid JSON/);
+  assert.deepEqual(layout, defaultLayout());
+});
+
+test("parse falls back on the wrong shape", () => {
+  const parsed = parseLayout("[1, 2, 3]");
+  assert.match(parsed.warning, /wrong shape/);
+  assert.deepEqual(parsed.layout, defaultLayout());
+});
+
+test("parse falls back on an oversized layout", () => {
+  const parsed = parseLayout("x".repeat(MAX_LAYOUT_BYTES + 1));
+  assert.match(parsed.warning, /too large/);
+});
+
+test("parse restores a stored layout", () => {
+  const stored = defaultLayout();
+  stored.toolAreas.left[0].size = 340;
+  stored.toolAreas.left[1].visible = true;
+  const parsed = parseLayout(serializeLayout(stored));
+  assert.equal(parsed.warning, "");
+  assert.equal(parsed.layout.toolAreas.left[0].size, 340);
+  assert.equal(parsed.layout.toolAreas.left[1].visible, true);
+});
+
+test("unknown tool ids and fields survive a round trip", () => {
+  const stored = defaultLayout();
+  stored.toolAreas.left[0].tools.push("third-party.tool");
+  stored.toolAreas.left[0].futureField = "keep me";
+  stored.futureLayoutField = 7;
+  const { layout } = parseLayout(serializeLayout(stored));
+  assert.ok(layout.toolAreas.left[0].tools.includes("third-party.tool"));
+  assert.equal(layout.toolAreas.left[0].futureField, "keep me");
+  assert.equal(layout.futureLayoutField, 7);
+  const again = parseLayout(serializeLayout(layout));
+  assert.ok(again.layout.toolAreas.left[0].tools.includes("third-party.tool"));
+});
+
+test("a missing edge uses the default layout", () => {
+  const parsed = parseLayout(JSON.stringify({ version: 1, toolAreas: { left: [] } }));
+  assert.deepEqual(parsed.layout.toolAreas.right, defaultLayout().toolAreas.right);
+  assert.equal(parsed.layout.toolAreas.left[0].tools[0], "explorer");
+});
+
+test("a missing known tool returns to its default position", () => {
+  const parsed = parseLayout(JSON.stringify({ version: 1, toolAreas: {} }));
+  assert.deepEqual(parsed.layout.toolAreas.left[0].tools, ["explorer"]);
+  assert.deepEqual(parsed.layout.toolAreas.right[0].tools, ["variables"]);
+});
+
+test("moveTool moves between slots and clears the source", () => {
+  const moved = moveTool(defaultLayout(), "explorer", "right", 1);
+  const found = findTool(moved, "explorer");
+  assert.equal(found.edge, "right");
+  assert.equal(found.index, 1);
+  assert.equal(found.slot.active, "explorer");
+  assert.equal(found.slot.visible, true);
+  assert.deepEqual(moved.toolAreas.left[0].tools, []);
+  assert.equal(moved.toolAreas.left[0].visible, false);
+  assert.deepEqual(moved.toolAreas.left[1].tools, ["imports"]);
+});
+
+test("drops onto a new slot create that slot", () => {
+  const moved = moveTool(defaultLayout(), "imports", "bottom", 0);
+  assert.deepEqual(moved.toolAreas.bottom[0].tools, ["imports"]);
+  assert.equal(moved.toolAreas.bottom[0].visible, true);
+});
+
+test("hide and show a tool through its slot", () => {
+  const hidden = hideTool(defaultLayout(), "variables");
+  const found = findTool(hidden, "variables");
+  assert.equal(found.slot.visible, false);
+  const shown = showTool(hidden, "variables");
+  assert.equal(findTool(shown, "variables").slot.visible, true);
+});
+
+test("toggle collapses an active tool and opens an inactive one", () => {
+  const closed = toggleTool(defaultLayout(), "explorer");
+  assert.equal(findTool(closed, "explorer").slot.visible, false);
+  const opened = toggleTool(closed, "explorer");
+  assert.equal(findTool(opened, "explorer").slot.visible, true);
+});
+
+test("hiding every tool closes every slot", () => {
+  const hidden = hideAllTools(defaultLayout());
+  for (const edge of ["left", "right", "bottom"]) {
+    assert.equal(visibleSlots(hidden, edge).length, 0);
+  }
+});
+
+test("slot sizes clamp to the model range", () => {
+  const tooSmall = setSlotSize(defaultLayout(), "left", 0, 10);
+  assert.equal(tooSmall.toolAreas.left[0].size, MIN_TOOL_SIZE);
+  const tooBig = setSlotSize(defaultLayout(), "left", 0, 10_000);
+  assert.equal(tooBig.toolAreas.left[0].size, MAX_TOOL_SIZE);
+  const bad = setSlotSize(defaultLayout(), "left", 0, "wide");
+  assert.equal(bad.toolAreas.left[0].size, 280);
+});
+
+test("setEdgeSize resizes every slot on the edge", () => {
+  const layout = setSlotVisible(defaultLayout(), "left", 1, true);
+  const sized = setEdgeSize(layout, "left", 300);
+  assert.equal(sized.toolAreas.left[0].size, 300);
+  assert.equal(sized.toolAreas.left[1].size, 300);
+  assert.equal(edgeSize(sized, "left"), 300);
+});
+
+test("active tool falls back when the active tool leaves a slot", () => {
+  const layout = defaultLayout();
+  layout.toolAreas.left[0].tools.push("imports");
+  layout.toolAreas.left[0].active = "imports";
+  const moved = moveTool(layout, "imports", "right", 0);
+  assert.equal(moved.toolAreas.left[0].active, "explorer");
+});
+
+test("setActiveTool rejects a tool outside the slot", () => {
+  const layout = defaultLayout();
+  assert.equal(setActiveTool(layout, "left", 0, "variables"), layout);
+});
+
+test("toolsForEdge keeps slot order and slotPlacementValue reports placement", () => {
+  const layout = setSlotVisible(defaultLayout(), "left", 1, true);
+  assert.deepEqual(toolsForEdge(layout, "left").map((entry) => entry.toolId), [
+    "explorer",
+    "imports",
+  ]);
+  assert.equal(slotPlacementValue(layout, "variables"), "right:0");
+  assert.equal(slotPlacementValue(layout, "missing"), "hidden");
+});
+
+test("cloneLayout does not share nested arrays", () => {
+  const layout = defaultLayout();
+  const copy = cloneLayout(layout);
+  copy.toolAreas.left[0].tools.push("temporary");
+  assert.deepEqual(layout.toolAreas.left[0].tools, ["explorer"]);
+});
+
+test("mergeLayout replaces toolAreas from the stored value but keeps extras", () => {
+  const merged = mergeLayout({ version: 99, toolAreas: { bottom: [{ tools: ["imports"], size: 250 }] }, extra: true });
+  assert.equal(merged.extra, true);
+  assert.deepEqual(merged.toolAreas.bottom[0].tools, ["imports"]);
+  assert.equal(merged.toolAreas.bottom[0].size, 250);
+  assert.deepEqual(merged.toolAreas.left[0].tools, ["explorer"]);
+});

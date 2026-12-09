@@ -1,0 +1,322 @@
+/**
+ * Pure tool-window layout model for the editor shell.
+ *
+ * The model keeps no DOM state, so the browser and `node --test` share the same
+ * code. A layout is an ordered list of slots per edge, and each slot holds one
+ * or more tools as tabs.
+ */
+
+export const LAYOUT_VERSION = 1;
+export const MIN_TOOL_SIZE = 160;
+export const MAX_TOOL_SIZE = 900;
+export const MAX_LAYOUT_BYTES = 64 * 1024;
+export const EDGES = ["left", "right", "bottom"];
+
+/**
+ * Static tool descriptors. A tool that is not in this list is unknown to the
+ * shell, but the model still preserves it so a saved layout stays stable when
+ * a tool is added or removed.
+ */
+export const TOOL_DEFINITIONS = [
+  { id: "explorer", title: "Explorer", icon: "▤", edge: "left", slot: 0, size: 280 },
+  { id: "imports", title: "Imports", icon: "⇥", edge: "left", slot: 1, size: 220 },
+  { id: "variables", title: "Variables", icon: "𝑥", edge: "right", slot: 0, size: 320 },
+];
+
+const TOOL_BY_ID = new Map(TOOL_DEFINITIONS.map((tool) => [tool.id, tool]));
+
+export function toolDefinition(toolId) {
+  return TOOL_BY_ID.get(toolId) || null;
+}
+
+export function cloneLayout(layout) {
+  const areas = {};
+  for (const edge of EDGES) {
+    const slots = layout?.toolAreas?.[edge];
+    areas[edge] = Array.isArray(slots)
+      ? slots.map((slot) => ({ ...slot, tools: Array.isArray(slot.tools) ? [...slot.tools] : [] }))
+      : [];
+  }
+  return { ...layout, version: LAYOUT_VERSION, toolAreas: areas };
+}
+
+function emptySlot(size, visible = false) {
+  return { size, tools: [], active: null, visible };
+}
+
+function ensureSlot(layout, edge, index, size = 240) {
+  const slots = layout.toolAreas[edge];
+  if (!Array.isArray(slots)) layout.toolAreas[edge] = [];
+  while (layout.toolAreas[edge].length <= index) {
+    layout.toolAreas[edge].push(emptySlot(size));
+  }
+  return layout.toolAreas[edge][index];
+}
+
+/**
+ * The default layout: Explorer left top, Imports left bottom (closed),
+ * Variables right top. The right bottom slot is reserved for a later Docs tool.
+ */
+export function defaultLayout() {
+  const layout = {
+    version: LAYOUT_VERSION,
+    toolAreas: { left: [], right: [], bottom: [] },
+  };
+  for (const tool of TOOL_DEFINITIONS) {
+    const slot = ensureSlot(layout, tool.edge, tool.slot, tool.size);
+    if (!slot.tools.includes(tool.id)) slot.tools.push(tool.id);
+    slot.active = tool.id;
+    slot.visible = true;
+  }
+  // A closed default slot keeps its strip icon. The empty right slot reserves
+  // the Docs position without showing anything yet.
+  layout.toolAreas.left[1].visible = false;
+  ensureSlot(layout, "right", 1, 240);
+  return layout;
+}
+
+export function normalizeSize(size, fallback = 280) {
+  const value = Number(size);
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(Math.max(Math.round(value), MIN_TOOL_SIZE), MAX_TOOL_SIZE);
+}
+
+function normalizeSlot(raw, fallback) {
+  const slot = raw && typeof raw === "object" && !Array.isArray(raw) ? { ...raw } : {};
+  const tools = Array.isArray(slot.tools)
+    ? slot.tools.filter((id) => typeof id === "string")
+    : [];
+  const uniqueTools = [...new Set(tools)];
+  const active = typeof slot.active === "string" && uniqueTools.includes(slot.active)
+    ? slot.active
+    : uniqueTools[0] ?? null;
+  const visible = typeof slot.visible === "boolean"
+    ? slot.visible
+    : fallback?.visible ?? uniqueTools.length > 0;
+  return {
+    ...slot,
+    size: normalizeSize(slot.size, fallback?.size ?? 280),
+    tools: uniqueTools,
+    active,
+    visible,
+  };
+}
+
+/**
+ * Merge a stored layout onto the current defaults.
+ *
+ * Known tools that the stored layout does not place appear at their default
+ * position, which is how a newly added tool shows up. Unknown tool ids and
+ * unknown fields stay in place.
+ */
+export function mergeLayout(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return defaultLayout();
+  const defaults = defaultLayout();
+  const storedAreas = raw.toolAreas && typeof raw.toolAreas === "object" && !Array.isArray(raw.toolAreas)
+    ? raw.toolAreas
+    : {};
+  const layout = {
+    ...raw,
+    version: LAYOUT_VERSION,
+    toolAreas: cloneLayout(defaults).toolAreas,
+  };
+  for (const edge of EDGES) {
+    const stored = storedAreas[edge];
+    if (!Array.isArray(stored)) continue;
+    const fallbackEdge = defaults.toolAreas[edge];
+    layout.toolAreas[edge] = stored.map((slot, index) =>
+      normalizeSlot(slot, fallbackEdge[index])
+    );
+  }
+
+  for (const tool of TOOL_DEFINITIONS) {
+    if (findTool(layout, tool.id)) continue;
+    const slot = ensureSlot(layout, tool.edge, tool.slot, tool.size);
+    slot.tools.push(tool.id);
+    slot.active = tool.id;
+    slot.visible = true;
+  }
+  return layout;
+}
+
+export function byteLength(text) {
+  return new TextEncoder().encode(String(text)).length;
+}
+
+/**
+ * Parse a stored layout string. A malformed or oversized value falls back to
+ * the defaults and returns a warning, so opening a project never fails.
+ */
+export function parseLayout(text) {
+  if (typeof text !== "string" || !text.trim()) {
+    return { layout: defaultLayout(), warning: "" };
+  }
+  if (byteLength(text) > MAX_LAYOUT_BYTES) {
+    return {
+      layout: defaultLayout(),
+      warning: "The saved layout is too large. Using the default layout.",
+    };
+  }
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return {
+      layout: defaultLayout(),
+      warning: "The saved layout is not valid JSON. Using the default layout.",
+    };
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {
+      layout: defaultLayout(),
+      warning: "The saved layout has the wrong shape. Using the default layout.",
+    };
+  }
+  return { layout: mergeLayout(raw), warning: "" };
+}
+
+export function serializeLayout(layout) {
+  return JSON.stringify(layout);
+}
+
+export function findTool(layout, toolId) {
+  for (const edge of EDGES) {
+    const slots = layout?.toolAreas?.[edge] || [];
+    for (let index = 0; index < slots.length; index += 1) {
+      if (slots[index].tools.includes(toolId)) {
+        return { edge, index, slot: slots[index] };
+      }
+    }
+  }
+  return null;
+}
+
+export function toolsForEdge(layout, edge) {
+  const found = [];
+  const slots = layout?.toolAreas?.[edge] || [];
+  slots.forEach((slot, index) => {
+    for (const toolId of slot.tools) found.push({ toolId, index, slot });
+  });
+  return found;
+}
+
+export function visibleSlots(layout, edge) {
+  return (layout?.toolAreas?.[edge] || [])
+    .map((slot, index) => ({ slot, index }))
+    .filter((entry) => entry.slot.visible && entry.slot.tools.length > 0);
+}
+
+export function edgeSize(layout, edge) {
+  const visible = visibleSlots(layout, edge);
+  if (visible.length === 0) return 0;
+  return normalizeSize(visible[0].slot.size);
+}
+
+export function setSlotVisible(layout, edge, index, visible) {
+  const slot = layout?.toolAreas?.[edge]?.[index];
+  if (!slot || Boolean(slot.visible) === Boolean(visible)) return layout;
+  const next = cloneLayout(layout);
+  const target = next.toolAreas[edge][index];
+  target.visible = Boolean(visible);
+  if (target.visible && (!target.active || !target.tools.includes(target.active))) {
+    target.active = target.tools[0] ?? null;
+  }
+  return next;
+}
+
+export function setActiveTool(layout, edge, index, toolId) {
+  const slot = layout?.toolAreas?.[edge]?.[index];
+  if (!slot || !slot.tools.includes(toolId) || slot.active === toolId) return layout;
+  const next = cloneLayout(layout);
+  next.toolAreas[edge][index].active = toolId;
+  return next;
+}
+
+export function setSlotSize(layout, edge, index, size) {
+  const slot = layout?.toolAreas?.[edge]?.[index];
+  if (!slot) return layout;
+  const next = cloneLayout(layout);
+  const target = next.toolAreas[edge][index];
+  target.size = normalizeSize(size, target.size);
+  return next;
+}
+
+/** Resize every slot on one edge, because the edge owns a single splitter. */
+export function setEdgeSize(layout, edge, size) {
+  const slots = layout?.toolAreas?.[edge] || [];
+  if (slots.length === 0) return layout;
+  const next = cloneLayout(layout);
+  const value = normalizeSize(size, slots[0].size);
+  for (const slot of next.toolAreas[edge]) slot.size = value;
+  return next;
+}
+
+/**
+ * Move a tool to one edge and slot. An empty source slot stays in place, so
+ * the other slots on that edge keep their order.
+ */
+export function moveTool(layout, toolId, edge, index) {
+  const definition = toolDefinition(toolId);
+  if (!definition || !EDGES.includes(edge) || index < 0) return layout;
+  const next = cloneLayout(layout);
+  for (const currentEdge of EDGES) {
+    for (const slot of next.toolAreas[currentEdge]) {
+      const at = slot.tools.indexOf(toolId);
+      if (at !== -1) slot.tools.splice(at, 1);
+      if (slot.active === toolId) slot.active = slot.tools[0] ?? null;
+      if (slot.tools.length === 0) slot.visible = false;
+    }
+  }
+  const target = ensureSlot(next, edge, index, definition.size);
+  target.tools.push(toolId);
+  target.active = toolId;
+  target.visible = true;
+  return next;
+}
+
+/** Show a tool where it already sits, or at its default position when hidden. */
+export function showTool(layout, toolId) {
+  const found = findTool(layout, toolId);
+  if (found) {
+    const next = setSlotVisible(layout, found.edge, found.index, true);
+    return setActiveTool(next, found.edge, found.index, toolId);
+  }
+  const definition = toolDefinition(toolId);
+  if (!definition) return layout;
+  return moveTool(layout, toolId, definition.edge, definition.slot);
+}
+
+/** A tool with no edge is hidden. The current shell hides its whole slot. */
+export function hideTool(layout, toolId) {
+  const found = findTool(layout, toolId);
+  return found ? setSlotVisible(layout, found.edge, found.index, false) : layout;
+}
+
+export function toggleTool(layout, toolId) {
+  const found = findTool(layout, toolId);
+  if (!found) return showTool(layout, toolId);
+  if (found.slot.visible && found.slot.active === toolId) {
+    return setSlotVisible(layout, found.edge, found.index, false);
+  }
+  const next = setSlotVisible(layout, found.edge, found.index, true);
+  return setActiveTool(next, found.edge, found.index, toolId);
+}
+
+export function hideAllTools(layout) {
+  const next = cloneLayout(layout);
+  for (const edge of EDGES) {
+    for (const slot of next.toolAreas[edge]) slot.visible = false;
+  }
+  return next;
+}
+
+export function slotPlacementValue(layout, toolId) {
+  const found = findTool(layout, toolId);
+  if (!found) return "hidden";
+  return `${found.edge}:${found.index}`;
+}
+
+export function slotLabel(edge, index) {
+  if (edge === "bottom") return "Bottom";
+  return `${edge === "left" ? "Left" : "Right"} ${index === 0 ? "top" : "bottom"}`;
+}
