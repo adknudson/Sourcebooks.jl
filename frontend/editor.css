@@ -366,11 +366,13 @@
 
 /* Popover menus */
 .sb-popover-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
+  position: fixed;
+  top: 0;
+  left: 0;
   z-index: 40;
   min-width: 12.5rem;
+  /* The shared positioner reveals the menu after it measures the viewport. */
+  visibility: hidden;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -382,8 +384,6 @@
 }
 
 .sb-add-sheet-menu {
-  left: 0;
-  right: auto;
   min-width: 14rem;
 }
 

@@ -1,11 +1,12 @@
 import { h } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import htm from "htm";
 import { CellInput } from "./CellInput.js";
 import { CellOutput } from "./CellOutput.js";
 import { DiagnosticLinks } from "./DiagnosticLinks.js";
 import { RunArea } from "./RunArea.js";
 import { dependencyLabels } from "../common/Dependencies.js";
+import { usePopoverPosition } from "../common/Popover.js";
 
 const html = htm.bind(h);
 
@@ -64,7 +65,7 @@ export function Cell({
   onDragEnd,
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const menuRef = usePopoverPosition(menuOpen, "end", cell.id);
   const codeDiffers = localCode !== cell.code;
   const otherSheets = compatibleSheets.filter((sheet) => sheet.name !== cell.sheet);
 
@@ -178,7 +179,7 @@ export function Cell({
             </button>
             ${menuOpen
               ? html`
-                  <div class="sb-popover-menu" role="menu">
+                  <div class="sb-popover-menu" ref=${menuRef} role="menu">
                     <button
                       type="button"
                       role="menuitem"
