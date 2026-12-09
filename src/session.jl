@@ -558,6 +558,18 @@ function validate_module_name(name::AbstractString; context="module name")
     return name
 end
 
+const DEFAULT_GITIGNORE = """
+# Local Sourcebooks UI state, per user and per machine.
+.sourcebooks.user/
+
+# Julia local preference files.
+LocalPreferences.toml
+JuliaLocalPreferences.toml
+
+# Manifest.toml is committed on purpose. It pins package versions so a
+# workbook reproduces the same values on every machine.
+"""
+
 """
     new_project(root; name, imports=nothing)
 
@@ -572,6 +584,9 @@ When `Project.toml` already exists and its name matches, the function keeps the
 metadata and adds no default imports. A package named `Markdown` also gets no
 default import to avoid importing itself. The function does not overwrite the
 entry file or `sheet1.jl`. The module name cannot be `sheet1` in any letter case.
+
+A new project gets a starter `.gitignore` unless the folder already has one. An
+existing ignore file is never changed.
 """
 function new_project(root::AbstractString; name::AbstractString, imports=nothing)
     project_name = validate_module_name(String(name))
@@ -624,6 +639,11 @@ function new_project(root::AbstractString; name::AbstractString, imports=nothing
         )
         isempty(dependencies) || (data["deps"] = dependencies)
         push!(files, project_toml => sprint(io -> TOML.print(io, data; sorted=true)))
+    end
+
+    gitignore = joinpath(root, ".gitignore")
+    if !ispath(gitignore) && !islink(gitignore)
+        push!(files, gitignore => DEFAULT_GITIGNORE)
     end
 
     create_project_files(files, root)

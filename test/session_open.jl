@@ -293,6 +293,15 @@ end
         @test isfile(joinpath(root, "Project.toml"))
         @test isfile(joinpath(root, "src", "FreshProject.jl"))
         @test isfile(joinpath(root, "src", "sheet1.jl"))
+        @test isfile(joinpath(root, ".gitignore"))
+        ignore_lines = [
+            strip(line) for line in eachline(joinpath(root, ".gitignore"))
+            if !startswith(strip(line), "#")
+        ]
+        @test ".sourcebooks.user/" in ignore_lines
+        @test "LocalPreferences.toml" in ignore_lines
+        @test !("Manifest.toml" in ignore_lines)
+        @test !("Manifest*.toml" in ignore_lines)
         @test !isfile(joinpath(root, "src", "main.jl"))
         @test report.status == :ready
         @test report.sheets == ["sheet1.jl"]
@@ -312,6 +321,25 @@ end
         cmd = `$(Base.julia_cmd()) --startup-file=no --project=$root -e 'using FreshProject'`
         load_path = Sys.iswindows() ? "@;@stdlib" : "@:@stdlib"
         @test success(addenv(cmd, "JULIA_LOAD_PATH" => load_path))
+    end
+
+    @testset "new_project never changes an existing .gitignore" begin
+        root = mktempdir()
+        gitignore = joinpath(root, ".gitignore")
+        custom = "# Keep this file exactly.\nbuild/\n"
+        write(gitignore, custom)
+
+        s = new_project(root; name="CustomIgnore")
+        @test read(gitignore, String) == custom
+
+        add_cell!(s, "sheet1.jl", "value = 1")
+        save_project(s)
+        @test read(gitignore, String) == custom
+
+        # A repeated create still refuses to overwrite project files, and the
+        # ignore file stays untouched by that failure.
+        @test_throws ArgumentError new_project(root; name="CustomIgnore")
+        @test read(gitignore, String) == custom
     end
 
     @testset "new workbooks can use Markdown literals" begin
