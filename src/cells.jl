@@ -83,9 +83,9 @@ Base.hash(cell::Cell, h::UInt) = hash(cell.id, h)
 """
     validate_cell_metadata(metadata)
 
-Check presentation metadata for one cell. `width` must be one of `full`, `half`,
-or `third`, and `title` must be text. Other keys pass through unchanged. Throw
-`ArgumentError` for a bad value, so invalid metadata never reaches a saved file.
+Check metadata before a cell update. `width` must be `full`, `half`, or `third`,
+and `title` must be text. All values must be writable as TOML. Throw
+`ArgumentError` if a value fails validation.
 """
 function validate_cell_metadata(metadata::AbstractDict)
     checked = Dict{String,Any}()
@@ -104,6 +104,12 @@ function validate_cell_metadata(metadata::AbstractDict)
         else
             checked[name] = value
         end
+    end
+    try
+        TOML.print(devnull, checked)
+    catch err
+        err isa ErrorException || rethrow()
+        throw(ArgumentError("Cell metadata must contain only TOML values."))
     end
     return checked
 end

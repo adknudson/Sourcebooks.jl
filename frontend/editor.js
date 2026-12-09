@@ -346,10 +346,8 @@ function EditorApp() {
 
   const handleSetCellWidth = useCallback(
     async (cellId, width) => {
-      const cell = sessionRef.current?.cells?.[cellId];
-      if (!cell) return;
-      const metadata = { ...(cell.metadata || {}), width };
-      await sendAction("update_cell", { cell_id: cellId, metadata });
+      if (!sessionRef.current?.cells?.[cellId]) return;
+      await sendAction("update_cell", { cell_id: cellId, metadata_patch: { width } });
     },
     [sendAction],
   );

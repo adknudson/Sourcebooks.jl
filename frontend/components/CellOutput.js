@@ -20,7 +20,7 @@ function RichHTML({ body }) {
   return html`<div class="sb-output-html" dangerouslySetInnerHTML=${{ __html: markup }}></div>`;
 }
 
-/** @param {{ output: TablePreview, onPage: (page: number) => Promise<TablePage> }} props */
+/** @param {{ output: TablePreview, onPage?: (page: number) => Promise<TablePage> }} props */
 function TableOutput({ output, onPage }) {
   const [request, setRequest] = useState(/** @type {{ source: TablePreview, page: TablePage, loading?: boolean, error?: string } | null} */ (null));
   const current = request?.source === output ? request : null;
@@ -48,7 +48,8 @@ function TableOutput({ output, onPage }) {
       ${page.rows.length === 0 ? html`<p>No rows.</p>` : null}
     </div>
     ${page.columns_truncated ? html`<p class="sb-output-note">More columns omitted.</p>` : null}
-    ${page.page > 0 || page.has_more ? html`
+    ${!onPage && page.has_more ? html`<p class="sb-output-note">More rows omitted.</p>` : null}
+    ${onPage && (page.page > 0 || page.has_more) ? html`
       <div class="sb-output-pages">
         <button type="button" class="secondary" disabled=${current?.loading || page.page === 0}
           onClick=${() => goToPage(page.page - 1)}>Previous</button>
@@ -61,7 +62,7 @@ function TableOutput({ output, onPage }) {
   `;
 }
 
-/** @param {{ output: TablePreview | MIMEPreview, onPage: (page: number) => Promise<TablePage> }} props */
+/** @param {{ output: TablePreview | MIMEPreview, onPage?: (page: number) => Promise<TablePage> }} props */
 export function CellOutput({ output, onPage }) {
   const { mime, body } = output;
   switch (mime) {
