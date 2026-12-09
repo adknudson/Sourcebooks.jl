@@ -4,6 +4,8 @@ const MAX_CATALOG_PREVIEW_BYTES = 120
 const EDITOR_MESSAGE_TYPES = Set((
     "subscribe",
     "get_output_page",
+    "complete",
+    "list_packages",
     "add_cell",
     "update_cell",
     "run_multiple_cells",
@@ -393,6 +395,30 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
             "type" => "output_page",
             "output" => output,
         ), request_id)
+    elseif kind == "complete"
+        code = required_string(data, "code")
+        offset = required_int_field(data, "pos")
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        payload = lock(running.lock) do
+            session = running.session
+            Base.invokelatest(
+                completions_payload, code, offset, session.workspace, session.root,
+            )
+        end
+        response = Dict{String,Any}("type" => "completions")
+        merge!(response, payload)
+        return with_request_id(response, request_id)
+    elseif kind == "list_packages"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        root = lock(running.lock) do
+            canonical_path(running.session.root)
+        end
+        inventory = Base.invokelatest(package_inventory, root)
+        response = Dict{String,Any}("type" => "packages")
+        merge!(response, inventory)
+        return with_request_id(response, request_id)
     elseif kind == "add_cell"
         sheet = required_string(data, "sheet")
         code = something(optional_string_field(data, "code"), "")

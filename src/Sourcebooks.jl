@@ -15,6 +15,7 @@ import JSON
 import Markdown
 import MIMEs
 import MsgPack
+import Pkg
 import REPL
 import Tables
 
@@ -25,6 +26,8 @@ include("cells.jl")
 include("format.jl")
 include("topology.jl")
 include("session.jl")
+include("completions.jl")
+include("packages.jl")
 include("catalog.jl")
 include("server/server.jl")
 
