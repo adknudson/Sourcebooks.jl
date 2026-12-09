@@ -439,6 +439,40 @@ function evaluate_project(source::ProjectSource, cells::Dict{UUID,Cell},
 end
 
 """
+    restart!(s)
+
+Replace the workspace and rerun every runnable cell in dependency order. The
+topology does not change. The function does not re-read or write project files.
+Static diagnostics stay in place, while runtime outputs, errors, method records,
+and timings are cleared before the pass.
+"""
+function restart!(s::Session)
+    evaluation_started = time_ns()
+    s.workspace = new_workspace(s.project.name)
+    s.statuses = copy(s.topology.statuses)
+    s.outputs = Dict{UUID,Any}()
+    # Parse, layer, and cycle diagnostics still describe cells that do not run.
+    s.diagnostics = copy(s.topology.diagnostics)
+    s.methods_by_cell = Dict{UUID,Set{Method}}()
+    s.runtimes = Dict{UUID,Float64}()
+    s.symbol_links = Dict{Symbol,UUID}()
+    s.stats.cells_evaluated = 0
+    s.stats.evaluation_time = 0.0
+
+    s.import_error = evaluate_imports!(s)
+    if s.import_error !== nothing
+        for (id, status) in s.topology.statuses
+            status === :ok && (s.statuses[id] = :blocked)
+        end
+    else
+        evaluate_cells!(s)
+    end
+    s.stats.evaluation_time = (time_ns() - evaluation_started) / 1e9
+    record_definitions!(s)
+    return s
+end
+
+"""
     open_project(root)
 
 Read and open the Sourcebooks package at `root`. This runs the project once.

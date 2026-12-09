@@ -1907,3 +1907,44 @@ end
     @test isempty(state.clients)
     @test isempty(state.sessions)
 end
+
+@testset "restart project action" begin
+    state, _ = start_test_server()
+    base = "http://127.0.0.1:$(state.port)"
+    ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
+    try
+        root = copy_server_example()
+        id, running = Sourcebooks.open_session!(state, root)
+        session_id = string(id)
+        ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$session_id"
+        HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+            ws_receive_until(ws, msg -> msg["type"] == "session")
+            before = response_msgpack(server_get("$base/api/sessions/$session_id"))
+            reply = ws_send_action(ws, "restart_project")
+            @test reply["type"] == "ack"
+            @test reply["session"]["id"] == session_id
+            @test reply["session"]["last_saved"] == before["last_saved"]
+            @test reply["session"]["stats"]["cells_evaluated"] > 0
+            for cell in values(reply["session"]["cells"])
+                cell["status"] == "ok" && @test cell["runtime_ns"] !== nothing
+            end
+
+            held = Channel{Nothing}(1)
+            holder = @async lock(running.lock) do
+                put!(held, nothing)
+                sleep(0.6)
+            end
+            take!(held)
+            started = time_ns()
+            waited = ws_send_action(ws, "restart_project")
+            elapsed = (time_ns() - started) / 1e9
+            wait(holder)
+            @test waited["type"] == "ack"
+            @test haskey(waited, "wait_seconds")
+            @test waited["wait_seconds"] >= 0.4
+            @test elapsed >= 0.4
+        end
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end

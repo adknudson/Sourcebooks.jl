@@ -1,11 +1,13 @@
 const MAX_DIAGNOSTIC_CHARS = 8_000
 const MAX_CATALOG_PREVIEW_BYTES = 120
+const RESTART_WAIT_REPORT_SECONDS = 0.25
 
 const EDITOR_MESSAGE_TYPES = Set((
     "subscribe",
     "get_output_page",
     "complete",
     "list_packages",
+    "restart_project",
     "add_cell",
     "update_cell",
     "run_multiple_cells",
@@ -408,6 +410,20 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         end
         response = Dict{String,Any}("type" => "completions")
         merge!(response, payload)
+        return with_request_id(response, request_id)
+    elseif kind == "restart_project"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        wait_started = time_ns()
+        snapshot, wait_seconds = lock(running.lock) do
+            waited = (time_ns() - wait_started) / 1e9
+            Base.invokelatest(restart!, running.session)
+            return session_state_payload_unlocked(session_id, running), waited
+        end
+        broadcast_session!(state, session_id, snapshot; exclude_client=client.id)
+        response = Dict{String,Any}("type" => "ack", "session" => snapshot)
+        wait_seconds >= RESTART_WAIT_REPORT_SECONDS &&
+            (response["wait_seconds"] = round(wait_seconds; digits=2))
         return with_request_id(response, request_id)
     elseif kind == "list_packages"
         running = get_running_session(state, session_id)
