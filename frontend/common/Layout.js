@@ -3,10 +3,12 @@
  *
  * The model keeps no DOM state, so the browser and `node --test` share the same
  * code. A layout is an ordered list of slots per edge, and each slot holds one
- * or more tools as tabs.
+ * or more tools as tabs. Version 2 adds the editor-group tree.
  */
 
-export const LAYOUT_VERSION = 1;
+import { defaultEditors, normalizeEditors } from "./Editors.js";
+
+export const LAYOUT_VERSION = 2;
 export const MIN_TOOL_SIZE = 160;
 export const MAX_TOOL_SIZE = 900;
 export const MAX_LAYOUT_BYTES = 64 * 1024;
@@ -60,6 +62,7 @@ function ensureSlot(layout, edge, index, size = 240) {
 export function defaultLayout() {
   const layout = {
     version: LAYOUT_VERSION,
+    editors: defaultEditors(),
     toolAreas: { left: [], right: [], bottom: [] },
   };
   for (const tool of TOOL_DEFINITIONS) {
@@ -118,6 +121,7 @@ export function mergeLayout(raw) {
   const layout = {
     ...raw,
     version: LAYOUT_VERSION,
+    editors: normalizeEditors(raw.editors),
     toolAreas: cloneLayout(defaults).toolAreas,
   };
   for (const edge of EDGES) {

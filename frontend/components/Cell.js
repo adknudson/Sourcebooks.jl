@@ -15,6 +15,7 @@ const html = htm.bind(h);
  * One Pluto-style reactive cell card on the active sheet.
  *
  * @param {{
+ *   group?: string,
  *   cell: any,
  *   cells: Record<string, any>,
  *   compatibleSheets: Array<{ name: string, kind: string }>,
@@ -42,6 +43,7 @@ const html = htm.bind(h);
  * }} props
  */
 export function Cell({
+  group = "",
   cell,
   cells,
   compatibleSheets,
@@ -261,7 +263,7 @@ export function Cell({
     : null;
 
   return html`
-    <article class=${cardClasses} id=${`cell-${cell.id}`} data-cell-id=${cell.id} data-dependency=${dependency} tabIndex=${-1}>
+    <article class=${cardClasses} id=${group ? `cell-${group}-${cell.id}` : `cell-${cell.id}`} data-cell-id=${cell.id} data-group=${group} data-dependency=${dependency} tabIndex=${-1}>
       <button
         type="button"
         class="sb-add-cell before"
@@ -333,6 +335,7 @@ export function Cell({
               <div class="sb-cell-input-wrap">
                 <${CellInput}
                   cellId=${cell.id}
+                  group=${group}
                   localCode=${localCode}
                   focusAfterCreation=${focusAfterCreation}
                   onChange=${(nextCode) => onChangeCode(cell.id, nextCode)}
