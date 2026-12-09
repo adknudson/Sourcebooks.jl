@@ -149,12 +149,14 @@ export function findTokenColor(theme, scopes) {
 
 /**
  * Map one normalized VS Code theme to the CSS custom properties that the
- * launcher and editor use.
+ * launcher and editor use. When a theme leaves out token colors,
+ * `fallbackTheme` supplies them, usually the built-in theme of the same type.
  *
  * @param {any} theme
+ * @param {any} [fallbackTheme]
  * @returns {Record<string, string>}
  */
-export function themeVariables(theme) {
+export function themeVariables(theme, fallbackTheme = null) {
   const colors = theme?.colors ?? {};
   const dark = theme?.type === "dark";
   const preset = dark ? PRESETS.dark : PRESETS.light;
@@ -244,7 +246,7 @@ export function themeVariables(theme) {
   );
 
   const token = (scopes, fallback) => {
-    const found = findTokenColor(theme, scopes);
+    const found = findTokenColor(theme, scopes) ?? findTokenColor(fallbackTheme, scopes);
     return toCss(opaque(found ?? fallback, background));
   };
 
@@ -317,6 +319,7 @@ export function themeVariables(theme) {
       opaque(
         firstColor(colors, ["editorBracketMatch.foreground"]) ??
           findTokenColor(theme, ["punctuation.definition", "punctuation"]) ??
+          findTokenColor(fallbackTheme, ["punctuation.definition", "punctuation"]) ??
           foreground,
         background,
       ),

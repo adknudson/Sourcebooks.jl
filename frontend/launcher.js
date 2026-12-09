@@ -2,7 +2,8 @@ import { h, render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { pack, unpack } from "./msgpack.js";
-import { initTheme } from "./theme.js";
+import { getThemePayload, initTheme, subscribeTheme } from "./theme.js";
+import { ThemePicker } from "./components/ThemePicker.js";
 
 const html = htm.bind(h);
 
@@ -294,6 +295,14 @@ function Home() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
   const [live, setLive] = useState(false);
+  const [themeError, setThemeError] = useState(() => getThemePayload()?.error || "");
+
+  useEffect(() => {
+    const unsubscribe = subscribeTheme((dark, next) => setThemeError(next?.error || ""));
+    return () => {
+      unsubscribe();
+    };
+  }, []);
 
   async function refresh() {
     try {
@@ -422,12 +431,14 @@ function Home() {
         </div>
       </div>
       <div class="server-state">
+        <${ThemePicker} buttonClass="secondary" />
         <span class="live ${live ? "on" : "off"}">${live ? "Live" : "Connecting"}</span>
         <span class="muted">v${version || "..."}</span>
       </div>
     </header>
 
     ${error ? html`<div class="banner error">${error}</div>` : null}
+    ${themeError ? html`<div class="banner error">Theme error: ${themeError}</div>` : null}
     ${notice ? html`<div class="banner notice">${notice}</div>` : null}
 
     ${home === null
