@@ -2,15 +2,18 @@ const TOKEN_COOKIE = "sourcebooks_token"
 const MAX_REQUEST_BODY_BYTES = 1_048_576
 const WEBSOCKET_UPGRADE_KWARGS = (; check_origin=(request, origin) -> true)
 
-const ASSET_TYPES = Dict(
-    ".css" => "text/css; charset=utf-8",
-    ".html" => "text/html; charset=utf-8",
-    ".js" => "text/javascript; charset=utf-8",
-    ".json" => "application/json; charset=utf-8",
-    ".png" => "image/png",
-    ".svg" => "image/svg+xml",
-    ".woff" => "font/woff",
-    ".woff2" => "font/woff2",
+const ASSET_EXTENSIONS = (
+    ".css",
+    ".html",
+    ".js",
+    ".json",
+    ".map",
+    ".md",
+    ".png",
+    ".svg",
+    ".wasm",
+    ".woff",
+    ".woff2",
 )
 
 """
@@ -229,11 +232,26 @@ function serve_print_page(
     )
 end
 
+"""
+    asset_content_type(path)
+
+Return the `Content-Type` value for a frontend asset. The extension must be in
+the asset allowlist, so the server never guesses a type for an arbitrary file.
+"""
+function asset_content_type(path::AbstractString)
+    extension = lowercase(splitext(path)[2])
+    extension in ASSET_EXTENSIONS || return nothing
+    mime = MIMEs.mime_from_path(path)
+    mime === nothing && return nothing
+    return MIMEs.contenttype_from_mime(mime)
+end
+
 function serve_asset(state::ServerState, name::AbstractString)
     path = asset_file(state, name)
     path === nothing && return text_response(404, "Asset not found.")
+    content_type = asset_content_type(path)
+    content_type === nothing && return text_response(404, "Asset type not supported.")
     body = read(path)
-    content_type = get(ASSET_TYPES, lowercase(splitext(path)[2]), "application/octet-stream")
     return HTTP.Response(
         200,
         [
