@@ -51,7 +51,7 @@ function EditorApp() {
   const [session, setSession] = useState(/** @type {any} */ (null));
   const [activeSheet, setActiveSheet] = useState(/** @type {string | null} */ (null));
   const [localCodes, setLocalCodes] = useState(/** @type {Record<string, string>} */ ({}));
-  const [runningIds, setRunningIds] = useState(/** @type {Record<string, boolean>} */ ({}));
+  const [runningIds, setRunningIds] = useState(() => new Set());
   const [saveState, setSaveState] = useState(/** @type {"saved" | "saving" | "error"} */ ("saved"));
   const [connected, setConnected] = useState(false);
   const [closed, setClosed] = useState(false);
@@ -77,29 +77,32 @@ function EditorApp() {
 
   const connectionRef = useRef(/** @type {ReturnType<typeof createSessionConnection> | null} */ (null));
   const sessionRef = useRef(session);
-  sessionRef.current = session;
   const localCodesRef = useRef(localCodes);
   localCodesRef.current = localCodes;
+  const pendingRuns = useRef(new Map());
 
-  const applySessionSnapshot = useCallback((nextSession, selectedSheet) => {
-    setSession(nextSession);
-    setFatalError("");
-    setClosed(false);
-    document.title = `${nextSession.name} — Sourcebooks`;
-
-    // Drop local overrides for cells that were deleted or now match the saved code.
+  const pruneDrafts = useCallback((nextSession) => {
     setLocalCodes((prev) => {
       let changed = false;
       const next = { ...prev };
       for (const [id, draft] of Object.entries(prev)) {
         const cell = nextSession.cells?.[id];
-        if (!cell || cell.code === draft) {
+        if (!cell || (cell.code === draft && !pendingRuns.current.has(id))) {
           delete next[id];
           changed = true;
         }
       }
       return changed ? next : prev;
     });
+  }, []);
+
+  const applySessionSnapshot = useCallback((nextSession, selectedSheet) => {
+    sessionRef.current = nextSession;
+    setSession(nextSession);
+    setFatalError("");
+    setClosed(false);
+    document.title = `${nextSession.name} — Sourcebooks`;
+    pruneDrafts(nextSession);
 
     setActiveSheet((current) => {
       const order = nextSession.sheet_order || [];
@@ -107,7 +110,7 @@ function EditorApp() {
       if (current && order.includes(current)) return current;
       return order[0] || null;
     });
-  }, []);
+  }, [pruneDrafts]);
 
   useEffect(() => {
     if (!initialSessionId) {
@@ -209,7 +212,8 @@ function EditorApp() {
   const handleChangeCode = useCallback((cellId, code) => {
     const remote = sessionRef.current?.cells?.[cellId]?.code ?? "";
     setLocalCodes((prev) => {
-      if (code === remote) {
+      // A pending save can change the saved code after undo restores its old value.
+      if (code === remote && !pendingRuns.current.has(cellId)) {
         if (!(cellId in prev)) return prev;
         const next = { ...prev };
         delete next[cellId];
@@ -219,23 +223,31 @@ function EditorApp() {
     });
   }, []);
 
+  const runCodeAction = useCallback(async (type, payload, cellIds) => {
+    const pending = pendingRuns.current;
+    for (const id of cellIds) pending.set(id, (pending.get(id) ?? 0) + 1);
+    setRunningIds(new Set(pending.keys()));
+    try {
+      await sendAction(type, payload);
+    } finally {
+      for (const id of cellIds) {
+        const count = pending.get(id) - 1;
+        if (count === 0) pending.delete(id);
+        else pending.set(id, count);
+      }
+      setRunningIds(new Set(pending.keys()));
+      pruneDrafts(sessionRef.current);
+    }
+  }, [pruneDrafts, sendAction]);
+
   const handleRunCell = useCallback(
     async (cellId) => {
       const cell = sessionRef.current?.cells?.[cellId];
       if (!cell) return;
       const code = localCodesRef.current[cellId] ?? cell.code;
-      setRunningIds((prev) => ({ ...prev, [cellId]: true }));
-      try {
-        await sendAction("update_cell", { cell_id: cellId, code, force_run: true });
-      } finally {
-        setRunningIds((prev) => {
-          const next = { ...prev };
-          delete next[cellId];
-          return next;
-        });
-      }
+      await runCodeAction("update_cell", { cell_id: cellId, code, force_run: true }, [cellId]);
     },
-    [sendAction],
+    [runCodeAction],
   );
 
   const handleRunAllDirty = useCallback(async () => {
@@ -246,18 +258,8 @@ function EditorApp() {
       .map(([cell_id, code]) => ({ cell_id, code }));
     if (updates.length === 0) return;
 
-    const mark = Object.fromEntries(updates.map((u) => [u.cell_id, true]));
-    setRunningIds((prev) => ({ ...prev, ...mark }));
-    try {
-      await sendAction("run_multiple_cells", { updates });
-    } finally {
-      setRunningIds((prev) => {
-        const next = { ...prev };
-        for (const u of updates) delete next[u.cell_id];
-        return next;
-      });
-    }
-  }, [sendAction]);
+    await runCodeAction("run_multiple_cells", { updates }, updates.map((update) => update.cell_id));
+  }, [runCodeAction]);
 
   // Ctrl+S / Cmd+S runs all modified cells and saves, matching Pluto.jl.
   useEffect(() => {
@@ -704,7 +706,7 @@ function EditorApp() {
                                 cells=${session.cells}
                                 compatibleSheets=${compatibleSheets}
                                 localCode=${localCodes[cell.id] ?? cell.code}
-                                running=${Boolean(runningIds[cell.id])}
+                                running=${runningIds.has(cell.id)}
                                 focusAfterCreation=${focusCellId === cell.id}
                                 isFirst=${index === 0}
                                 dependency=${marks.get(cell.id)}

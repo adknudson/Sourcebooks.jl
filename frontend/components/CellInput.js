@@ -31,6 +31,7 @@ import {
   placeholder,
   rectangularSelection,
   StateEffect,
+  Transaction,
   syntaxHighlighting,
   tags,
 } from "../imports/CodemirrorPlutoSetup.js";
@@ -81,7 +82,6 @@ const plutoJuliaHighlight = HighlightStyle.define(
  * @param {{
  *   cellId: string,
  *   localCode: string,
- *   remoteCode: string,
  *   readOnly?: boolean,
  *   focusAfterCreation?: boolean,
  *   placeholderText?: string,
@@ -97,7 +97,6 @@ const plutoJuliaHighlight = HighlightStyle.define(
 export function CellInput({
   cellId,
   localCode,
-  remoteCode,
   readOnly = false,
   focusAfterCreation = false,
   placeholderText = "Enter Julia code…",
@@ -113,7 +112,6 @@ export function CellInput({
   const viewRef = useRef(/** @type {EditorView | null} */ (null));
   const themeCompartmentRef = useRef(new Compartment());
   const readOnlyCompartmentRef = useRef(new Compartment());
-  const prevRemoteRef = useRef(remoteCode);
   const syncingRef = useRef(false);
 
   const callbacksRef = useRef({
@@ -299,34 +297,22 @@ export function CellInput({
     });
   }, [readOnly]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     const current = view.state.doc.toString();
-    const remoteChanged = remoteCode !== prevRemoteRef.current;
-    const targetCode = localCode;
-
-    if (remoteChanged && current === prevRemoteRef.current && current !== remoteCode) {
+    if (current !== localCode) {
       syncingRef.current = true;
       try {
         view.dispatch({
-          changes: { from: 0, to: current.length, insert: remoteCode },
-        });
-      } finally {
-        syncingRef.current = false;
-      }
-    } else if (!remoteChanged && current !== targetCode) {
-      syncingRef.current = true;
-      try {
-        view.dispatch({
-          changes: { from: 0, to: current.length, insert: targetCode },
+          changes: { from: 0, to: current.length, insert: localCode },
+          annotations: Transaction.addToHistory.of(false),
         });
       } finally {
         syncingRef.current = false;
       }
     }
-    prevRemoteRef.current = remoteCode;
-  }, [localCode, remoteCode]);
+  }, [localCode]);
 
   useEffect(() => {
     const onFocusCell = (/** @type {CustomEvent} */ event) => {
