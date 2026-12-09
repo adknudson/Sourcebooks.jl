@@ -663,6 +663,11 @@ end
                 ("components/Cell.js", "text/javascript"),
                 ("components/SheetTabs.js", "text/javascript"),
                 ("components/ImportsDrawer.js", "text/javascript"),
+                ("components/ImportsPanel.js", "text/javascript"),
+                ("components/ProjectTree.js", "text/javascript"),
+                ("components/TextViewer.js", "text/javascript"),
+                ("common/Layout.js", "text/javascript"),
+                ("common/Editors.js", "text/javascript"),
             ]
                 asset_resp = server_get(base * "/assets/" * asset)
                 @test asset_resp.status == 200
@@ -1692,6 +1697,163 @@ end
             end
             @test server_post(base * "/api/sessions/$session_id/close", SERVER_TOKEN).status == 200
         end
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
+@testset "project files and read-only text" begin
+    function tree_paths(node)
+        paths = String[node["path"]]
+        for child in get(node, "children", Any[])
+            append!(paths, tree_paths(child))
+        end
+        return paths
+    end
+
+    @testset "project tree helpers" begin
+        root = mktempdir()
+        write(joinpath(root, "Project.toml"), "name = \"TreeBook\"\n")
+        write(joinpath(root, "README.md"), "# Tree\n")
+        mkpath(joinpath(root, "src"))
+        write(joinpath(root, "src", "sheet1.jl"), "x = 1\n")
+        mkpath(joinpath(root, ".git"))
+        write(joinpath(root, ".git", "config"), "hidden\n")
+        mkpath(joinpath(root, ".sourcebooks.user"))
+        write(joinpath(root, ".sourcebooks.user", "layout.json"), "{}")
+        mkpath(joinpath(root, "node_modules", "pkg"))
+        write(joinpath(root, "node_modules", "pkg", "index.js"), "hidden\n")
+        write(joinpath(root, "venv"), "A regular file\n")
+        write(joinpath(root, "binary.dat"), UInt8[0x61, 0x00, 0x62])
+        write(joinpath(root, "invalid.txt"), UInt8[0x61, 0xff, 0x62])
+        write(joinpath(root, "large.txt"), repeat("x", 64))
+
+        listing = Sourcebooks.project_file_tree(root)
+        paths = tree_paths(listing["tree"])
+        @test "README.md" in paths
+        @test "src" in paths
+        @test "src/sheet1.jl" in paths
+        @test "venv" in paths
+        @test ".git" ∉ paths
+        @test ".sourcebooks.user" ∉ paths
+        @test "node_modules" ∉ paths
+        @test listing["truncated"] === false
+        children = listing["tree"]["children"]
+        @test children[1]["kind"] == "dir"
+        @test children[end]["kind"] == "file"
+
+        capped = Sourcebooks.project_file_tree(root; limit=2)
+        @test capped["truncated"] === true
+        @test length(capped["tree"]["children"]) == 1
+
+        @test_throws ArgumentError Sourcebooks.safe_project_path(root, "../outside")
+        @test_throws ArgumentError Sourcebooks.safe_project_path(root, "/etc/passwd")
+        @test_throws ArgumentError Sourcebooks.safe_project_path(root, "src/../README.md")
+
+        payload = Sourcebooks.read_text_file_payload(root, "README.md")
+        @test payload["text"] == "# Tree\n"
+        @test payload["binary"] === false
+        @test payload["truncated"] === false
+        @test payload["invalid_utf8"] === false
+        write(joinpath(root, "replacement.md"), "# Tree\n")
+        mv(joinpath(root, "replacement.md"), joinpath(root, "README.md"); force=true)
+        @test haskey(payload, "revision")
+        @test Sourcebooks.read_text_file_payload(root, "README.md")["revision"] != get(payload, "revision", nothing)
+
+        binary = Sourcebooks.read_text_file_payload(root, "binary.dat")
+        @test binary["binary"] === true
+        @test binary["text"] == ""
+
+        capped_text = Sourcebooks.read_text_file_payload(root, "large.txt"; limit=8)
+        @test capped_text["truncated"] === true
+        @test length(capped_text["text"]) == 8
+
+        write(joinpath(root, "unicode.txt"), repeat("x", Sourcebooks.MAX_TEXT_BYTES - 1) * "界")
+        capped_unicode = Sourcebooks.read_text_file_payload(root, "unicode.txt")
+        @test capped_unicode["truncated"] === true
+        @test capped_unicode["invalid_utf8"] === false
+        @test ncodeunits(capped_unicode["text"]) == Sourcebooks.MAX_TEXT_BYTES - 1
+
+        write(joinpath(root, "invalid-tail.txt"), UInt8[0x61, 0xe0, 0x80, 0x62])
+        invalid_tail = Sourcebooks.read_text_file_payload(root, "invalid-tail.txt"; limit=3)
+        @test invalid_tail["truncated"] === true
+        @test invalid_tail["invalid_utf8"] === true
+
+        invalid = Sourcebooks.read_text_file_payload(root, "invalid.txt")
+        @test invalid["invalid_utf8"] === true
+        @test invalid["text"] == "a\ufffdb"
+
+        if !Sys.iswindows()
+            write(joinpath(root, "src\\sheet1.jl"), "A literal backslash\n")
+            @test "src\\sheet1.jl" in tree_paths(Sourcebooks.project_file_tree(root)["tree"])
+            @test Sourcebooks.read_text_file_payload(root, "src\\sheet1.jl")["text"] == "A literal backslash\n"
+
+            mktempdir() do links
+                symlink(root, joinpath(links, "project"))
+                symlink(joinpath(root, "README.md"), joinpath(root, "file-link"))
+                symlink(joinpath(root, "src"), joinpath(root, "dir-link"))
+                @test_throws ArgumentError Sourcebooks.read_text_file_payload(root, "file-link")
+                @test_throws ArgumentError Sourcebooks.read_text_file_payload(root, "dir-link/sheet1.jl")
+                @test_throws ArgumentError Sourcebooks.safe_project_path(root, "dir-link/sheet1.jl")
+                linked_listing = Sourcebooks.project_file_tree(joinpath(links, "project"))
+                linked_paths = tree_paths(linked_listing["tree"])
+                @test "src/sheet1.jl" in linked_paths
+                @test "dir-link" ∉ linked_paths
+                @test "file-link" ∉ linked_paths
+            end
+        end
+    end
+
+    state, _ = start_test_server()
+    base = "http://127.0.0.1:$(state.port)"
+    ws_url = "ws://127.0.0.1:$(state.port)/ws"
+    ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
+    try
+        root = copy_server_example()
+        write(joinpath(root, "notes.md"), "# Notes\n")
+        open_resp = server_post(base * "/api/open", SERVER_TOKEN, Dict("path" => root))
+        @test open_resp.status == 200
+        session_id = String(response_msgpack(open_resp)["session"]["id"])
+
+        HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+            Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+            ws_send_action(ws, "subscribe", Dict("session_id" => session_id))
+
+            listing = ws_send_action(ws, "list_project_files")
+            @test listing["type"] == "project_files"
+            @test "notes.md" in tree_paths(listing["tree"])
+            @test ".git" ∉ tree_paths(listing["tree"])
+
+            file = ws_send_action(ws, "read_text_file", Dict("path" => "notes.md"))
+            @test file["type"] == "text_file"
+            @test file["text"] == "# Notes\n"
+            @test file["path"] == "notes.md"
+
+            escaped = ws_send_action(ws, "read_text_file", Dict("path" => "../notes.md"))
+            @test escaped["type"] == "error"
+            @test escaped["code"] == "invalid_argument"
+
+            absolute = ws_send_action(ws, "read_text_file", Dict("path" => "/etc/passwd"))
+            @test absolute["type"] == "error"
+            @test absolute["code"] == "invalid_argument"
+
+            missing = ws_send_action(ws, "read_text_file", Dict("path" => "missing.md"))
+            @test missing["type"] == "error"
+            @test missing["code"] == "invalid_argument"
+
+            before = Dict(
+                name => read(joinpath(root, "src", name))
+                for name in readdir(joinpath(root, "src"))
+            )
+            ws_send_action(ws, "read_text_file", Dict("path" => "src/sheet1.jl"))
+            after = Dict(
+                name => read(joinpath(root, "src", name))
+                for name in readdir(joinpath(root, "src"))
+            )
+            @test after == before
+        end
+
+        @test server_post(base * "/api/sessions/$session_id/close", SERVER_TOKEN).status == 200
     finally
         Sourcebooks.stop_server!(state)
     end

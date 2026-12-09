@@ -182,3 +182,35 @@ test("mergeLayout replaces toolAreas from the stored value but keeps extras", ()
   assert.equal(merged.toolAreas.bottom[0].size, 250);
   assert.deepEqual(merged.toolAreas.left[0].tools, ["explorer"]);
 });
+
+test("version 2 restores the editor tree beside the tool areas", () => {
+  const stored = defaultLayout();
+  stored.editors = {
+    activeGroup: "g1",
+    root: {
+      type: "group",
+      id: "g1",
+      tabs: [{ kind: "sheet", id: "inputs.jl" }],
+      active: "sheet:inputs.jl",
+    },
+  };
+  const parsed = parseLayout(serializeLayout(stored));
+  assert.equal(parsed.layout.version, 2);
+  assert.equal(parsed.layout.editors.root.tabs[0].id, "inputs.jl");
+  assert.equal(parsed.layout.editors.activeGroup, "g1");
+  assert.deepEqual(parsed.layout.toolAreas.left[0].tools, ["explorer"]);
+});
+
+test("a version 1 layout upgrades to one editor group with the first sheet open", () => {
+  const parsed = parseLayout(JSON.stringify({ version: 1, toolAreas: {} }), "inputs.jl");
+  assert.equal(parsed.layout.version, 2);
+  assert.equal(parsed.layout.editors.root.type, "group");
+  assert.deepEqual(parsed.layout.editors.root.tabs, [{ kind: "sheet", id: "inputs.jl" }]);
+});
+
+test("a new layout opens the first sheet but a saved empty group stays empty", () => {
+  const initial = parseLayout(null, "inputs.jl");
+  assert.equal(initial.layout.editors.root.active, "sheet:inputs.jl");
+  const stored = parseLayout(serializeLayout(defaultLayout()), "inputs.jl");
+  assert.deepEqual(stored.layout.editors.root.tabs, []);
+});

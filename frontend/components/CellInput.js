@@ -26,6 +26,7 @@ import {
   julia,
   keymap,
   lineNumbers,
+  merge,
   moveLineDown,
   moveLineUp,
   placeholder,
@@ -81,6 +82,7 @@ const plutoJuliaHighlight = HighlightStyle.define(
  *
  * @param {{
  *   cellId: string,
+ *   group?: string,
  *   localCode: string,
  *   readOnly?: boolean,
  *   focusAfterCreation?: boolean,
@@ -96,6 +98,7 @@ const plutoJuliaHighlight = HighlightStyle.define(
  */
 export function CellInput({
   cellId,
+  group = "",
   localCode,
   readOnly = false,
   focusAfterCreation = false,
@@ -246,9 +249,11 @@ export function CellInput({
     ];
 
     // Restore only when the code still matches. History against a different
-    // document would undo to the wrong text.
-    const cached = savedEditorStates.get(cellId);
-    savedEditorStates.delete(cellId);
+    // document would undo to the wrong text. The group is part of the key so the
+    // same sheet in two groups keeps separate editor state.
+    const editorKey = `${group}:${cellId}`;
+    const cached = savedEditorStates.get(editorKey);
+    savedEditorStates.delete(editorKey);
     const restored = cached && cached.code === localCode ? cached.state : null;
     const state = restored ?? EditorState.create({ doc: localCode, extensions });
 
@@ -280,14 +285,14 @@ export function CellInput({
 
     return () => {
       unsubscribeTheme();
-      savedEditorStates.set(cellId, {
+      savedEditorStates.set(editorKey, {
         code: view.state.doc.toString(),
         state: view.state,
       });
       view.destroy();
       viewRef.current = null;
     };
-  }, [cellId]);
+  }, [cellId, group]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -302,10 +307,15 @@ export function CellInput({
     if (!view) return;
     const current = view.state.doc.toString();
     if (current !== localCode) {
+      const changes = merge.diff(current, localCode, { scanLimit: 512 }).map((change) => ({
+        from: change.fromA,
+        to: change.toA,
+        insert: localCode.slice(change.fromB, change.toB),
+      }));
       syncingRef.current = true;
       try {
         view.dispatch({
-          changes: { from: 0, to: current.length, insert: localCode },
+          changes,
           annotations: Transaction.addToHistory.of(false),
         });
       } finally {
@@ -317,6 +327,7 @@ export function CellInput({
   useEffect(() => {
     const onFocusCell = (/** @type {CustomEvent} */ event) => {
       if (event.detail?.cellId !== cellId) return;
+      if (event.detail?.group !== undefined && event.detail.group !== group) return;
       const view = viewRef.current;
       if (!view) return;
       const pos = event.detail.atEnd ? view.state.doc.length : 0;
@@ -328,7 +339,7 @@ export function CellInput({
     };
     window.addEventListener("sb-focus-cell", onFocusCell);
     return () => window.removeEventListener("sb-focus-cell", onFocusCell);
-  }, [cellId]);
+  }, [cellId, group]);
 
   return html`<div class="sb-cm-host" ref=${hostRef}></div>`;
 }

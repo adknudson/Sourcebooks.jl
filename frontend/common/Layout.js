@@ -3,10 +3,12 @@
  *
  * The model keeps no DOM state, so the browser and `node --test` share the same
  * code. A layout is an ordered list of slots per edge, and each slot holds one
- * or more tools as tabs.
+ * or more tools as tabs. Version 2 adds the editor-group tree.
  */
 
-export const LAYOUT_VERSION = 1;
+import { defaultEditors, normalizeEditors, openDocument, sheetTab } from "./Editors.js";
+
+export const LAYOUT_VERSION = 2;
 export const MIN_TOOL_SIZE = 160;
 export const MAX_TOOL_SIZE = 900;
 export const MAX_LAYOUT_BYTES = 64 * 1024;
@@ -57,9 +59,11 @@ function ensureSlot(layout, edge, index, size = 240) {
  * The default layout: Explorer left top, Imports left bottom (closed),
  * Variables right top. The right bottom slot is reserved for a later Docs tool.
  */
-export function defaultLayout() {
+export function defaultLayout(firstSheet = null) {
+  const editors = defaultEditors();
   const layout = {
     version: LAYOUT_VERSION,
+    editors: firstSheet ? openDocument(editors, editors.activeGroup, sheetTab(firstSheet)) : editors,
     toolAreas: { left: [], right: [], bottom: [] },
   };
   for (const tool of TOOL_DEFINITIONS) {
@@ -109,15 +113,16 @@ function normalizeSlot(raw, fallback) {
  * position, which is how a newly added tool shows up. Unknown tool ids and
  * unknown fields stay in place.
  */
-export function mergeLayout(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return defaultLayout();
-  const defaults = defaultLayout();
+export function mergeLayout(raw, firstSheet = null) {
+  const defaults = defaultLayout(firstSheet);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return defaults;
   const storedAreas = raw.toolAreas && typeof raw.toolAreas === "object" && !Array.isArray(raw.toolAreas)
     ? raw.toolAreas
     : {};
   const layout = {
     ...raw,
     version: LAYOUT_VERSION,
+    editors: raw.editors == null ? defaults.editors : normalizeEditors(raw.editors),
     toolAreas: cloneLayout(defaults).toolAreas,
   };
   for (const edge of EDGES) {
@@ -147,13 +152,13 @@ export function byteLength(text) {
  * Parse a stored layout string. A malformed or oversized value falls back to
  * the defaults and returns a warning, so opening a project never fails.
  */
-export function parseLayout(text) {
+export function parseLayout(text, firstSheet = null) {
   if (typeof text !== "string" || !text.trim()) {
-    return { layout: defaultLayout(), warning: "" };
+    return { layout: defaultLayout(firstSheet), warning: "" };
   }
   if (byteLength(text) > MAX_LAYOUT_BYTES) {
     return {
-      layout: defaultLayout(),
+      layout: defaultLayout(firstSheet),
       warning: "The saved layout is too large. Using the default layout.",
     };
   }
@@ -162,17 +167,17 @@ export function parseLayout(text) {
     raw = JSON.parse(text);
   } catch {
     return {
-      layout: defaultLayout(),
+      layout: defaultLayout(firstSheet),
       warning: "The saved layout is not valid JSON. Using the default layout.",
     };
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return {
-      layout: defaultLayout(),
+      layout: defaultLayout(firstSheet),
       warning: "The saved layout has the wrong shape. Using the default layout.",
     };
   }
-  return { layout: mergeLayout(raw), warning: "" };
+  return { layout: mergeLayout(raw, firstSheet), warning: "" };
 }
 
 export function serializeLayout(layout) {
