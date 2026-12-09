@@ -10,7 +10,8 @@ import { Cell } from "./components/Cell.js";
 import { DiagnosticLinks } from "./components/DiagnosticLinks.js";
 import { ImportsDrawer } from "./components/ImportsDrawer.js";
 import { VariableExplorer } from "./components/VariableExplorer.js";
-import { initTheme } from "./theme.js";
+import { ThemePicker } from "./components/ThemePicker.js";
+import { getThemePayload, initTheme, subscribeTheme } from "./theme.js";
 
 const html = htm.bind(h);
 
@@ -65,6 +66,14 @@ function EditorApp() {
   const [explorerOpen, setExplorerOpen] = useState(() => !window.matchMedia("(max-width: 720px)").matches);
   const [focusedCell, setFocusedCell] = useState(/** @type {string | null} */ (null));
   const [traceCell, setTraceCell] = useState(/** @type {string | null} */ (null));
+  const [themeError, setThemeError] = useState(() => getThemePayload()?.error || "");
+
+  useEffect(() => {
+    const unsubscribe = subscribeTheme((dark, next) => setThemeError(next?.error || ""));
+    return () => {
+      unsubscribe();
+    };
+  }, []);
 
   const connectionRef = useRef(/** @type {ReturnType<typeof createSessionConnection> | null} */ (null));
   const sessionRef = useRef(session);
@@ -521,6 +530,8 @@ function EditorApp() {
                 : null}
             </button>
 
+            <${ThemePicker} buttonClass="secondary sb-topbar-btn" align="start" />
+
             <button type="button" class="secondary sb-topbar-btn"
               aria-expanded=${explorerOpen} aria-controls="sb-variable-explorer"
               onClick=${() => {
@@ -580,6 +591,16 @@ function EditorApp() {
               <button type="button" class="secondary" onClick=${() => setImportsOpen(true)}>
                 Edit imports
               </button>
+            </div>
+          `
+        : null}
+
+      ${themeError
+        ? html`
+            <div class="sb-banner error">
+              <div>
+                <strong>Theme error:</strong> ${themeError}
+              </div>
             </div>
           `
         : null}

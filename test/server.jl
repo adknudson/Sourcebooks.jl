@@ -55,6 +55,8 @@ end
     @test isfile(joinpath(frontend, "editor.html"))
     @test isfile(joinpath(frontend, "theme.js"))
     @test isfile(joinpath(frontend, "theme-map.js"))
+    @test isfile(joinpath(frontend, "theme-picker.css"))
+    @test isfile(joinpath(frontend, "components", "ThemePicker.js"))
 end
 
 @testset "trailing semicolon output suppression" begin
@@ -553,6 +555,8 @@ end
                 ("editor.js", "text/javascript"),
                 ("theme.js", "text/javascript"),
                 ("theme-map.js", "text/javascript"),
+                ("theme-picker.css", "text/css"),
+                ("components/ThemePicker.js", "text/javascript"),
                 ("editor.css", "text/css"),
                 ("fonts/juliamono.css", "text/css"),
                 ("imports/CodemirrorPlutoSetup.js", "text/javascript"),
@@ -575,6 +579,9 @@ end
             mapping_asset = response_text(server_get(base * "/assets/theme-map.js"))
             @test occursin("themeVariables", mapping_asset)
             @test occursin("--cm-color-comment", mapping_asset)
+            picker_asset = response_text(server_get(base * "/assets/components/ThemePicker.js"))
+            @test occursin("Open theme file", picker_asset)
+            @test occursin("setThemeSelection", picker_asset)
 
             response = server_get(base * "/assets/missing.js")
             @test response.status == 404

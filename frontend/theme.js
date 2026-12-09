@@ -1,4 +1,4 @@
-import { unpack } from "./msgpack.js";
+import { pack, unpack } from "./msgpack.js";
 import { themeVariables } from "./theme-map.js";
 
 const MEDIA_QUERY = "(prefers-color-scheme: dark)";
@@ -29,6 +29,8 @@ function applyVariables(variables, dark) {
     root.style.setProperty(name, value);
   }
   appliedNames = new Set(Object.keys(variables));
+  root.classList.toggle("theme-dark", dark);
+  root.classList.toggle("theme-light", !dark);
   // Tell the browser how to draw scrollbars and native form controls.
   root.style.colorScheme = dark ? "dark" : "light";
 }
@@ -39,6 +41,7 @@ function clearTheme() {
     root.style.removeProperty(name);
   }
   appliedNames = new Set();
+  root.classList.remove("theme-dark", "theme-light");
   root.style.removeProperty("color-scheme");
 }
 
@@ -46,7 +49,14 @@ function update() {
   const next = selectTheme(payload, prefersDark());
   activeTheme = next ?? null;
   if (next) {
-    applyVariables(themeVariables(next), next.type === "dark");
+    // A partial theme inherits syntax colors from the built-in theme that
+    // matches its light or dark type.
+    const fallback = payload
+      ? next.type === "dark"
+        ? (payload.dark ?? payload.light ?? null)
+        : (payload.light ?? payload.dark ?? null)
+      : null;
+    applyVariables(themeVariables(next, fallback), next.type === "dark");
   } else {
     // A broken theme file must not hide the built-in light or dark styling.
     clearTheme();
@@ -54,7 +64,7 @@ function update() {
   const dark = isDarkTheme();
   for (const listener of listeners) {
     try {
-      listener(dark);
+      listener(dark, payload);
     } catch {
       // One listener must not stop the others from updating.
     }
@@ -78,6 +88,31 @@ async function requestTheme() {
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+async function requestThemeAction(url, body) {
+  const response = await fetch(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/msgpack" },
+    body: pack(body),
+  });
+  const buffer = await response.arrayBuffer();
+  let data = {};
+  if (buffer.byteLength > 0) {
+    try {
+      data = unpack(new Uint8Array(buffer));
+    } catch {
+      data = {};
+    }
+  }
+  if (!response.ok) {
+    const message = typeof data.error === "string"
+      ? data.error
+      : `Request failed with ${response.status}.`;
+    throw new Error(message);
+  }
+  return data;
 }
 
 /**
@@ -110,13 +145,35 @@ export function applyThemePayload(nextPayload) {
   update();
 }
 
+/** Persist one theme selection and apply the server's answer. */
+export async function setThemeSelection(selection) {
+  const next = await requestThemeAction("/api/theme", { theme: selection });
+  applyThemePayload(next);
+  return next;
+}
+
+/** Validate, import, select, and apply one theme file. */
+export async function importThemeFile(name, content) {
+  const next = await requestThemeAction("/api/theme/import", { name, content });
+  applyThemePayload(next);
+  return next;
+}
+
+/** The latest theme payload, or null when the theme API is unavailable. */
+export function getThemePayload() {
+  return payload;
+}
+
 /** True when the active theme, or the OS when in system mode, is dark. */
 export function isDarkTheme() {
   if (activeTheme) return activeTheme.type === "dark";
   return prefersDark();
 }
 
-/** Run `listener` after every theme change and return an unsubscribe function. */
+/**
+ * Run `listener(dark, payload)` after every theme change and return an
+ * unsubscribe function.
+ */
 export function subscribeTheme(listener) {
   listeners.add(listener);
   return () => listeners.delete(listener);
