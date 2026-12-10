@@ -3,8 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import htm from "htm";
 import { createSessionConnection } from "./common/Connection.js";
 import {
-  UNDO_DELETE_MS,
   captureDeletedCell,
+  createUndoDeleteNotice,
   undoDeletePayload,
 } from "./common/UndoDelete.js";
 import { mergeSession } from "./common/Session.js";
@@ -111,6 +111,7 @@ function EditorApp() {
   const [fatalError, setFatalError] = useState("");
   const [banner, setBanner] = useState(/** @type {{ kind: string, title?: string, message: string, cells?: string[] } | null} */ (null));
   const [undoNotice, setUndoNotice] = useState(/** @type {{ cell: any, restoring: boolean, error: string } | null} */ (null));
+  const undoDelete = useMemo(() => createUndoDeleteNotice(setUndoNotice, (err) => formatActionError(err).message), []);
   const [importsSaving, setImportsSaving] = useState(false);
   const [focusCell, setFocusCell] = useState(/** @type {{ groupId: string, cellId: string } | null} */ (null));
   const [jumpTarget, setJumpTarget] = useState(/** @type {{ groupId: string, cellId: string } | null} */ (null));
@@ -160,8 +161,6 @@ function EditorApp() {
   const fileRequests = useRef(new Map());
   const fileViewStates = useRef(new Map());
   const suppressStripClickRef = useRef(0);
-  const undoTimerRef = useRef(/** @type {number | null} */ (null));
-  const undoBusyRef = useRef(false);
   const viewWrapRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const viewMenuRef = usePopoverPosition(viewMenuOpen, "start");
 
@@ -559,27 +558,7 @@ function EditorApp() {
     [handleAddCell],
   );
 
-  const clearUndoTimer = useCallback(() => {
-    if (undoTimerRef.current !== null) {
-      clearTimeout(undoTimerRef.current);
-      undoTimerRef.current = null;
-    }
-  }, []);
-
-  const scheduleUndoExpiry = useCallback(() => {
-    clearUndoTimer();
-    undoTimerRef.current = setTimeout(() => {
-      undoTimerRef.current = null;
-      setUndoNotice(null);
-    }, UNDO_DELETE_MS);
-  }, [clearUndoTimer]);
-
-  useEffect(() => () => clearUndoTimer(), [clearUndoTimer]);
-
-  const dismissUndoDelete = useCallback(() => {
-    clearUndoTimer();
-    setUndoNotice(null);
-  }, [clearUndoTimer]);
+  useEffect(() => undoDelete.dispose, [undoDelete]);
 
   const handleDeleteCell = useCallback(
     async (cellId) => {
@@ -595,37 +574,16 @@ function EditorApp() {
         delete next[cellId];
         return next;
       });
-      if (deleted) {
-        // A later delete replaces the pending one, so only the most recent
-        // cell can come back.
-        setUndoNotice({ cell: deleted, restoring: false, error: "" });
-        scheduleUndoExpiry();
-      }
+      if (deleted) undoDelete.show(deleted);
     },
-    [scheduleUndoExpiry, sendAction],
+    [sendAction, undoDelete],
   );
 
   const handleUndoDelete = useCallback(async () => {
-    if (!undoNotice || undoNotice.restoring || undoBusyRef.current) return;
-    const entry = undoNotice.cell;
-    undoBusyRef.current = true;
-    clearUndoTimer();
-    setUndoNotice({ cell: entry, restoring: true, error: "" });
-    try {
-      await sendAction("add_cell", undoDeletePayload(entry), { quiet: true });
-      setUndoNotice(null);
-      handleJumpToCell(entry.id);
-    } catch (err) {
-      setUndoNotice({
-        cell: entry,
-        restoring: false,
-        error: formatActionError(err).message,
-      });
-      scheduleUndoExpiry();
-    } finally {
-      undoBusyRef.current = false;
-    }
-  }, [clearUndoTimer, handleJumpToCell, scheduleUndoExpiry, sendAction, undoNotice]);
+    const cell = await undoDelete.restore((entry) =>
+      sendAction("add_cell", undoDeletePayload(entry), { quiet: true }));
+    if (cell) handleJumpToCell(cell.id);
+  }, [handleJumpToCell, sendAction, undoDelete]);
 
   const handleToggleFold = useCallback(
     async (cellId, folded) => {
@@ -1676,7 +1634,7 @@ function EditorApp() {
                 <button
                   type="button"
                   class="secondary sb-dismiss-btn"
-                  onClick=${dismissUndoDelete}
+                  onClick=${undoDelete.dismiss}
                   aria-label="Dismiss"
                 >
                   ✕

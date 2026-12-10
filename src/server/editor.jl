@@ -253,6 +253,26 @@ function required_int_field(payload::AbstractDict, key::AbstractString)
     return value
 end
 
+function cell_restore_index(session::Session, sheet::String, position::AbstractDict)
+    index = required_int_field(position, "index")
+    index >= 1 || throw(ArgumentError("The restore index must be positive."))
+    order = same_sheet_cells(session.sheets, sheet).display_order
+
+    next_id = optional_string_field(position, "next_cell_id")
+    if next_id !== nothing
+        next_index = findfirst(==(parse_uuid_value(next_id, "next cell id")), order)
+        next_index === nothing || return next_index
+    end
+
+    previous_id = optional_string_field(position, "previous_cell_id")
+    if previous_id !== nothing
+        previous_index = findfirst(==(parse_uuid_value(previous_id, "previous cell id")), order)
+        previous_index === nothing || return previous_index + 1
+    end
+
+    return min(index, length(order) + 1)
+end
+
 function resolve_session_id(client::ClientConnection, data::AbstractDict)
     if haskey(data, "session_id") && data["session_id"] !== nothing
         return parse_uuid_value(data["session_id"], "session id")
@@ -415,12 +435,17 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         metadata = optional_dict_field(data, "metadata")
         metadata === nothing || (metadata = validate_cell_metadata(metadata))
         index = optional_int_field(data, "index")
+        restore_position = optional_dict_field(data, "restore_position")
+        index !== nothing && restore_position !== nothing &&
+            throw(ArgumentError("Set either index or restore_position, not both."))
         cell_id = haskey(data, "cell_id") && data["cell_id"] !== nothing ?
             parse_uuid_value(data["cell_id"], "cell id") : uuid4()
 
         frame, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+            insertion_index = restore_position === nothing ? index :
+                cell_restore_index(session, sheet, restore_position)
             add_cell!(session, sheet, code; id=cell_id, layer=layer, folded=folded,
-                disabled=disabled, metadata=something(metadata, Dict{String,Any}()), index=index)
+                disabled=disabled, metadata=something(metadata, Dict{String,Any}()), index=insertion_index)
             return cell_id
         end
         return session_reply(

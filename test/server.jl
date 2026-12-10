@@ -1570,6 +1570,32 @@ end
             ))
             @test bad["type"] == "error"
             @test bad["code"] == "invalid_argument"
+
+            sheet_name = ws_send_action(ws, "add_sheet", Dict("name" => "undo_positions"))["sheet"]
+            cells = [ws_send_action(ws, "add_cell", Dict("sheet" => sheet_name))["cell_id"] for _ in 1:3]
+            for cell_id in cells[1:2]
+                ws_send_action(ws, "delete_cell", Dict("cell_id" => cell_id))
+            end
+
+            restore = Dict(
+                "sheet" => sheet_name,
+                "cell_id" => cells[2],
+                "restore_position" => Dict(
+                    "index" => 2,
+                    "previous_cell_id" => cells[1],
+                    "next_cell_id" => cells[3],
+                ),
+            )
+            restored = ws_send_action(ws, "add_cell", restore)
+            sheet = only(filter(s -> s["name"] == sheet_name, restored["session"]["sheets"]))
+            @test sheet["display_order"] == cells[2:3]
+
+            for cell_id in cells[2:3]
+                ws_send_action(ws, "delete_cell", Dict("cell_id" => cell_id))
+            end
+            restored = ws_send_action(ws, "add_cell", restore)
+            sheet = only(filter(s -> s["name"] == sheet_name, restored["session"]["sheets"]))
+            @test sheet["display_order"] == [cells[2]]
         end
     finally
         Sourcebooks.stop_server!(state)
