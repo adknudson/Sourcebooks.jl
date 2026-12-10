@@ -2,6 +2,7 @@ import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { CellInput } from "./CellInput.js";
+import { CellLogs } from "./CellLogs.js";
 import { CellOutput } from "./CellOutput.js";
 import { DiagnosticLinks } from "./DiagnosticLinks.js";
 import { RunArea } from "./RunArea.js";
@@ -327,6 +328,8 @@ export function Cell({
               </div>
             `
           : null}
+
+        <${CellLogs} logs=${result?.logs} />
 
         ${summary ? null : header}
 

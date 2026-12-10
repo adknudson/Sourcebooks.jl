@@ -96,9 +96,9 @@ end
     Session
 
 A live Sourcebooks project. `workspace` is a fresh `Module` that holds the
-module imports and every evaluated cell. `statuses`, `outputs`, `diagnostics`,
-`definitions`, and `runtimes` are keyed by cell UUID. `symbol_links` maps each
-global symbol to the cell that defines it.
+module imports and every evaluated cell. `statuses`, `outputs`, `logs`,
+`diagnostics`, `definitions`, and `runtimes` are keyed by cell UUID.
+`symbol_links` maps each global symbol to the cell that defines it.
 """
 mutable struct Session
     root::String
@@ -109,6 +109,7 @@ mutable struct Session
     cells::Dict{UUID,Cell}
     statuses::Dict{UUID,Symbol}
     outputs::Dict{UUID,Any}
+    logs::Dict{UUID,Vector{CellLog}}
     diagnostics::Dict{UUID,Exception}
     definitions::Dict{UUID,Set{Symbol}}
     methods_by_cell::Dict{UUID,Set{Method}}
@@ -279,17 +280,15 @@ end
 function evaluate_cell!(methods_by_cell::Dict{UUID,Set{Method}}, workspace::Module,
     topology::ProjectTopology, cell::Cell, path::String)
     start_world = Base.get_world_counter()
-    try
-        return evaluate_source(workspace, cell.code, path), nothing
-    catch err
-        return nothing, err isa Exception ? err : ErrorException(sprint(showerror, err))
-    finally
-        node = topology.topology.nodes[cell]
-        if !isempty(node.funcdefs_with_signatures)
-            found = Base.invokelatest(cell_methods, workspace, node, start_world)
-            isempty(found) || (methods_by_cell[cell.id] = found)
-        end
+    output, failure, logs = capture_cell_run() do
+        evaluate_source(workspace, cell.code, path)
     end
+    node = topology.topology.nodes[cell]
+    if !isempty(node.funcdefs_with_signatures)
+        found = Base.invokelatest(cell_methods, workspace, node, start_world)
+        isempty(found) || (methods_by_cell[cell.id] = found)
+    end
+    return output, failure, logs
 end
 
 """
@@ -347,6 +346,7 @@ cells still run.
 """
 function evaluate_cells!(s::Session)
     blocked = Set{UUID}()
+    empty!(s.logs)
     for cell in s.topology.execution_order
         if cell.id in blocked
             s.statuses[cell.id] = :blocked
@@ -355,8 +355,9 @@ function evaluate_cells!(s::Session)
 
         s.stats.cells_evaluated += 1
         started = time_ns()
-        output, failure = evaluate_cell!(s.methods_by_cell, s.workspace, s.topology,
+        output, failure, logs = evaluate_cell!(s.methods_by_cell, s.workspace, s.topology,
             cell, cell_path(s, cell))
+        s.logs[cell.id] = logs
         failure isa InterruptException && throw(failure)
         s.runtimes[cell.id] = (time_ns() - started) / 1e9
 
@@ -414,6 +415,7 @@ function evaluate_project(source::ProjectSource, cells::Dict{UUID,Cell},
         cells,
         copy(topology.statuses),
         Dict{UUID,Any}(),
+        Dict{UUID,Vector{CellLog}}(),
         copy(topology.diagnostics),
         Dict{UUID,Set{Symbol}}(),
         Dict{UUID,Set{Method}}(),
@@ -451,6 +453,7 @@ function restart!(s::Session)
     s.workspace = new_workspace(s.project.name)
     s.statuses = copy(s.topology.statuses)
     s.outputs = Dict{UUID,Any}()
+    s.logs = Dict{UUID,Vector{CellLog}}()
     # Parse, layer, and cycle diagnostics still describe cells that do not run.
     s.diagnostics = copy(s.topology.diagnostics)
     s.methods_by_cell = Dict{UUID,Set{Method}}()
@@ -885,6 +888,7 @@ function apply_change!(s::Session;
     old_topology = s.topology
     old_statuses = copy(s.statuses)
     old_outputs = copy(s.outputs)
+    old_logs = copy(s.logs)
     old_diagnostics = copy(s.diagnostics)
     old_runtimes = copy(s.runtimes)
     new_cells = index_project_cells(sheets)
@@ -930,17 +934,21 @@ function apply_change!(s::Session;
 
     statuses = Dict{UUID,Symbol}()
     outputs = Dict{UUID,Any}()
+    logs = Dict{UUID,Vector{CellLog}}()
     diagnostics = Dict{UUID,Exception}()
     runtimes = Dict{UUID,Float64}()
     for id in keys(new_cells)
         if haskey(new_topology.diagnostics, id)
             statuses[id] = :error
             diagnostics[id] = new_topology.diagnostics[id]
+            logs[id] = CellLog[]
         elseif id in affected
             statuses[id] = new_topology.statuses[id]
+            logs[id] = CellLog[]
         else
             statuses[id] = old_statuses[id]
             haskey(old_outputs, id) && (outputs[id] = old_outputs[id])
+            haskey(old_logs, id) && (logs[id] = old_logs[id])
             haskey(old_diagnostics, id) && (diagnostics[id] = old_diagnostics[id])
             haskey(old_runtimes, id) && (runtimes[id] = old_runtimes[id])
         end
@@ -984,8 +992,9 @@ function apply_change!(s::Session;
 
             stats.cells_evaluated += 1
             started = time_ns()
-            output, failure = evaluate_cell!(methods_by_cell, workspace, new_topology,
+            output, failure, cell_logs = evaluate_cell!(methods_by_cell, workspace, new_topology,
                 cell, cell_path(s, cell))
+            logs[id] = cell_logs
             runtimes[id] = (time_ns() - started) / 1e9
 
             if failure === nothing
@@ -1021,6 +1030,7 @@ function apply_change!(s::Session;
     s.cells = new_cells
     s.statuses = statuses
     s.outputs = outputs
+    s.logs = logs
     s.diagnostics = diagnostics
     s.definitions = new_definitions
     s.methods_by_cell = methods_by_cell
