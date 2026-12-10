@@ -398,12 +398,16 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         code = something(optional_string_field(data, "code"), "")
         layer = optional_string_field(data, "layer")
         folded = optional_bool_field(data, "folded")
+        disabled = something(optional_bool_field(data, "disabled"), false)
+        metadata = optional_dict_field(data, "metadata")
+        metadata === nothing || (metadata = validate_cell_metadata(metadata))
         index = optional_int_field(data, "index")
         cell_id = haskey(data, "cell_id") && data["cell_id"] !== nothing ?
             parse_uuid_value(data["cell_id"], "cell id") : uuid4()
 
         snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
-            add_cell!(session, sheet, code; id=cell_id, layer=layer, folded=folded, index=index)
+            add_cell!(session, sheet, code; id=cell_id, layer=layer, folded=folded,
+                disabled=disabled, metadata=something(metadata, Dict{String,Any}()), index=index)
             return cell_id
         end
         return with_request_id(Dict{String,Any}(
