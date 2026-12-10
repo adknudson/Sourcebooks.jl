@@ -11,10 +11,15 @@ on:
       - main
     paths-ignore:
       - 'docs/**'
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
 
 jobs:
-  test:
+  fast:
     runs-on: ubuntu-latest
+    env:
+      SOURCEBOOKS_TEST_GROUP: FAST
     steps:
       - uses: actions/checkout@v7
 
@@ -25,7 +30,7 @@ jobs:
       - name: Install package dependencies
         run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
 
-      - name: Test the package
+      - name: Test the fast suite
         run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 
       - uses: actions/setup-node@v4
@@ -37,3 +42,27 @@ jobs:
 
       - name: Test the example project
         run: julia --startup-file=no --project=examples/reactive_project -e 'using Pkg; Pkg.test()'
+
+  slow:
+    # Slow suites start a server and boot workers. They run after a merge, on a
+    # schedule, and on a pull request that carries the slow-tests label.
+    if: >
+      github.event_name == 'push' ||
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.pull_request.labels.*.name, 'slow-tests')
+    runs-on: ubuntu-latest
+    env:
+      SOURCEBOOKS_TEST_GROUP: SLOW
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1"
+
+      - name: Install package dependencies
+        run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
+
+      - name: Test the slow suite
+        run: julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
