@@ -7,6 +7,7 @@ import {
   captureDeletedCell,
   undoDeletePayload,
 } from "./common/UndoDelete.js";
+import { mergeSession } from "./common/Session.js";
 import { dependencyGraph, dependencyMarks } from "./common/Dependencies.js";
 import { prettytime } from "./common/TimeFormat.js";
 import { summaryWidth } from "./common/Summary.js";
@@ -184,21 +185,31 @@ function EditorApp() {
     });
   }, []);
 
-  const applySessionSnapshot = useCallback((nextSession) => {
-    sessionRef.current = nextSession;
-    setSession(nextSession);
+  const applySessionFrame = useCallback((nextSession, frame) => {
+    if (!nextSession) return;
+    const structural = frame?.kind === "structural" || !sessionRef.current;
+    const merged = structural
+      ? nextSession
+      : mergeSession(sessionRef.current, nextSession);
+
+    sessionRef.current = merged;
+    setSession(merged);
     setFatalError("");
     setClosed(false);
-    document.title = `${nextSession.name} — Sourcebooks`;
-    pruneDrafts(nextSession);
+    pruneDrafts(merged);
 
-    const storedVersion = nextSession.layout_version ?? 0;
+    // A value or status frame leaves the layout, title, and sheet order alone.
+    if (!structural) return;
+
+    document.title = `${merged.name} — Sourcebooks`;
+
+    const storedVersion = merged.layout_version ?? 0;
     let nextLayout = layoutRef.current;
     if (!layoutLoadedRef.current || storedVersion > layoutVersionRef.current) {
       layoutLoadedRef.current = true;
       layoutVersionRef.current = storedVersion;
-      const sheetNames = nextSession.sheet_order || [];
-      const parsed = parseLayout(nextSession.layout, sheetNames[0]);
+      const sheetNames = merged.sheet_order || [];
+      const parsed = parseLayout(merged.layout, sheetNames[0]);
       const editors = removeMissingSheets(parsed.layout.editors, sheetNames);
       nextLayout = { ...parsed.layout, editors };
       setLayoutWarning(parsed.warning);
@@ -227,7 +238,7 @@ function EditorApp() {
 
     const conn = createSessionConnection({
       sessionId: initialSessionId,
-      onSession: applySessionSnapshot,
+      onSession: applySessionFrame,
       onLayout: applyRemoteLayout,
       onSessionClosed: () => {
         setClosed(true);
@@ -246,7 +257,7 @@ function EditorApp() {
       conn.close();
       connectionRef.current = null;
     };
-  }, [applySessionSnapshot, applyRemoteLayout]);
+  }, [applySessionFrame, applyRemoteLayout]);
 
   const sendAction = useCallback(async (type, payload = {}, { quiet = false } = {}) => {
     const conn = connectionRef.current;
