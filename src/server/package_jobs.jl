@@ -134,15 +134,33 @@ function finish_package_job!(state::ServerState, session_id::UUID, running::Runn
     end
     status === :stale && return nothing
 
-    label = lock(running.lock) do
-        running.pkg_label
+    label, restart = lock(running.lock) do
+        return (running.pkg_label, running.pkg_restart)
     end
-    return broadcast_package!(state, session_id, Dict(
+    broadcast_package!(state, session_id, Dict(
         "type" => "pkg_done",
         "label" => label,
         "status" => string(status),
         "done" => true,
     ))
+
+    # The environment changed, so the running worker would keep the old one.
+    # Reopen the project in a fresh worker and publish the new session.
+    if restart && status === :ok
+        lock(running.lock) do
+            running.pkg_restart = false
+        end
+        try
+            frame = restart_worker!(running, session_id)
+            broadcast_session!(state, session_id, frame)
+            broadcast_home!(state)
+        catch err
+            err isa InterruptException && rethrow()
+            @warn "The project worker could not restart after a package change." exception=(err, catch_backtrace())
+            mark_worker_lost!(running, err)
+        end
+    end
+    return nothing
 end
 
 """
@@ -152,7 +170,7 @@ Start one package operation in a child process and stream its output. Only one
 job runs per session, so the second request fails with an argument error.
 """
 function start_package_job!(state::ServerState, session_id::UUID, running::RunningSession;
-    label::AbstractString, cmd::Cmd,
+    label::AbstractString, cmd::Cmd, restart::Bool=false,
 )
     job, process, pipe = lock(running.lock) do
         running.pkg_process === nothing ||
@@ -161,6 +179,7 @@ function start_package_job!(state::ServerState, session_id::UUID, running::Runni
         running.pkg_lines = String[]
         running.pkg_status = :running
         running.pkg_label = String(label)
+        running.pkg_restart = restart
         pipe = Pipe()
         # `run` names the launcher in this module, so the process call is explicit.
         process = Base.run(pipeline(cmd; stdout=pipe, stderr=pipe); wait=false)

@@ -220,28 +220,39 @@ function serve_print_page(
     path = joinpath(state.frontend_dir, "print.html")
     isfile(path) || return text_response(500, "Print page not found.")
 
-    report = lock(running.lock) do
-        session = running.session
-        all_sheets = ordered_sheets(session)
-        if requested_sheet !== nothing && !isempty(requested_sheet)
-            filter!(sheet -> sheet.name == requested_sheet, all_sheets)
-            isempty(all_sheets) && return text_response(404, "Sheet not found.")
-            only(all_sheets).kind === :summary || return text_response(400, "Only summary sheets can print.")
-        end
-        summary_sheets = filter(sheet -> sheet.kind === :summary, all_sheets)
-        isempty(summary_sheets) && return text_response(400, "This project has no summary sheets to print.")
-        running.has_unsaved_changes &&
-            return text_response(409, "Save the project before printing. The last save failed.")
-
-        return Dict(
-            "name" => session.project.name,
-            "sheets" => [Dict(
-                "name" => sheet.name,
-                "cards" => [print_card_payload(session, cell_id) for cell_id in sheet.display_order],
-            ) for sheet in summary_sheets],
-        )
+    sheets = lock(running.lock) do
+        Any[
+            Dict(
+                "name" => sheet["name"],
+                "kind" => sheet["kind"],
+                "display_order" => sheet["display_order"],
+            )
+            for sheet in running.payload["sheets"]
+        ]
     end
-    report isa HTTP.Response && return report
+    selected = sheets
+    if requested_sheet !== nothing && !isempty(requested_sheet)
+        filter!(sheet -> sheet["name"] == requested_sheet, selected)
+        isempty(selected) && return text_response(404, "Sheet not found.")
+        only(selected)["kind"] == "summary" ||
+            return text_response(400, "Only summary sheets can print.")
+    end
+    summary_sheets = filter(sheet -> sheet["kind"] == "summary", selected)
+    isempty(summary_sheets) &&
+        return text_response(400, "This project has no summary sheets to print.")
+
+    running.save_error === nothing ||
+        return text_response(409, "Save the project before printing. The last save failed.")
+
+    names = String[sheet["name"] for sheet in summary_sheets]
+    payload = try
+        worker_read(running, "print_report", Dict("sheets" => names))
+    catch err
+        err isa WorkerActionError && return text_response(400, err.message)
+        err isa WorkerLostError && return text_response(503, err.message)
+        rethrow()
+    end
+    report = payload["report"]
 
     names = [sheet["name"] for sheet in report["sheets"]]
     title = "$(report["name"]) — $(join(names, ", "))"

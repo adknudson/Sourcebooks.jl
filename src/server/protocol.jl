@@ -17,50 +17,50 @@ function source_hash(code::AbstractString)
 end
 
 """
-    SessionFingerprint
+    PayloadFingerprint
 
-The cheap, comparable state of one session. A revision compares two
+The comparable state of one session payload. A revision compares two
 fingerprints to choose a frame kind and to find the cells that changed.
 """
-struct SessionFingerprint
-    cells::Dict{UUID,NamedTuple}
+struct PayloadFingerprint
+    cells::Dict{String,Any}
     sheet_order::Vector{String}
     includes::Vector{String}
     imports::Vector{String}
-    sheets::Vector{Tuple{String,Symbol,Vector{UUID}}}
-    cell_ids::Set{UUID}
+    sheets::Vector{Any}
 end
 
-function session_fingerprint(session::Session)
-    cells = Dict{UUID,NamedTuple}()
-    for cell in ordered_cells(session)
-        output = get(session.outputs, cell.id, nothing)
-        status = get(session.statuses, cell.id, :error)
-        cells[cell.id] = (
-            code = cell.code,
-            sheet = cell.sheet,
-            layer = cell.layer,
-            folded = cell.folded,
-            disabled = cell.disabled,
-            metadata = cell.metadata,
-            status = status,
-            error = cell_error_payload(session, cell, status),
-            runtime = get(session.runtimes, cell.id, nothing),
-            output = output === nothing ? zero(UInt) : objectid(output),
-            logs = haskey(session.logs, cell.id) ? objectid(session.logs[cell.id]) : zero(UInt),
+function payload_fingerprint(payload::AbstractDict)
+    cells = Dict{String,Any}()
+    for (id, cell) in payload["cells"]
+        cells[String(id)] = (
+            code = cell["code"],
+            sheet = cell["sheet"],
+            layer = cell["layer"],
+            folded = cell["folded"],
+            disabled = cell["disabled"],
+            metadata = cell["metadata"],
+            status = cell["status"],
+            error = cell["error"],
+            runtime = cell["runtime_ns"],
+            output = cell["output"],
+            logs = cell["logs"],
         )
     end
-    sheets = Tuple{String,Symbol,Vector{UUID}}[
-        (sheet.name, sheet.kind, copy(sheet.display_order))
-        for sheet in ordered_sheets(session)
+    sheets = Any[
+        Dict(
+            "name" => sheet["name"],
+            "kind" => sheet["kind"],
+            "display_order" => sheet["display_order"],
+        )
+        for sheet in payload["sheets"]
     ]
-    return SessionFingerprint(
+    return PayloadFingerprint(
         cells,
-        copy(session.project.sheet_order),
-        copy(session.project.includes),
-        copy(session.project.imports),
+        String[string(name) for name in payload["sheet_order"]],
+        String[string(name) for name in payload["include_order"]],
+        String[string(line) for line in payload["imports"]],
         sheets,
-        Set(cell.id for cell in ordered_cells(session)),
     )
 end
 
@@ -71,8 +71,8 @@ Report whether a revision changed the cell set, the sheet set or order, or the
 module imports. A structural change makes the client reconcile the full
 session.
 """
-function is_structural_change(before::SessionFingerprint, after::SessionFingerprint)
-    return before.cell_ids != after.cell_ids ||
+function is_structural_change(before::PayloadFingerprint, after::PayloadFingerprint)
+    return keys(before.cells) != keys(after.cells) ||
         before.sheet_order != after.sheet_order ||
         before.includes != after.includes ||
         before.imports != after.imports ||
@@ -86,16 +86,13 @@ Name the frame for one revision. `structural` carries the full session,
 `value` carries cells whose code, output, or status changed, and `status`
 carries cells whose output is unchanged.
 """
-function revision_kind(before::SessionFingerprint, after::SessionFingerprint)
+function revision_kind(before::PayloadFingerprint, after::PayloadFingerprint)
     is_structural_change(before, after) && return "structural"
 
     for (id, current) in after.cells
         previous = get(before.cells, id, nothing)
         previous === nothing && return "value"
         previous == current && continue
-
-        # Folding and a blocked status need a repaint of the cell chrome, not
-        # of its output. Every other field change can change what a cell shows.
         changed = previous.runtime != current.runtime ||
             previous.output != current.output ||
             previous.logs != current.logs ||
@@ -123,63 +120,38 @@ struct SessionFrame
     session::Dict{String,Any}
 end
 
-function changed_cell_ids(before::SessionFingerprint, after::SessionFingerprint)
-    return Set{UUID}(
+function changed_cell_ids(before::PayloadFingerprint, after::PayloadFingerprint)
+    return Set{String}(
         id for (id, current) in after.cells
         if get(before.cells, id, nothing) != current
     )
 end
 
-function session_sheets_payload(session::Session)
-    return [
-        Dict(
-            "name" => sheet.name,
-            "kind" => string(sheet.kind),
-            "display_order" => [string(cell_id) for cell_id in sheet.display_order],
-            "status" => sheet_status(session, sheet),
-        )
-        for sheet in ordered_sheets(session)
-    ]
-end
-
-function session_stats_payload(session::Session)
-    return Dict(
-        "cells_analyzed" => session.stats.cells_analyzed,
-        "cells_evaluated" => session.stats.cells_evaluated,
-        "topology_time" => session.stats.topology_time,
-        "evaluation_time" => session.stats.evaluation_time,
-    )
-end
-
-function session_patch_payload_unlocked(
-    id::UUID,
-    running::RunningSession,
-    before::SessionFingerprint,
-    after::SessionFingerprint,
-    kind::String,
+function session_patch_payload(id::UUID, running, after_payload::AbstractDict,
+    before::PayloadFingerprint, after::PayloadFingerprint, kind::String,
 )
-    session = running.session
     changed = changed_cell_ids(before, after)
     cells = Dict{String,Any}()
-    for cell in ordered_cells(session)
-        cell.id in changed || continue
-        payload = cell_state_payload(session, cell; include_output=kind != "status")
-        payload["source_hash"] = source_hash(cell.code)
-        cells[string(cell.id)] = payload
+    for (cell_id, payload) in after_payload["cells"]
+        cell_id in changed || continue
+        entry = Dict{String,Any}(payload)
+        entry["source_hash"] = source_hash(entry["code"])
+        kind == "status" && delete!(entry, "output")
+        cells[cell_id] = entry
     end
 
     return Dict{String,Any}(
         "id" => string(id),
-        "name" => session.project.name,
-        "root" => session.root,
-        "status" => string(project_status(session)),
+        "name" => after_payload["name"],
+        "root" => after_payload["root"],
+        "status" => after_payload["status"],
         "opened_at" => running.opened_at,
         "last_saved" => running.last_saved,
         "version" => running.version,
-        "sheets" => session_sheets_payload(session),
+        "sheets" => after_payload["sheets"],
         "cells" => cells,
-        "catalog" => catalog_state_payload(session),
-        "stats" => session_stats_payload(session),
+        "catalog" => after_payload["catalog"],
+        "stats" => after_payload["stats"],
     )
 end
 
@@ -187,20 +159,25 @@ end
     begin_revision!(id, running, before, after)
 
 Build the frame for one revision and advance the session counters. It must run
-under the session lock.
+under the session lock. `after` is the new payload; the server stamps its own
+fields on it before the frame is built.
 """
-function begin_revision!(
-    id::UUID,
-    running::RunningSession,
-    before::SessionFingerprint,
-    after::SessionFingerprint,
-)
-    kind = revision_kind(before, after)
+function begin_revision!(id::UUID, running, before::AbstractDict, after::AbstractDict)
+    before_print = payload_fingerprint(before)
+    after_print = payload_fingerprint(after)
+    kind = revision_kind(before_print, after_print)
     kind == "structural" && (running.version += 1)
     running.seq += 1
+
+    after["version"] = running.version
+    after["last_saved"] = running.last_saved
+    after["opened_at"] = running.opened_at
+    after["layout"] = running.layout
+    after["layout_version"] = running.layout_version
+    running.payload = after
+
     payload = kind == "structural" ?
-        session_state_payload_unlocked(id, running) :
-        session_patch_payload_unlocked(id, running, before, after, kind)
+        after : session_patch_payload(id, running, after, before_print, after_print, kind)
     return SessionFrame(kind, running.seq, running.version, payload)
 end
 
@@ -210,14 +187,14 @@ end
 The structural frame a client receives when it subscribes or reconnects. It
 does not advance the counters because it reports state, not a new revision.
 """
-function current_session_frame(id::UUID, running::RunningSession)
+function current_session_frame(id::UUID, running)
     return lock(running.lock) do
         current_session_frame_unlocked(id, running)
     end
 end
 
-current_session_frame_unlocked(id::UUID, running::RunningSession) = SessionFrame(
-    "structural", running.seq, running.version, session_state_payload_unlocked(id, running),
+current_session_frame_unlocked(id::UUID, running) = SessionFrame(
+    "structural", running.seq, running.version, running.payload,
 )
 
 function session_reply(

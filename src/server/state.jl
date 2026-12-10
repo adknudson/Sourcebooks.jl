@@ -1,34 +1,40 @@
 """
     RunningSession
 
-A live `Session`, when the launcher opened it, when it last saved, and a lock
-that serializes edits and snapshots for this session. `layout` caches the
-opaque browser layout string, and `layout_version` lets clients ignore an older
-snapshot after a newer layout message. `version` advances when the structure of
-the session changes, and `seq` advances with every revision frame. The package
-job fields hold the newest terminal lines, the job state, its label, the child
-process, and a job number that marks a reader as current.
+One live project. The server never evaluates code: it keeps the newest session
+payload that the project worker built, the layout, the revision counters, and
+the worker handle. `lock` guards those fields. The package job fields hold the
+newest terminal lines and the child process.
 """
 mutable struct RunningSession
-    const session::Session
+    const root::String
+    const name::String
     const opened_at::String
     last_saved::String
-    has_unsaved_changes::Bool
-    layout::Union{Nothing,String}
-    layout_version::Int
     version::Int
     seq::Int
+    layout::Union{Nothing,String}
+    layout_version::Int
+    payload::Dict{String,Any}
+    worker::Any
+    crashed::Union{Nothing,String}
+    save_error::Union{Nothing,String}
     const lock::ReentrantLock
     pkg_lines::Vector{String}
     pkg_status::Symbol
     pkg_label::String
     pkg_process::Union{Nothing,Base.Process}
     pkg_job::Int
+    pkg_restart::Bool
 end
 
-RunningSession(session::Session, opened_at::String, layout::Union{Nothing,String}=nothing) =
-    RunningSession(session, opened_at, opened_at, false, layout, 0, 0, 0, ReentrantLock(),
-        String[], :idle, "", nothing, 0)
+function RunningSession(root::AbstractString, name::AbstractString, opened_at::AbstractString,
+    payload::Dict{String,Any}, layout::Union{Nothing,String},
+)
+    return RunningSession(String(root), String(name), String(opened_at), String(opened_at),
+        0, 0, layout, 0, payload, nothing, nothing, nothing, ReentrantLock(),
+        String[], :idle, "", nothing, 0, false)
+end
 
 """
     ClientConnection
@@ -180,6 +186,12 @@ function stop_server!(state::ServerState)
     end
     for running in sessions
         stop_package_job!(running)
+        worker = lock(running.lock) do
+            worker = running.worker
+            running.worker = nothing
+            return worker
+        end
+        worker === nothing || stop_project_worker(worker)
     end
     return state
 end
@@ -313,16 +325,16 @@ end
 
 function session_payload(id::UUID, running::RunningSession)
     return lock(running.lock) do
-        session = running.session
+        payload = running.payload
         return Dict(
             "id" => string(id),
-            "name" => session.project.name,
-            "root" => session.root,
-            "status" => string(project_status(session)),
+            "name" => payload["name"],
+            "root" => payload["root"],
+            "status" => payload["status"],
             "opened_at" => running.opened_at,
             "last_saved" => running.last_saved,
-            "cells" => length(session.cells),
-            "sheets" => length(session.sheets),
+            "cells" => length(payload["cells"]),
+            "sheets" => length(payload["sheets"]),
         )
     end
 end
@@ -356,14 +368,30 @@ function home_payload(state::ServerState)
     )
 end
 
-function register_session!(state::ServerState, session::Session)
+function register_session!(state::ServerState, root::AbstractString)
     id = uuid4()
-    running = RunningSession(session, timestamp(), read_layout(state.config_path, session.root))
+    opened = timestamp()
+    worker = start_project_worker()
+    snapshot = try
+        call_worker_open(worker, id, root, opened)
+    catch
+        stop_project_worker(worker)
+        rethrow()
+    end
+    layout = read_layout(state.config_path, root)
+    payload = Dict{String,Any}(snapshot)
+    payload["opened_at"] = opened
+    payload["last_saved"] = opened
+    payload["version"] = 0
+    payload["layout"] = layout
+    payload["layout_version"] = 0
+    running = RunningSession(root, payload["name"], opened, payload, layout)
+    running.worker = worker
     lock(state.lock) do
         state.sessions[id] = running
     end
-    record_recent!(session.root;
-        name=session.project.name,
+    record_recent!(root;
+        name=running.name,
         config_path=state.config_path,
         limit=state.options.recent_limit,
     )
@@ -383,22 +411,21 @@ function open_session!(state::ServerState, root::AbstractString)
     result = lock(state.load_lock) do
         existing = lock(state.lock) do
             for (id, running) in state.sessions
-                same_path(running.session.root, path) && return (id, running)
+                same_path(running.root, path) && return (id, running)
             end
             return nothing
         end
         if existing !== nothing
             id, running = existing
-            record_recent!(running.session.root;
-                name=running.session.project.name,
+            record_recent!(running.root;
+                name=running.name,
                 config_path=state.config_path,
                 limit=state.options.recent_limit,
             )
             return id, running
         end
 
-        session = open_project(path)
-        return register_session!(state, session)
+        return register_session!(state, path)
     end
     broadcast_home!(state)
     return result
@@ -455,8 +482,10 @@ function create_session!(state::ServerState;
                 "The project folder $(repr(clean_folder)) is not empty.",
             ))
         end
-        session = new_project(path; name=module_name)
-        return register_session!(state, session)
+        # Creating the package is file work. The worker opens the result, so
+        # the first evaluation already uses the workbook environment.
+        new_project(path; name=module_name)
+        return register_session!(state, path)
     end
     broadcast_home!(state)
     return result
@@ -471,7 +500,15 @@ function close_session!(state::ServerState, id::UUID)
     running = lock(state.lock) do
         get(state.sessions, id, nothing)
     end
-    running === nothing || stop_package_job!(running)
+    if running !== nothing
+        stop_package_job!(running)
+        worker = lock(running.lock) do
+            worker = running.worker
+            running.worker = nothing
+            return worker
+        end
+        worker === nothing || stop_project_worker(worker)
+    end
     removed = lock(state.lock) do
         haskey(state.sessions, id) || return false
         delete!(state.sessions, id)
