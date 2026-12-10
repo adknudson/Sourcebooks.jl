@@ -1,19 +1,14 @@
 """
     WorkerSession
 
-The state a project worker keeps: the live engine session, the payload
-metadata that the server owns on its side, and a lock that serializes worker
-requests. The server stamps its own layout and timestamps onto every payload.
+The live engine session and its ID. `rendered_outputs` caches each cell's last
+rendered output by run counter, and `lock` serializes engine calls.
 """
-mutable struct WorkerSession
-    const session::Session
-    const id::UUID
-    opened_at::String
-    last_saved::String
-    layout::Union{Nothing,String}
-    layout_version::Int
-    version::Int
-    const lock::ReentrantLock
+struct WorkerSession
+    session::Session
+    id::UUID
+    rendered_outputs::Dict{UUID,Tuple{Int,Any}}
+    lock::ReentrantLock
 end
 
 const WORKER_STATE = Ref{Union{Nothing,WorkerSession}}(nothing)
@@ -55,23 +50,22 @@ function worker_set_project(root::AbstractString)
     return nothing
 end
 
-function worker_snapshot_unlocked(running::WorkerSession)
-    return session_state_payload_unlocked(running.id, running)
-end
-
 """
-    worker_open(id, root, opened_at)
+    worker_open(id, root)
 
 Open a workbook project in this worker and return its session payload.
 """
-function worker_open(id::AbstractString, root::AbstractString, opened_at::AbstractString)
-    worker_set_project(root)
-    session = open_project(root)
-    running = WorkerSession(session, UUID(id), String(opened_at), String(opened_at),
-        nothing, 0, 0, ReentrantLock())
-    WORKER_STATE[] = running
-    return lock(running.lock) do
-        worker_snapshot_unlocked(running)
+function worker_open(id::AbstractString, root::AbstractString)
+    try
+        worker_set_project(root)
+        session = open_project(root)
+        WORKER_STATE[] = WorkerSession(session, UUID(id), Dict{UUID,Tuple{Int,Any}}(), ReentrantLock())
+        return Dict("ok" => true, "snapshot" => worker_snapshot())
+    catch err
+        err isa InterruptException && rethrow()
+        result = worker_error_result(err)
+        result === nothing && rethrow()
+        return result
     end
 end
 
@@ -84,7 +78,7 @@ function worker_snapshot()
     running = WORKER_STATE[]
     running === nothing && throw(ArgumentError("No project is open in this worker."))
     return lock(running.lock) do
-        worker_snapshot_unlocked(running)
+        session_state_payload(running.id, running.session; rendered_outputs=running.rendered_outputs)
     end
 end
 
@@ -135,22 +129,28 @@ function worker_apply(kind::AbstractString, data::AbstractDict)
         extra = try
             session_action!(running.session, kind, data)
         catch err
-            err isa InterruptException && rethrow()
+            if err isa InterruptException
+                # The engine can commit the new cell text before it reports the interrupt.
+                message = "Evaluation was interrupted. The project was not saved."
+                return Dict("ok" => false, "error" => Dict("kind" => "interrupted", "message" => message),
+                    "snapshot" => worker_snapshot(), "save_error" => message)
+            end
             result = worker_error_result(err)
             result === nothing && rethrow()
             return result
         end
         save_error = nothing
-        try
-            save_project(running.session)
-            running.last_saved = timestamp()
-        catch err
-            err isa InterruptException && rethrow()
-            save_error = sprint(showerror, err)
+        if kind != "restart_project"
+            try
+                save_project(running.session)
+            catch err
+                err isa InterruptException && rethrow()
+                save_error = sprint(showerror, err)
+            end
         end
         return Dict{String,Any}(
             "ok" => true,
-            "snapshot" => worker_snapshot_unlocked(running),
+            "snapshot" => worker_snapshot(),
             "extra" => extra,
             "save_error" => save_error,
         )
@@ -179,22 +179,6 @@ function worker_read(kind::AbstractString, data::AbstractDict)
             result === nothing && rethrow()
             return result
         end
-    end
-end
-
-"""
-    worker_restart()
-
-Replace the workspace, rerun every runnable cell, save the project, and return
-the new payload.
-"""
-function worker_restart()
-    running = WORKER_STATE[]
-    running === nothing && throw(ArgumentError("No project is open in this worker."))
-    return lock(running.lock) do
-        # A restart reruns cells but does not change the saved files.
-        restart!(running.session)
-        return worker_snapshot_unlocked(running)
     end
 end
 

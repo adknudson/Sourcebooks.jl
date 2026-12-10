@@ -120,7 +120,26 @@ function visible_cell_output(session::Session, cell::Cell)
     return get(session.outputs, cell.id, nothing)
 end
 
-function cell_state_payload(session::Session, cell::Cell; include_output::Bool=true)
+function rendered_cell_output(session::Session, cell::Cell,
+    rendered_outputs::Union{Nothing,Dict{UUID,Tuple{Int,Any}}}=nothing,
+)
+    value = visible_cell_output(session, cell)
+    value === nothing && return nothing
+    rendered_outputs === nothing && return render_cell_output(value)
+
+    run_id = get(session.output_runs, cell.id, 0)
+    cached = get(rendered_outputs, cell.id, nothing)
+    cached !== nothing && cached[1] == run_id && return cached[2]
+
+    rendered = render_cell_output(value)
+    rendered_outputs[cell.id] = (run_id, rendered)
+    return rendered
+end
+
+function cell_state_payload(session::Session, cell::Cell;
+    include_output::Bool=true,
+    rendered_outputs::Union{Nothing,Dict{UUID,Tuple{Int,Any}}}=nothing,
+)
     inspected = inspect(session, cell.id)
     runtime_ns = haskey(session.runtimes, cell.id) ? round(Int64, session.runtimes[cell.id] * 1e9) : nothing
 
@@ -147,7 +166,7 @@ function cell_state_payload(session::Session, cell::Cell; include_output::Bool=t
         "error" => cell_error_payload(session, cell, inspected.status),
     )
     if include_output
-        payload["output"] = render_cell_output(visible_cell_output(session, cell))
+        payload["output"] = rendered_cell_output(session, cell, rendered_outputs)
     end
     return payload
 end
@@ -195,29 +214,29 @@ function session_stats_payload(session::Session)
     )
 end
 
-function session_state_payload_unlocked(id::UUID, running)
-    session = running.session
+function session_state_payload(id::UUID, session::Session;
+    rendered_outputs::Union{Nothing,Dict{UUID,Tuple{Int,Any}}}=nothing,
+)
     import_error = if session.import_error === nothing
         nothing
     else
         truncate_text(Base.invokelatest(sprint, showerror, session.import_error))
     end
     cells = Dict{String,Any}(
-        string(cell.id) => cell_state_payload(session, cell)
+        string(cell.id) => cell_state_payload(session, cell; rendered_outputs=rendered_outputs)
         for cell in ordered_cells(session)
     )
+    if rendered_outputs !== nothing
+        # The worker removes cached renders for deleted cells to bound memory.
+        filter!(pair -> haskey(session.cells, pair.first), rendered_outputs)
+    end
     return Dict(
         "id" => string(id),
         "name" => session.project.name,
         "root" => session.root,
         "status" => string(project_status(session)),
-        "opened_at" => running.opened_at,
-        "last_saved" => running.last_saved,
-        "version" => running.version,
         "imports" => copy(session.project.imports),
         "import_error" => import_error,
-        "layout" => running.layout,
-        "layout_version" => running.layout_version,
         "sheet_order" => copy(session.project.sheet_order),
         "include_order" => copy(session.project.includes),
         "sheets" => session_sheets_payload(session),
@@ -232,18 +251,9 @@ end
 
 Build a full serializable snapshot of one live session for the editor UI.
 """
-function session_state_payload(id::UUID, running)
-    return lock(running.lock) do
-        return session_state_payload_unlocked(id, running)
-    end
-end
-
-# A server-side session already holds the payload the worker built. The worker
-# session builds it from its live engine state.
 session_state_payload(id::UUID, running::RunningSession) = lock(running.lock) do
     running.payload
 end
-session_state_payload_unlocked(id::UUID, running::RunningSession) = running.payload
 
 function parse_uuid_value(raw, label::AbstractString)
     raw isa AbstractString || throw(ArgumentError("Invalid $label."))
@@ -618,52 +628,37 @@ end
 function worker_mutate!(state::ServerState, session_id::UUID, running::RunningSession,
     kind::AbstractString, data::AbstractDict; sender_id::Union{Nothing,UUID}=nothing,
 )
-    frame = nothing
-    extra = Dict{String,Any}()
-    save_error = nothing
-    try
+    started = time_ns()
+    frame, extra, error = lock(running.worker_lock) do
+        waited = (time_ns() - started) / 1e9
+        if kind == "restart_project" && !worker_alive(current_worker(running))
+            return restart_worker!(running, session_id), Dict{String,Any}(), nothing
+        end
+        result = project_worker_call(running) do worker
+            call_worker_apply(worker, kind, data)
+        end
+        error = result["ok"] ? nothing : WorkerActionError(result["error"])
+        haskey(result, "snapshot") || throw(error)
+        save_error = result["save_error"]
         frame = lock(running.lock) do
-            before = running.payload
-            worker = running.worker
-            worker === nothing && throw(WorkerLostError(
-                "The project worker is not running. Restart the project.",
-            ))
-            result = try
-                call_worker_apply(worker, kind, data)
-            catch err
-                err isa InterruptException && rethrow()
-                throw(worker_call_error(err))
+            running.closed && throw(ArgumentError("The project is closed."))
+            if kind != "restart_project" || save_error !== nothing
+                running.save_error = save_error
+                save_error === nothing && (running.last_saved = timestamp())
             end
-            if get(result, "ok", false) !== true
-                throw(WorkerActionError(dict_field(result, "error")))
-            end
-            extra = dict_field(result, "extra")
-            save_error = get(result, "save_error", nothing)
-            running.save_error = save_error
-            save_error === nothing && kind != "restart_project" &&
-                (running.last_saved = timestamp())
-            snapshot = dict_field(result, "snapshot")
-            return begin_revision!(session_id, running, before, snapshot)
+            return begin_revision!(session_id, running, running.payload, result["snapshot"])
         end
-    catch err
-        err isa WorkerLostError && mark_worker_lost!(running, err)
-        rethrow()
-    finally
-        if frame !== nothing
-            broadcast_session!(state, session_id, frame; exclude_client=sender_id)
-            broadcast_home!(state)
+        extra = get(result, "extra", Dict{String,Any}())
+        if kind == "restart_project" && waited >= RESTART_WAIT_REPORT_SECONDS
+            extra["wait_seconds"] = round(waited; digits=2)
         end
+        error === nothing && save_error !== nothing && (error = SaveFailedError(save_error))
+        return frame, extra, error
     end
-    if save_error !== nothing
-        throw(SaveFailedError(save_error))
-    end
+    broadcast_session!(state, session_id, frame; exclude_client=sender_id)
+    broadcast_home!(state)
+    error === nothing || throw(error)
     return frame, extra
-end
-
-function dict_field(value::AbstractDict, key::AbstractString)
-    payload = get(value, key, nothing)
-    payload isa AbstractDict || return Dict{String,Any}()
-    return Dict{String,Any}(payload)
 end
 
 function execute_editor_action(state::ServerState, client::ClientConnection, kind::String, data::AbstractDict, request_id)
@@ -689,17 +684,7 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
     elseif kind in SESSION_WRITE_ACTIONS
         running = get_running_session(state, session_id)
         running === nothing && throw(KeyError(session_id))
-        if kind == "restart_project" && !worker_alive(running.worker)
-            frame = recover_worker!(state, session_id, running; sender_id=client.id)
-            return session_reply("ack", frame; request_id=request_id)
-        end
-        wait_started = time_ns()
         frame, extra = worker_mutate!(state, session_id, running, kind, data; sender_id=client.id)
-        if kind == "restart_project"
-            wait_seconds = (time_ns() - wait_started) / 1e9
-            wait_seconds >= RESTART_WAIT_REPORT_SECONDS &&
-                (extra["wait_seconds"] = round(wait_seconds; digits=2))
-        end
         return session_reply("ack", frame; request_id=request_id,
             extra=isempty(extra) ? nothing : extra)
     elseif kind == "complete_symbols"
@@ -782,8 +767,7 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
             running.layout = body
             running.layout_version += 1
             version = running.layout_version
-            running.payload["layout"] = body
-            running.payload["layout_version"] = version
+            running.payload = merge(running.payload, Dict("layout" => body, "layout_version" => version))
             try
                 write_layout(state.config_path, running.root, body)
             catch err

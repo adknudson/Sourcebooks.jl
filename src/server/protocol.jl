@@ -158,9 +158,9 @@ end
 """
     begin_revision!(id, running, before, after)
 
-Build the frame for one revision and advance the session counters. It must run
-under the session lock. `after` is the new payload; the server stamps its own
-fields on it before the frame is built.
+Build the frame for one revision and advance the session counters. Call this
+function under the session lock. The server stamps its own fields on `after`
+before it builds the frame.
 """
 function begin_revision!(id::UUID, running, before::AbstractDict, after::AbstractDict)
     before_print = payload_fingerprint(before)
@@ -169,16 +169,20 @@ function begin_revision!(id::UUID, running, before::AbstractDict, after::Abstrac
     kind == "structural" && (running.version += 1)
     running.seq += 1
 
-    after["version"] = running.version
-    after["last_saved"] = running.last_saved
-    after["opened_at"] = running.opened_at
-    after["layout"] = running.layout
-    after["layout_version"] = running.layout_version
-    running.payload = after
+    install_payload!(running, after)
 
     payload = kind == "structural" ?
         after : session_patch_payload(id, running, after, before_print, after_print, kind)
     return SessionFrame(kind, running.seq, running.version, payload)
+end
+
+function install_payload!(running::RunningSession, payload::Dict{String,Any})
+    payload["version"] = running.version
+    payload["last_saved"] = running.last_saved
+    payload["opened_at"] = running.opened_at
+    payload["layout"] = running.layout
+    payload["layout_version"] = running.layout_version
+    running.payload = payload
 end
 
 """
