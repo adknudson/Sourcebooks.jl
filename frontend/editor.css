@@ -2313,6 +2313,73 @@ button.sb-explorer-target > .sb-trace-tag {
   margin: 0;
 }
 
+.sb-docs-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.7rem;
+}
+
+.sb-docs-search {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.sb-docs-search input {
+  flex: 1;
+  min-width: 0;
+}
+
+.sb-docs-result {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 0;
+}
+
+.sb-docs-title code {
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.sb-docs-body {
+  max-height: none;
+  font-size: 0.88rem;
+}
+
+.sb-docs-body pre {
+  overflow-x: auto;
+}
+
+.sb-docs-body kbd {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 0.2rem;
+  font-family: var(--mono);
+  font-size: 0.8em;
+}
+
+.sb-docs-stale {
+  opacity: 0.6;
+}
+
+.sb-docs-error {
+  color: var(--error);
+  margin: 0;
+}
+
+.sb-docs-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.sb-docs-suggestions p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .sb-tool-drawer .sb-tool-body {
   overflow-y: auto;
 }

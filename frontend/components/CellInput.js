@@ -38,6 +38,7 @@ import {
   tags,
 } from "../imports/CodemirrorPlutoSetup.js";
 import { juliaCompletionSource } from "../common/JuliaCompletion.js";
+import { nameAtCursor } from "../common/JuliaNames.js";
 import { isDarkTheme, subscribeTheme } from "../theme.js";
 
 const html = htm.bind(h);
@@ -98,6 +99,8 @@ const plutoJuliaHighlight = HighlightStyle.define(
  *   onFocusNeighbor: (delta: number, atEnd?: boolean) => void,
  *   onMoveCell: (delta: number) => void,
  *   onFold: (folded: boolean) => void,
+ *   onCursorQuery: (query: string | null) => void,
+ *   onDocsKey: (query: string) => void,
  * }} props
  */
 export function CellInput({
@@ -116,6 +119,8 @@ export function CellInput({
   onFocusNeighbor,
   onMoveCell,
   onFold,
+  onCursorQuery = () => {},
+  onDocsKey = () => {},
 }) {
   const hostRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const viewRef = useRef(/** @type {EditorView | null} */ (null));
@@ -133,6 +138,8 @@ export function CellInput({
     onFocusNeighbor,
     onMoveCell,
     onFold,
+    onCursorQuery,
+    onDocsKey,
   });
   callbacksRef.current = {
     onChange,
@@ -144,6 +151,8 @@ export function CellInput({
     onFocusNeighbor,
     onMoveCell,
     onFold,
+    onCursorQuery,
+    onDocsKey,
   };
 
   useLayoutEffect(() => {
@@ -193,6 +202,18 @@ export function CellInput({
       return false;
     };
 
+    const queryAtCursor = (/** @type {EditorView} */ cm) => {
+      const head = cm.state.selection.main.head;
+      return nameAtCursor(cm.state.doc.toString(), head);
+    };
+
+    const keyMapDocs = (/** @type {EditorView} */ cm) => {
+      const query = queryAtCursor(cm);
+      if (!query) return false;
+      callbacksRef.current.onDocsKey(query);
+      return true;
+    };
+
     const keyMapMoveLineOrCell = (/** @type {EditorView} */ cm, direction) => {
       if (cm.state.readOnly) return false;
       const sel = cm.state.selection.main;
@@ -209,6 +230,7 @@ export function CellInput({
       { key: "Mod-Enter", run: keyMapRunAndAdd },
       { key: "Ctrl-Enter", run: keyMapRunAndAdd },
       { key: "Ctrl-Space", run: autocomplete.startCompletion },
+      { key: "Mod-k", run: keyMapDocs },
       { key: "Tab", run: keyMapTab, shift: indentLess },
       { key: "Delete", run: (cm) => keyMapDeleteEmpty(cm, +1) },
       { key: "Backspace", run: (cm) => keyMapDeleteEmpty(cm, -1) },
@@ -265,6 +287,10 @@ export function CellInput({
       EditorView.updateListener.of((update) => {
         if (update.docChanged && !syncingRef.current) {
           callbacksRef.current.onChange(update.state.doc.toString());
+        }
+        if (update.selectionSet || update.docChanged) {
+          // The docs pane follows the cursor. The parent debounces the lookups.
+          callbacksRef.current.onCursorQuery(queryAtCursor(update.view));
         }
       }),
     ];
