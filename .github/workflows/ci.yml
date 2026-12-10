@@ -33,7 +33,7 @@ jobs:
           node-version: "22"
 
       - name: Test the frontend layout model
-        run: node --test frontend/test/layout.test.mjs frontend/test/editors.test.mjs frontend/test/completion.test.mjs
+        run: node --test frontend/test/*.test.mjs
 
       - name: Test the example project
         run: julia --startup-file=no --project=examples/reactive_project -e 'using Pkg; Pkg.test()'

@@ -482,6 +482,13 @@
   color: var(--notice);
 }
 
+.sb-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
 .sb-dismiss-btn {
   padding: 0.2rem 0.5rem;
   font-size: 0.8rem;

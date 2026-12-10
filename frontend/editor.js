@@ -2,6 +2,12 @@ import { h, render } from "preact";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { createSessionConnection } from "./common/Connection.js";
+import {
+  captureDeletedCell,
+  createUndoDeleteNotice,
+  undoDeletePayload,
+} from "./common/UndoDelete.js";
+import { mergeSession } from "./common/Session.js";
 import { dependencyGraph, dependencyMarks } from "./common/Dependencies.js";
 import { prettytime } from "./common/TimeFormat.js";
 import { summaryWidth } from "./common/Summary.js";
@@ -104,6 +110,8 @@ function EditorApp() {
   const [closed, setClosed] = useState(false);
   const [fatalError, setFatalError] = useState("");
   const [banner, setBanner] = useState(/** @type {{ kind: string, title?: string, message: string, cells?: string[] } | null} */ (null));
+  const [undoNotice, setUndoNotice] = useState(/** @type {{ cell: any, restoring: boolean, error: string } | null} */ (null));
+  const undoDelete = useMemo(() => createUndoDeleteNotice(setUndoNotice, (err) => formatActionError(err).message), []);
   const [importsSaving, setImportsSaving] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [focusCell, setFocusCell] = useState(/** @type {{ groupId: string, cellId: string } | null} */ (null));
@@ -178,21 +186,31 @@ function EditorApp() {
     });
   }, []);
 
-  const applySessionSnapshot = useCallback((nextSession) => {
-    sessionRef.current = nextSession;
-    setSession(nextSession);
+  const applySessionFrame = useCallback((nextSession, frame) => {
+    if (!nextSession) return;
+    const structural = frame?.kind === "structural" || !sessionRef.current;
+    const merged = structural
+      ? nextSession
+      : mergeSession(sessionRef.current, nextSession);
+
+    sessionRef.current = merged;
+    setSession(merged);
     setFatalError("");
     setClosed(false);
-    document.title = `${nextSession.name} — Sourcebooks`;
-    pruneDrafts(nextSession);
+    pruneDrafts(merged);
 
-    const storedVersion = nextSession.layout_version ?? 0;
+    // A value or status frame leaves the layout, title, and sheet order alone.
+    if (!structural) return;
+
+    document.title = `${merged.name} — Sourcebooks`;
+
+    const storedVersion = merged.layout_version ?? 0;
     let nextLayout = layoutRef.current;
     if (!layoutLoadedRef.current || storedVersion > layoutVersionRef.current) {
       layoutLoadedRef.current = true;
       layoutVersionRef.current = storedVersion;
-      const sheetNames = nextSession.sheet_order || [];
-      const parsed = parseLayout(nextSession.layout, sheetNames[0]);
+      const sheetNames = merged.sheet_order || [];
+      const parsed = parseLayout(merged.layout, sheetNames[0]);
       const editors = removeMissingSheets(parsed.layout.editors, sheetNames);
       nextLayout = { ...parsed.layout, editors };
       setLayoutWarning(parsed.warning);
@@ -221,7 +239,7 @@ function EditorApp() {
 
     const conn = createSessionConnection({
       sessionId: initialSessionId,
-      onSession: applySessionSnapshot,
+      onSession: applySessionFrame,
       onLayout: applyRemoteLayout,
       onSessionClosed: () => {
         setClosed(true);
@@ -240,9 +258,9 @@ function EditorApp() {
       conn.close();
       connectionRef.current = null;
     };
-  }, [applySessionSnapshot, applyRemoteLayout]);
+  }, [applySessionFrame, applyRemoteLayout]);
 
-  const sendAction = useCallback(async (type, payload = {}) => {
+  const sendAction = useCallback(async (type, payload = {}, { quiet = false } = {}) => {
     const conn = connectionRef.current;
     if (!conn) throw new Error("Not connected to the server.");
     setSaveState("saving");
@@ -253,7 +271,8 @@ function EditorApp() {
       return reply;
     } catch (err) {
       setSaveState("error");
-      setBanner(formatActionError(err));
+      // The undo notice shows its own failure text, so it asks for no banner.
+      if (!quiet) setBanner(formatActionError(err));
       throw err;
     }
   }, []);
@@ -596,8 +615,15 @@ function EditorApp() {
     [handleAddCell],
   );
 
+  useEffect(() => undoDelete.dispose, [undoDelete]);
+
   const handleDeleteCell = useCallback(
     async (cellId) => {
+      const deleted = captureDeletedCell(
+        sessionRef.current,
+        cellId,
+        localCodesRef.current,
+      );
       await sendAction("delete_cell", { cell_id: cellId });
       setLocalCodes((prev) => {
         if (!(cellId in prev)) return prev;
@@ -605,9 +631,16 @@ function EditorApp() {
         delete next[cellId];
         return next;
       });
+      if (deleted) undoDelete.show(deleted);
     },
-    [sendAction],
+    [sendAction, undoDelete],
   );
+
+  const handleUndoDelete = useCallback(async () => {
+    const cell = await undoDelete.restore((entry) =>
+      sendAction("add_cell", undoDeletePayload(entry), { quiet: true }));
+    if (cell) handleJumpToCell(cell.id);
+  }, [handleJumpToCell, sendAction, undoDelete]);
 
   const handleToggleFold = useCallback(
     async (cellId, folded) => {
@@ -1647,6 +1680,36 @@ function EditorApp() {
               >
                 ✕
               </button>
+            </div>
+          `
+        : null}
+
+      ${undoNotice
+        ? html`
+            <div class="sb-banner notice">
+              <div>
+                ${undoNotice.error
+                  ? html`<div><strong>Undo failed:</strong> ${undoNotice.error}</div>`
+                  : html`<div><strong>Cell deleted.</strong> Undo to restore it.</div>`}
+              </div>
+              <div class="sb-banner-actions">
+                <button
+                  type="button"
+                  class="secondary"
+                  disabled=${undoNotice.restoring}
+                  onClick=${handleUndoDelete}
+                >
+                  ${undoNotice.restoring ? "Restoring…" : "Undo delete"}
+                </button>
+                <button
+                  type="button"
+                  class="secondary sb-dismiss-btn"
+                  onClick=${undoDelete.dismiss}
+                  aria-label="Dismiss"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
           `
         : null}
