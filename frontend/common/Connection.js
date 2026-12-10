@@ -21,6 +21,7 @@ function uniqueRequestId() {
  *   onError: (error: any) => void,
  *   onConnectionChange: (connected: boolean) => void,
  *   onLayout?: (layout: string, version: number) => void,
+ *   onPackage?: (message: any) => void,
  *   onHello?: (message: any) => void,
  * }} options
  */
@@ -31,6 +32,7 @@ export function createSessionConnection({
   onError,
   onConnectionChange,
   onLayout,
+  onPackage,
   onHello,
 }) {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
@@ -115,6 +117,8 @@ export function createSessionConnection({
     } else if ((message.type === "layout" || message.type === "session_synced") &&
       typeof message.layout === "string") {
       onLayout?.(message.layout, message.layout_version ?? 0);
+    } else if (message.type === "pkg_output" || message.type === "pkg_done") {
+      onPackage?.(message);
     } else if (message.type === "session_closed") {
       onSessionClosed(message.session_id || sessionId);
     } else if (message.type === "error") {

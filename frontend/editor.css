@@ -2380,6 +2380,168 @@ button.sb-explorer-target > .sb-trace-tag {
   margin: 0;
 }
 
+.sb-process-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  padding: 0.5rem 0.6rem 0.6rem;
+  gap: 0.45rem;
+}
+
+.sb-process-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.sb-process-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.sb-process-status {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.sb-process-status.running {
+  color: var(--sb-warn);
+  border-color: color-mix(in srgb, var(--sb-warn) 45%, transparent);
+}
+
+.sb-process-status.ok {
+  color: var(--sb-ok);
+  border-color: color-mix(in srgb, var(--sb-ok) 45%, transparent);
+}
+
+.sb-process-status.error {
+  color: var(--sb-err);
+  border-color: color-mix(in srgb, var(--sb-err) 45%, transparent);
+}
+
+.sb-process-status.interrupted {
+  color: var(--muted);
+}
+
+.sb-pkg-terminal {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* A terminal keeps a dark surface in both themes, so Pkg's ANSI palette
+     stays readable. */
+  background: #161922;
+  color: #d8dee9;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.45rem 0.55rem;
+}
+
+.sb-pkg-pre {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: inherit;
+}
+
+.sb-pkg-empty {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.sb-spin {
+  display: inline-block;
+  animation: sb-spin 1s steps(4, end) infinite;
+}
+
+@keyframes sb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.sb-pkg-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 45%);
+}
+
+.sb-pkg-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(960px, 92vw);
+  height: min(640px, 84vh);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 24px 60px rgb(0 0 0 / 35%);
+}
+
+.sb-pkg-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.8rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.sb-pkg-dialog-header h2 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.sb-package-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  border-top: 1px solid var(--line);
+  padding-top: 0.7rem;
+}
+
+.sb-package-actions h3 {
+  margin: 0;
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.sb-package-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.sb-package-add {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.sb-package-add input {
+  flex: 1;
+  min-width: 0;
+}
+
 .sb-tool-drawer .sb-tool-body {
   overflow-y: auto;
 }

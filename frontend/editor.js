@@ -58,6 +58,7 @@ import { Cell } from "./components/Cell.js";
 import { DiagnosticLinks } from "./components/DiagnosticLinks.js";
 import { DocsPanel } from "./components/DocsPanel.js";
 import { ImportsPanel } from "./components/ImportsPanel.js";
+import { ProcessPanel } from "./components/ProcessPanel.js";
 import { ProjectTree } from "./components/ProjectTree.js";
 import { TextViewer } from "./components/TextViewer.js";
 import { VariableExplorer } from "./components/VariableExplorer.js";
@@ -76,6 +77,8 @@ if (initialParams.has("token")) {
 }
 
 const initialSessionId = initialParams.get("id") || "";
+
+const MAX_PKG_LINES = 2000;
 
 function fileViewKey(groupId, path) {
   return JSON.stringify([groupId, path]);
@@ -160,6 +163,12 @@ function EditorApp() {
   const docsTimerRef = useRef(/** @type {number | null} */ (null));
   const docsCursorRef = useRef("");
   const [docsState, setDocsState] = useState(/** @type {any} */ (null));
+  const pkgBufferRef = useRef(/** @type {string[]} */ ([]));
+  const pkgFlushRef = useRef(0);
+  const [pkg, setPkg] = useState(/** @type {{ label: string, status: string, lines: string[] }} */ (
+    { label: "", status: "idle", lines: [] }
+  ));
+  const [pkgExpanded, setPkgExpanded] = useState(false);
   const layoutRef = useRef(layout);
   const layoutVersionRef = useRef(-1);
   const layoutLoadedRef = useRef(false);
@@ -236,6 +245,41 @@ function EditorApp() {
     setLayoutWarning(parsed.warning);
   }, [applyLayout]);
 
+  // Package lines arrive one message at a time. Buffer them to one frame, so a
+  // fast install does not re-render the terminal per line.
+  const flushPackageLines = useCallback(() => {
+    pkgFlushRef.current = 0;
+    const pending = pkgBufferRef.current;
+    if (pending.length === 0) return;
+    pkgBufferRef.current = [];
+    setPkg((prev) => {
+      const lines = prev.lines.concat(pending);
+      if (lines.length > MAX_PKG_LINES) lines.splice(0, lines.length - MAX_PKG_LINES);
+      return { ...prev, status: "running", lines };
+    });
+  }, []);
+
+  const handlePackageMessage = useCallback((message) => {
+    if (!message) return;
+    if (message.type === "pkg_output") {
+      pkgBufferRef.current.push(message.line ?? "");
+      if (!pkgFlushRef.current) {
+        pkgFlushRef.current = requestAnimationFrame(flushPackageLines);
+      }
+    } else if (message.type === "pkg_done") {
+      flushPackageLines();
+      setPkg((prev) => ({
+        ...prev,
+        label: message.label || prev.label,
+        status: message.status || "ok",
+      }));
+    }
+  }, [flushPackageLines]);
+
+  useEffect(() => () => {
+    if (pkgFlushRef.current) cancelAnimationFrame(pkgFlushRef.current);
+  }, []);
+
   useEffect(() => {
     if (!initialSessionId) {
       setFatalError("Missing session id in the URL.");
@@ -246,6 +290,7 @@ function EditorApp() {
       sessionId: initialSessionId,
       onSession: applySessionFrame,
       onLayout: applyRemoteLayout,
+      onPackage: handlePackageMessage,
       onSessionClosed: () => {
         setClosed(true);
       },
@@ -263,7 +308,7 @@ function EditorApp() {
       conn.close();
       connectionRef.current = null;
     };
-  }, [applySessionFrame, applyRemoteLayout]);
+  }, [applySessionFrame, applyRemoteLayout, handlePackageMessage]);
 
   const sendAction = useCallback(async (type, payload = {}, { quiet = false } = {}) => {
     const conn = connectionRef.current;
@@ -396,6 +441,29 @@ function EditorApp() {
   }, [docsVisible, loadDocs]);
 
   useEffect(() => () => clearTimeout(docsTimerRef.current), []);
+
+  // Opening the Process tool reads the server buffer, which covers a reconnect
+  // that lost the streamed lines.
+  const processVisible = Boolean(findTool(layout, "process")?.slot?.visible);
+  useEffect(() => {
+    if (!processVisible) return;
+    let active = true;
+    request("get_pkg_state").then((reply) => {
+      if (!active) return;
+      setPkg((prev) => {
+        const incoming = reply.lines || [];
+        if (prev.status === "running" && incoming.length <= prev.lines.length) return prev;
+        return {
+          label: reply.label || "",
+          status: reply.status || "idle",
+          lines: incoming,
+        };
+      });
+    }).catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [processVisible, request]);
 
   const refreshProjectTree = useCallback(async () => {
     setTreeLoading(true);
@@ -910,6 +978,22 @@ function EditorApp() {
     loadDocs(text);
   }, [loadDocs, showToolById]);
 
+  const startPackage = useCallback((op, names = []) => {
+    pkgBufferRef.current = [];
+    setPkg({ label: op, status: "running", lines: [] });
+    showToolById("process");
+    request("package_operation", { op, names }).then((reply) => {
+      setPkg((prev) => ({ ...prev, label: reply.label || prev.label }));
+    }).catch((err) => {
+      setPkg((prev) => ({ ...prev, status: "error" }));
+      setBanner(formatActionError(err));
+    });
+  }, [request, showToolById]);
+
+  const cancelPackage = useCallback(() => {
+    request("cancel_pkg").catch((err) => setBanner(formatActionError(err)));
+  }, [request]);
+
   const setToolPlacement = useCallback((toolId, value) => {
     if (value === "hidden") {
       updateLayout((current) => hideTool(current, toolId));
@@ -1121,6 +1205,19 @@ function EditorApp() {
           saving=${importsSaving}
           onApply=${handleApplyImports}
           requestPackages=${() => request("list_packages")}
+          onPackage=${startPackage}
+          onShowProcess=${() => showToolById("process")}
+          packageStatus=${pkg.status}
+          packageLabel=${pkg.label}
+        />
+      `;
+    }
+    if (toolId === "process") {
+      return html`
+        <${ProcessPanel}
+          pkg=${pkg}
+          onCancel=${cancelPackage}
+          onExpand=${() => setPkgExpanded(true)}
         />
       `;
     }
@@ -1876,6 +1973,22 @@ function EditorApp() {
               class="sb-tool-drag-ghost"
               style=${`left: ${toolDrag.x}px; top: ${toolDrag.y}px;`}
             >${toolTitle(toolDrag.toolId)}</div>
+          `
+        : null}
+
+      ${pkgExpanded
+        ? html`
+            <div class="sb-pkg-overlay" onClick=${() => setPkgExpanded(false)}>
+              <section class="sb-pkg-dialog" role="dialog" aria-modal="true"
+                aria-label="Package output" onClick=${(event) => event.stopPropagation()}>
+                <header class="sb-pkg-dialog-header">
+                  <h2>Package output</h2>
+                  <button type="button" class="secondary" aria-label="Close package output"
+                    onClick=${() => setPkgExpanded(false)}>✕</button>
+                </header>
+                <${ProcessPanel} pkg=${pkg} onCancel=${cancelPackage} />
+              </section>
+            </div>
           `
         : null}
 

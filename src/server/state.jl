@@ -5,7 +5,9 @@ A live `Session`, when the launcher opened it, when it last saved, and a lock
 that serializes edits and snapshots for this session. `layout` caches the
 opaque browser layout string, and `layout_version` lets clients ignore an older
 snapshot after a newer layout message. `version` advances when the structure of
-the session changes, and `seq` advances with every revision frame.
+the session changes, and `seq` advances with every revision frame. The package
+job fields hold the newest terminal lines, the job state, its label, the child
+process, and a job number that marks a reader as current.
 """
 mutable struct RunningSession
     const session::Session
@@ -17,10 +19,16 @@ mutable struct RunningSession
     version::Int
     seq::Int
     const lock::ReentrantLock
+    pkg_lines::Vector{String}
+    pkg_status::Symbol
+    pkg_label::String
+    pkg_process::Union{Nothing,Base.Process}
+    pkg_job::Int
 end
 
 RunningSession(session::Session, opened_at::String, layout::Union{Nothing,String}=nothing) =
-    RunningSession(session, opened_at, opened_at, false, layout, 0, 0, 0, ReentrantLock())
+    RunningSession(session, opened_at, opened_at, false, layout, 0, 0, 0, ReentrantLock(),
+        String[], :idle, "", nothing, 0)
 
 """
     ClientConnection
@@ -165,8 +173,13 @@ function stop_server!(state::ServerState)
     server = state.http
     state.http = nothing
     server === nothing || HTTP.forceclose(server)
-    lock(state.lock) do
+    sessions = lock(state.lock) do
+        snapshot = collect(values(state.sessions))
         empty!(state.sessions)
+        return snapshot
+    end
+    for running in sessions
+        stop_package_job!(running)
     end
     return state
 end
@@ -455,6 +468,10 @@ end
 Forget one running session. Return `true` when the session existed.
 """
 function close_session!(state::ServerState, id::UUID)
+    running = lock(state.lock) do
+        get(state.sessions, id, nothing)
+    end
+    running === nothing || stop_package_job!(running)
     removed = lock(state.lock) do
         haskey(state.sessions, id) || return false
         delete!(state.sessions, id)
