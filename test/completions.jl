@@ -1,26 +1,31 @@
-using Test
-using Sourcebooks
-import REPL
+# Test items for the completions area. Run only this area with
+#   SOURCEBOOKS_TEST_TAGS=completions julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 
-const COMPLETIONS_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+@testsnippet CompletionsSetup begin
+    using Sourcebooks
+    import REPL
 
-function completion_workspace()
-    workspace = Module(:CompletionWorkspace)
-    Core.eval(workspace, quote
-        foo = 1
-        zeta = 2
-        bar(x) = x
-        struct Baz
-            q
-        end
-    end)
-    Core.eval(workspace, :(module Inner
-        value = 3
-    end))
-    return workspace
+    const COMPLETIONS_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+
+    function completion_workspace()
+        workspace = Module(:CompletionWorkspace)
+        Core.eval(workspace, quote
+            foo = 1
+            zeta = 2
+            bar(x) = x
+            struct Baz
+                q
+            end
+        end)
+        Core.eval(workspace, :(module Inner
+            value = 3
+        end))
+        return workspace
+    end
+
 end
 
-@testset "completion item mapping" begin
+@testitem "completions: completion item mapping" tags=[:completions, :fast] setup=[CompletionsSetup] begin
     workspace = completion_workspace()
     completions = REPL.REPLCompletions.Completion[
         REPL.REPLCompletions.ModuleCompletion(workspace, "foo"),
@@ -52,7 +57,7 @@ end
     @test property_item[1]["kind"] == "property"
 end
 
-@testset "completion filtering and sort order" begin
+@testitem "completions: completion filtering and sort order" tags=[:completions, :fast] setup=[CompletionsSetup] begin
     workspace = completion_workspace()
     completions = REPL.REPLCompletions.Completion[
         REPL.REPLCompletions.ModuleCompletion(workspace, "zeta"),
@@ -68,7 +73,7 @@ end
     @test !any(item -> item["label"] in ("include", "#hidden"), items)
 end
 
-@testset "workspace and field completions" begin
+@testitem "completions: workspace and field completions" tags=[:completions, :fast] setup=[CompletionsSetup] begin
     session = open_project(COMPLETIONS_EXAMPLE_ROOT)
     local_result = Sourcebooks.completions_payload("weig", 4, session.workspace, session.root)
     labels = [item["label"] for item in local_result["items"]]
@@ -94,7 +99,7 @@ end
     @test !any(item -> item["label"] == "include", hidden["items"])
 end
 
-@testset "path completions use the project root" begin
+@testitem "completions: path completions use the project root" tags=[:completions, :fast] setup=[CompletionsSetup] begin
     root = mktempdir()
     mkpath(joinpath(root, "data"))
     touch(joinpath(root, "data", "alpha.csv"))
@@ -111,7 +116,7 @@ end
         ["data/alpha.csv", "data/beta.csv"]
 end
 
-@testset "operator completions" begin
+@testitem "completions: operator completions" tags=[:completions, :fast] setup=[CompletionsSetup] begin
     session = open_project(COMPLETIONS_EXAMPLE_ROOT)
     operators = Sourcebooks.completions_payload("Base.", 5, session.workspace,
         session.root; operators=true)

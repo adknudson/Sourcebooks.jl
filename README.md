@@ -123,6 +123,16 @@ Run the package tests from the repository root:
 julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 ```
 
+The tests are `@testitem` blocks. Each block has an area tag such as `format`
+or `server`, and a speed tag, `fast` or `slow`. Run one area while you work:
+
+```sh
+SOURCEBOOKS_TEST_TAGS=format julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+```
+
+The Julia VS Code extension lists every item, and `juliati` from TestItemApp runs
+them in parallel.
+
 ## Design
 
 ### Why not a spreadsheet

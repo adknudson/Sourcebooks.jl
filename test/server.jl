@@ -1,56 +1,114 @@
-using Test
-using Base64
-using Dates
-using HTTP
-using TOML
-using UUIDs
-using Malt
-using Sourcebooks
-import Markdown
-import MsgPack
+# Test items for the server area. Run only this area with
+#   SOURCEBOOKS_TEST_TAGS=server julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 
-const SERVER_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
-const SERVER_FRONTEND_ROOT = joinpath(@__DIR__, "..", "frontend")
-const SERVER_TOKEN = "test-token-123"
+@testsnippet ServerSetup begin
+    using Base64
+    using Dates
+    using HTTP
+    using TOML
+    using UUIDs
+    using Malt
+    using Sourcebooks
+    import Markdown
+    import MsgPack
 
-function copy_server_example()
-    root = mktempdir()
-    for entry in readdir(SERVER_EXAMPLE_ROOT)
-        cp(joinpath(SERVER_EXAMPLE_ROOT, entry), joinpath(root, entry); force=true)
+    const SERVER_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+    const SERVER_FRONTEND_ROOT = joinpath(@__DIR__, "..", "frontend")
+    const SERVER_TOKEN = "test-token-123"
+
+    function copy_server_example()
+        root = mktempdir()
+        for entry in readdir(SERVER_EXAMPLE_ROOT)
+            cp(joinpath(SERVER_EXAMPLE_ROOT, entry), joinpath(root, entry); force=true)
+        end
+        return root
     end
-    return root
-end
 
-auth_headers(token::AbstractString=SERVER_TOKEN) = ["Authorization" => "Bearer $token"]
-cookie_headers(token::AbstractString=SERVER_TOKEN) = ["Cookie" => "sourcebooks_token=$token"]
-response_text(response) = String(response.body)
-response_msgpack(response) = Sourcebooks.unpack_msgpack(response.body)
+    auth_headers(token::AbstractString=SERVER_TOKEN) = ["Authorization" => "Bearer $token"]
+    cookie_headers(token::AbstractString=SERVER_TOKEN) = ["Cookie" => "sourcebooks_token=$token"]
+    response_text(response) = String(response.body)
+    response_msgpack(response) = Sourcebooks.unpack_msgpack(response.body)
 
-function server_get(url, token=SERVER_TOKEN; headers=auth_headers(token))
-    return HTTP.get(url; headers=headers, status_exception=false)
-end
+    function server_get(url, token=SERVER_TOKEN; headers=auth_headers(token))
+        return HTTP.get(url; headers=headers, status_exception=false)
+    end
 
-function server_post(url, token, payload=Dict{String,Any}())
-    headers = vcat(auth_headers(token), ["Content-Type" => "application/msgpack"])
-    return HTTP.request("POST", url;
-        headers=headers,
-        body=Sourcebooks.pack_msgpack(payload),
-        status_exception=false,
+    function server_post(url, token, payload=Dict{String,Any}())
+        headers = vcat(auth_headers(token), ["Content-Type" => "application/msgpack"])
+        return HTTP.request("POST", url;
+            headers=headers,
+            body=Sourcebooks.pack_msgpack(payload),
+            status_exception=false,
+        )
+    end
+
+    function start_test_server()
+        config = joinpath(mktempdir(), "config.toml")
+        state = Sourcebooks.start_server(;
+            options=Sourcebooks.SourcebooksOptions(host="127.0.0.1", port=0),
+            token=SERVER_TOKEN,
+            config_path=config,
+            frontend_dir=SERVER_FRONTEND_ROOT,
+        )
+        return state, config
+    end
+
+    struct ServerHTMLPreview end
+    Base.show(io::IO, ::MIME"text/html", ::ServerHTMLPreview) = print(io, "<strong>rich</strong>")
+    Base.show(io::IO, ::MIME"image/svg+xml", ::ServerHTMLPreview) = print(io, "<svg/>")
+
+    struct ServerImagePreview
+        bytes::Int
+    end
+    Base.show(io::IO, ::MIME"image/png", image::ServerImagePreview) = write(io, zeros(UInt8, image.bytes))
+
+    struct ServerMarkdownPreview end
+    Base.show(io::IO, ::MIME"text/markdown", ::ServerMarkdownPreview) = print(io, "**bold**")
+    Base.show(io::IO, ::MIME"text/html", ::ServerMarkdownPreview) = error("no HTML available")
+
+    struct ServerPlainPreview end
+    Base.show(io::IO, ::MIME"text/plain", ::ServerPlainPreview) = print(io, "x", repeat("α", 9_000))
+
+    struct ServerBrokenPreview end
+    Base.show(::IO, ::MIME"text/plain", ::ServerBrokenPreview) = error("Cannot format preview")
+
+    struct ServerCatalogPreview end
+    Base.show(io::IO, ::ServerCatalogPreview) = print(io, "first\nsecond\t", repeat("α", 1_000))
+
+    struct ServerSVGPreview end
+    Base.show(io::IO, ::MIME"image/svg+xml", ::ServerSVGPreview) = print(io, "<svg/>")
+    Base.show(io::IO, ::MIME"image/png", ::ServerSVGPreview) = write(io, zeros(UInt8, 3))
+
+    function ws_receive_until(ws, predicate; limit::Int=20)
+        for _ in 1:limit
+            message = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+            predicate(message) && return message
+        end
+        error("Did not receive matching WebSocket message within $limit frames.")
+    end
+
+    function server_apply!(state, session_id, kind, data=Dict{String,Any}())
+        running = Sourcebooks.get_running_session(state, UUID(session_id))
+        return Sourcebooks.worker_mutate!(state, UUID(session_id), running, kind,
+            Dict{String,Any}(data))
+    end
+
+    function ws_send_action(ws, type::AbstractString, payload::AbstractDict=Dict{String,Any}();
+        request_id::String=string(uuid4()),
+        session_id::Union{Nothing,AbstractString}=nothing,
     )
+        message = Dict{String,Any}("type" => String(type), "request_id" => request_id)
+        session_id === nothing || (message["session_id"] = String(session_id))
+        for (k, v) in payload
+            message[String(k)] = v
+        end
+        HTTP.WebSockets.send(ws, Sourcebooks.pack_msgpack(message))
+        return ws_receive_until(ws, msg -> get(msg, "request_id", nothing) == request_id)
+    end
+
 end
 
-function start_test_server()
-    config = joinpath(mktempdir(), "config.toml")
-    state = Sourcebooks.start_server(;
-        options=Sourcebooks.SourcebooksOptions(host="127.0.0.1", port=0),
-        token=SERVER_TOKEN,
-        config_path=config,
-        frontend_dir=SERVER_FRONTEND_ROOT,
-    )
-    return state, config
-end
-
-@testset "frontend asset path" begin
+@testitem "server: frontend asset path" tags=[:server, :slow] setup=[ServerSetup] begin
     frontend = Sourcebooks.default_frontend_dir()
     @test isdir(frontend)
     @test frontend == normpath(joinpath(pkgdir(Sourcebooks), "frontend"))
@@ -61,7 +119,7 @@ end
     @test isfile(joinpath(frontend, "components", "ThemePicker.js"))
 end
 
-@testset "asset content types" begin
+@testitem "server: asset content types" tags=[:server, :slow] setup=[ServerSetup] begin
     @test Sourcebooks.asset_content_type("app.js") == "text/javascript; charset=utf-8"
     @test Sourcebooks.asset_content_type("app.css") == "text/css; charset=utf-8"
     @test Sourcebooks.asset_content_type("index.html") == "text/html; charset=utf-8"
@@ -77,7 +135,7 @@ end
     @test Sourcebooks.asset_content_type("no-extension") === nothing
 end
 
-@testset "asset extension allowlist" begin
+@testitem "server: asset extension allowlist" tags=[:server, :slow] setup=[ServerSetup] begin
     root = mktempdir()
     write(joinpath(root, "index.html"), "ok")
     write(joinpath(root, "asset.bin"), "binary")
@@ -101,7 +159,7 @@ end
     end
 end
 
-@testset "trailing semicolon output suppression" begin
+@testitem "server: trailing semicolon output suppression" tags=[:server, :slow] setup=[ServerSetup] begin
     @test Sourcebooks.suppresses_output("x = 1;")
     @test Sourcebooks.suppresses_output("x = 1; # keep the binding")
     @test Sourcebooks.suppresses_output("function f()\n    return 1\nend;")
@@ -109,7 +167,7 @@ end
     @test !Sourcebooks.suppresses_output("")
 end
 
-@testset "package inventory reads project files" begin
+@testitem "server: package inventory reads project files" tags=[:server, :slow] setup=[ServerSetup] begin
     root = copy_server_example()
     versions = Sourcebooks.project_dependency_versions(root)
     @test haskey(versions, "TOML")
@@ -120,29 +178,7 @@ end
     @test !("TOML" in inventory["available"])
 end
 
-struct ServerHTMLPreview end
-Base.show(io::IO, ::MIME"text/html", ::ServerHTMLPreview) = print(io, "<strong>rich</strong>")
-Base.show(io::IO, ::MIME"image/svg+xml", ::ServerHTMLPreview) = print(io, "<svg/>")
-
-struct ServerImagePreview
-    bytes::Int
-end
-Base.show(io::IO, ::MIME"image/png", image::ServerImagePreview) = write(io, zeros(UInt8, image.bytes))
-
-struct ServerMarkdownPreview end
-Base.show(io::IO, ::MIME"text/markdown", ::ServerMarkdownPreview) = print(io, "**bold**")
-Base.show(io::IO, ::MIME"text/html", ::ServerMarkdownPreview) = error("no HTML available")
-
-struct ServerPlainPreview end
-Base.show(io::IO, ::MIME"text/plain", ::ServerPlainPreview) = print(io, "x", repeat("α", 9_000))
-
-struct ServerBrokenPreview end
-Base.show(::IO, ::MIME"text/plain", ::ServerBrokenPreview) = error("Cannot format preview")
-
-struct ServerCatalogPreview end
-Base.show(io::IO, ::ServerCatalogPreview) = print(io, "first\nsecond\t", repeat("α", 1_000))
-
-@testset "package operation commands" begin
+@testitem "server: package operation commands" tags=[:server, :slow] setup=[ServerSetup] begin
     root = mktempdir()
     instantiate = Sourcebooks.package_operation_command(root, "instantiate")
     args = collect(String.(instantiate.exec))
@@ -168,7 +204,7 @@ Base.show(io::IO, ::ServerCatalogPreview) = print(io, "first\nsecond\t", repeat(
     @test_throws ArgumentError Sourcebooks.package_operation_command(root, "explode")
 end
 
-@testset "compact catalog previews" begin
+@testitem "server: compact catalog previews" tags=[:server, :slow] setup=[ServerSetup] begin
     preview = Sourcebooks.catalog_preview(ServerCatalogPreview())
     @test startswith(preview, "first second ")
     @test !occursin('\n', preview)
@@ -176,11 +212,7 @@ end
     @test ncodeunits(preview) <= 123
 end
 
-struct ServerSVGPreview end
-Base.show(io::IO, ::MIME"image/svg+xml", ::ServerSVGPreview) = print(io, "<svg/>")
-Base.show(io::IO, ::MIME"image/png", ::ServerSVGPreview) = write(io, zeros(UInt8, 3))
-
-@testset "rich and bounded cell output" begin
+@testitem "server: rich and bounded cell output" tags=[:server, :slow] setup=[ServerSetup] begin
     render = Sourcebooks.render_cell_output
     @test render(nothing) === nothing
     @test render(ServerHTMLPreview())["body"] == "<strong>rich</strong>"
@@ -210,7 +242,7 @@ Base.show(io::IO, ::MIME"image/png", ::ServerSVGPreview) = write(io, zeros(UInt8
     @test endswith(first(only(wide_preview["rows"])), "…")
 end
 
-@testset "recent projects store" begin
+@testitem "server: recent projects store" tags=[:server, :slow] setup=[ServerSetup] begin
     root = mktempdir()
     config = joinpath(root, "nested", "config.toml")
     first_root = joinpath(root, "First")
@@ -290,7 +322,7 @@ end
     end
 end
 
-@testset "server options" begin
+@testitem "server: server options" tags=[:server, :slow] setup=[ServerSetup] begin
     root = mktempdir()
     config = joinpath(root, "config.toml")
 
@@ -345,23 +377,21 @@ end
     launch_browser = "yes"
     recent_limit = 0
     """)
-    fallback = nothing
-    @test_logs (:warn, r"`host`") (:warn, r"`port`") (:warn, r"`port_hint`") (:warn, r"`launch_browser`") (:warn, r"`recent_limit`") begin
-        fallback = Sourcebooks.load_options(config)
+    fallback = @test_logs (:warn, r"`host`") (:warn, r"`port`") (:warn, r"`port_hint`") (:warn, r"`launch_browser`") (:warn, r"`recent_limit`") begin
+        Sourcebooks.load_options(config)
     end
     @test same_options(fallback, defaults)
 
     write(config, "port = true\nport_hint = false\nrecent_limit = true\n")
-    @test_logs (:warn, r"`port`") (:warn, r"`port_hint`") (:warn, r"`recent_limit`") begin
-        fallback = Sourcebooks.load_options(config)
+    fallback = @test_logs (:warn, r"`port`") (:warn, r"`port_hint`") (:warn, r"`recent_limit`") begin
+        Sourcebooks.load_options(config)
     end
     @test same_options(fallback, defaults)
 
     # A malformed file falls back to the defaults.
     write(config, "[[[")
-    malformed = nothing
-    @test_logs (:warn, r"Could not read") begin
-        malformed = Sourcebooks.load_options(config)
+    malformed = @test_logs (:warn, r"Could not read") begin
+        Sourcebooks.load_options(config)
     end
     @test same_options(malformed, defaults)
 
@@ -408,7 +438,7 @@ end
     end
 end
 
-@testset "theme store" begin
+@testitem "server: theme store" tags=[:server, :slow] setup=[ServerSetup] begin
     config_root = mktempdir()
     config = joinpath(config_root, "config.toml")
     themes = joinpath(config_root, "themes")
@@ -575,14 +605,14 @@ end
     end
 end
 
-@testset "token comparison" begin
+@testitem "server: token comparison" tags=[:server, :slow] setup=[ServerSetup] begin
     @test Sourcebooks.secure_equals("abc", "abc")
     @test !Sourcebooks.secure_equals("abc", "abd")
     # Equal character count with different byte counts must not match.
     @test !Sourcebooks.secure_equals(String(UInt8[0x61, 0xc3]), "aé")
 end
 
-@testset "msgpack codec" begin
+@testitem "server: msgpack codec" tags=[:server, :slow] setup=[ServerSetup] begin
     id = uuid4()
     moment = DateTime(2026, 5, 6, 7, 8, 9)
     encoded = Sourcebooks.pack_msgpack(Dict(
@@ -606,7 +636,7 @@ end
     @test decoded["when"] == moment
 end
 
-@testset "auto port fallback" begin
+@testitem "server: auto port fallback" tags=[:server, :slow] setup=[ServerSetup] begin
     config = joinpath(mktempdir(), "config.toml")
     first_state = Sourcebooks.start_server(;
         options=Sourcebooks.SourcebooksOptions(host="127.0.0.1", port=0),
@@ -629,7 +659,7 @@ end
     end
 end
 
-@testset "local server" begin
+@testitem "server: local server" tags=[:server, :slow] setup=[ServerSetup] begin
     state, config = start_test_server()
     base = "http://127.0.0.1:$(state.port)"
     try
@@ -1062,34 +1092,7 @@ end
     end
 end
 
-function ws_receive_until(ws, predicate; limit::Int=20)
-    for _ in 1:limit
-        message = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
-        predicate(message) && return message
-    end
-    error("Did not receive matching WebSocket message within $limit frames.")
-end
-
-function server_apply!(state, session_id, kind, data=Dict{String,Any}())
-    running = Sourcebooks.get_running_session(state, UUID(session_id))
-    return Sourcebooks.worker_mutate!(state, UUID(session_id), running, kind,
-        Dict{String,Any}(data))
-end
-
-function ws_send_action(ws, type::AbstractString, payload::AbstractDict=Dict{String,Any}();
-    request_id::String=string(uuid4()),
-    session_id::Union{Nothing,AbstractString}=nothing,
-)
-    message = Dict{String,Any}("type" => String(type), "request_id" => request_id)
-    session_id === nothing || (message["session_id"] = String(session_id))
-    for (k, v) in payload
-        message[String(k)] = v
-    end
-    HTTP.WebSockets.send(ws, Sourcebooks.pack_msgpack(message))
-    return ws_receive_until(ws, msg -> get(msg, "request_id", nothing) == request_id)
-end
-
-@testset "editor routes and websocket actions" begin
+@testitem "server: editor routes and websocket actions" tags=[:server, :slow] setup=[ServerSetup] begin
     state, _ = start_test_server()
     base = "http://127.0.0.1:$(state.port)"
     ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
@@ -1732,7 +1735,7 @@ end
     end
 end
 
-@testset "add_cell restores deleted cell state" begin
+@testitem "server: add_cell restores deleted cell state" tags=[:server, :slow] setup=[ServerSetup] begin
     state, _ = start_test_server()
     ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
     try
@@ -1802,7 +1805,7 @@ end
     end
 end
 
-@testset "protocol revision frames" begin
+@testitem "server: protocol revision frames" tags=[:server, :slow] setup=[ServerSetup] begin
     state, _ = start_test_server()
     base = "http://127.0.0.1:$(state.port)"
     ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
@@ -1949,7 +1952,7 @@ end
     end
 end
 
-@testset "cell logs in the editor payload" begin
+@testitem "server: cell logs in the editor payload" tags=[:server, :slow] setup=[ServerSetup] begin
     state, _ = start_test_server()
     ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
     try
@@ -1983,7 +1986,7 @@ end
     end
 end
 
-@testset "edit summary width without rewriting existing metadata" begin
+@testitem "server: edit summary width without rewriting existing metadata" tags=[:server, :slow] setup=[ServerSetup] begin
     state, _ = start_test_server()
     base = "http://127.0.0.1:$(state.port)"
     root = copy_server_example()
@@ -2032,7 +2035,7 @@ end
     end
 end
 
-@testset "layout storage and set_layout action" begin
+@testitem "server: layout storage and set_layout action" tags=[:server, :slow] setup=[ServerSetup] begin
     state, config = start_test_server()
     base = "http://127.0.0.1:$(state.port)"
     ws_url = "ws://127.0.0.1:$(state.port)/ws"
@@ -2153,7 +2156,7 @@ end
     end
 end
 
-@testset "project files and read-only text" begin
+@testitem "server: project files and read-only text" tags=[:server, :slow] setup=[ServerSetup] begin
     function tree_paths(node)
         paths = String[node["path"]]
         for child in get(node, "children", Any[])
@@ -2310,7 +2313,7 @@ end
     end
 end
 
-@testset "shutdown closes active websockets" begin
+@testitem "server: shutdown closes active websockets" tags=[:server, :slow] setup=[ServerSetup] begin
     state, _ = start_test_server()
     ws_url = "ws://127.0.0.1:$(state.port)/ws?token=$SERVER_TOKEN"
     ready = Channel{Bool}(1)
@@ -2332,7 +2335,7 @@ end
     @test isempty(state.sessions)
 end
 
-@testset "project workers" begin
+@testitem "server: project workers" tags=[:server, :slow] setup=[ServerSetup] begin
     state, _ = start_test_server()
     base = "http://127.0.0.1:$(state.port)"
     ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
@@ -2444,7 +2447,7 @@ end
     end
 end
 
-@testset "shutdown during project open" begin
+@testitem "server: shutdown during project open" tags=[:server, :slow] setup=[ServerSetup] begin
     state, _ = start_test_server()
     root = copy_server_example()
     sheet = joinpath(root, "src", "inputs.jl")
@@ -2477,7 +2480,7 @@ end
     end
 end
 
-@testset "restart project action" begin
+@testitem "server: restart project action" tags=[:server, :slow] setup=[ServerSetup] begin
     state, _ = start_test_server()
     base = "http://127.0.0.1:$(state.port)"
     ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
@@ -2528,7 +2531,7 @@ end
     end
 end
 
-@testset "worker snapshots render workbook HTML once per cell run" begin
+@testitem "server: worker snapshots render workbook HTML once per cell run" tags=[:server, :slow] setup=[ServerSetup] begin
     state, _ = start_test_server()
     try
         root = mktempdir()

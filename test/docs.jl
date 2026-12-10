@@ -1,40 +1,45 @@
-using Test
-using Sourcebooks
+# Test items for the docs area. Run only this area with
+#   SOURCEBOOKS_TEST_TAGS=docs julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 
-function docs_workspace()
-    workspace = Module(:DocsWorkspace)
-    Core.eval(workspace, Meta.parseall("""
-    \"\"\"
-        weighted(value)
+@testsnippet DocsSetup begin
+    using Sourcebooks
 
-    Double a value and explain the argument.
+    function docs_workspace()
+        workspace = Module(:DocsWorkspace)
+        Core.eval(workspace, Meta.parseall("""
+        \"\"\"
+            weighted(value)
 
-    Use `Main.DocsWorkspace.weighted` in a report.
-    \"\"\"
-    weighted(value) = 2value
+        Double a value and explain the argument.
 
-    hidden = 1
-    \"\"\"
-    Shape of a workbook.
-    \"\"\"
-    struct Shape end
-    \"\"\"
-        area(shape)
+        Use `Main.DocsWorkspace.weighted` in a report.
+        \"\"\"
+        weighted(value) = 2value
 
-    Area of one shape.
-    \"\"\"
-    area(shape::Shape) = 1.0
-    \"\"\"
-        area(shape, scale)
+        hidden = 1
+        \"\"\"
+        Shape of a workbook.
+        \"\"\"
+        struct Shape end
+        \"\"\"
+            area(shape)
 
-    Area of one shape, scaled.
-    \"\"\"
-    area(shape::Shape, scale) = scale
-    """))
-    return workspace
+        Area of one shape.
+        \"\"\"
+        area(shape::Shape) = 1.0
+        \"\"\"
+            area(shape, scale)
+
+        Area of one shape, scaled.
+        \"\"\"
+        area(shape::Shape, scale) = scale
+        """))
+        return workspace
+    end
+
 end
 
-@testset "docs for a workspace binding" begin
+@testitem "docs: docs for a workspace binding" tags=[:docs, :fast] setup=[DocsSetup] begin
     workspace = docs_workspace()
     payload = Sourcebooks.docs_payload(workspace, "weighted")
 
@@ -45,7 +50,7 @@ end
     @test isempty(payload["suggestions"])
 end
 
-@testset "docs strip the workspace module name" begin
+@testitem "docs: docs strip the workspace module name" tags=[:docs, :fast] setup=[DocsSetup] begin
     workspace = docs_workspace()
     body = Sourcebooks.docs_payload(workspace, "weighted")["body"]
 
@@ -55,7 +60,7 @@ end
     @test !occursin("Main.DocsWorkspace", body)
 end
 
-@testset "docs for a keyword" begin
+@testitem "docs: docs for a keyword" tags=[:docs, :fast] setup=[DocsSetup] begin
     workspace = docs_workspace()
     payload = Sourcebooks.docs_payload(workspace, "struct")
 
@@ -64,7 +69,7 @@ end
     @test occursin("struct", payload["body"])
 end
 
-@testset "docs for a Base name" begin
+@testitem "docs: docs for a Base name" tags=[:docs, :fast] setup=[DocsSetup] begin
     workspace = docs_workspace()
     payload = Sourcebooks.docs_payload(workspace, "sum")
 
@@ -74,7 +79,7 @@ end
     @test occursin("sum", payload["body"])
 end
 
-@testset "docs for a qualified name" begin
+@testitem "docs: docs for a qualified name" tags=[:docs, :fast] setup=[DocsSetup] begin
     workspace = docs_workspace()
     payload = Sourcebooks.docs_payload(workspace, "Base.sum")
 
@@ -83,7 +88,7 @@ end
     @test occursin("sum", payload["body"])
 end
 
-@testset "docs for a value with no docstring" begin
+@testitem "docs: docs for a value with no docstring" tags=[:docs, :fast] setup=[DocsSetup] begin
     workspace = docs_workspace()
     payload = Sourcebooks.docs_payload(workspace, "hidden")
 
@@ -92,7 +97,7 @@ end
     @test isempty(payload["suggestions"])
 end
 
-@testset "docs for an unknown name suggests names" begin
+@testitem "docs: docs for an unknown name suggests names" tags=[:docs, :fast] setup=[DocsSetup] begin
     workspace = docs_workspace()
     payload = Sourcebooks.docs_payload(workspace, "weightd")
 
@@ -101,7 +106,7 @@ end
     @test length(payload["suggestions"]) <= Sourcebooks.MAX_DOC_SUGGESTIONS
 end
 
-@testset "docs never run a call" begin
+@testitem "docs: docs never run a call" tags=[:docs, :fast] setup=[DocsSetup] begin
     workspace = docs_workspace()
     Core.eval(workspace, Meta.parseall("""
     side_effect = Ref(0)
@@ -113,7 +118,7 @@ end
     @test Core.eval(workspace, :(side_effect[])) == 0
 end
 
-@testset "docs for an empty query" begin
+@testitem "docs: docs for an empty query" tags=[:docs, :fast] setup=[DocsSetup] begin
     workspace = docs_workspace()
     payload = Sourcebooks.docs_payload(workspace, "   ")
 
