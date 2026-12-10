@@ -45,7 +45,7 @@ protocol, or the saved file format.
 | `src/` | Engine code. The module entry point is `src/Sourcebooks.jl`. |
 | `src/server/` | Local HTTP and WebSocket launcher, token auth, and recent projects store. |
 | `frontend/` | Buildless browser assets served by the launcher. |
-| `test/` | Engine tests, run through `test/runtests.jl`. |
+| `test/` | Test items, run through `test/runtests.jl` with TestItemRunner. |
 | `examples/reactive_project/` | Reference multi-sheet Sourcebooks package (`ReactiveProject`) with its own `test/runtests.jl`. |
 | `benchmark/` | Reactivity benchmark and recorded baseline. |
 | `Project.toml` | Package metadata and dependencies. |
@@ -92,6 +92,24 @@ Run the package tests from the repository root:
 julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 ```
 
+`SOURCEBOOKS_TEST_TAGS` selects test items by tag and is empty by default,
+which runs everything. Each item carries one area tag (`format`, `topology`,
+`reactivity`, `session_open`, `catalog`, `completions`, `docs`, `statistics`,
+`logs`, `restart`, `package_parity`, `fresh_process`, `server`) and one speed tag
+(`fast` or `slow`). Pass a comma-separated list; an item runs when it matches any
+one tag. `server` items are the only `slow` ones. Use one area while you work on
+a feature:
+
+```sh
+SOURCEBOOKS_TEST_TAGS=format julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+SOURCEBOOKS_TEST_TAGS=catalog,statistics julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+SOURCEBOOKS_TEST_TAGS=slow julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+```
+
+The Julia VS Code extension discovers every test item and can run one item, a
+file, or a tag. If TestItemApp is installed (`pkg> app add TestItemApp`), run the
+same items in parallel with `juliati --filter ':format in tags'`.
+
 Run the example package tests in plain Julia:
 
 ```sh
@@ -110,9 +128,12 @@ julia --project=. benchmark/reactivity.jl
 
 Write the failing test first for any change that carries logic: file parsing
 and serialization, topology and layer checks, evaluation, incremental edits,
-catalog inspection, and statistics. Add tests to `test/runtests.jl` or to the
-included test file for that phase. Then write the smallest implementation that
-passes. Run the full test command before you commit.
+catalog inspection, and statistics. Add `@testitem` blocks to the test file for
+that area, with the area tag and the `:fast` tag. They are self-contained: put
+shared imports, constants, and helpers in a `@testsnippet` and list it in the
+item's `setup`. Then write the smallest implementation that passes. Run the tag
+for the changed area while you iterate. Run the full suite (no
+`SOURCEBOOKS_TEST_TAGS`) as the final check before you open the pull request.
 
 Some changes do not need a new unit test: documentation, configuration, CI
 wiring, formatting, and pure scaffolding. Skip the test for those, and say why
