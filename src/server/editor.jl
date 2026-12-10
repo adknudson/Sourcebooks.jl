@@ -162,15 +162,6 @@ function session_state_payload_unlocked(id::UUID, running::RunningSession)
     else
         truncate_text(Base.invokelatest(sprint, showerror, session.import_error))
     end
-    sheets = [
-        Dict(
-            "name" => sheet.name,
-            "kind" => string(sheet.kind),
-            "display_order" => [string(cell_id) for cell_id in sheet.display_order],
-            "status" => sheet_status(session, sheet),
-        )
-        for sheet in ordered_sheets(session)
-    ]
     cells = Dict{String,Any}(
         string(cell.id) => cell_state_payload(session, cell)
         for cell in ordered_cells(session)
@@ -182,21 +173,17 @@ function session_state_payload_unlocked(id::UUID, running::RunningSession)
         "status" => string(project_status(session)),
         "opened_at" => running.opened_at,
         "last_saved" => running.last_saved,
+        "version" => running.version,
         "imports" => copy(session.project.imports),
         "import_error" => import_error,
         "layout" => running.layout,
         "layout_version" => running.layout_version,
         "sheet_order" => copy(session.project.sheet_order),
         "include_order" => copy(session.project.includes),
-        "sheets" => sheets,
+        "sheets" => session_sheets_payload(session),
         "cells" => cells,
         "catalog" => catalog_state_payload(session),
-        "stats" => Dict(
-            "cells_analyzed" => session.stats.cells_analyzed,
-            "cells_evaluated" => session.stats.cells_evaluated,
-            "topology_time" => session.stats.topology_time,
-            "evaluation_time" => session.stats.evaluation_time,
-        ),
+        "stats" => session_stats_payload(session),
     )
 end
 
@@ -311,18 +298,20 @@ function mutate_session!(f::Function, state::ServerState, id::UUID;
     running = get_running_session(state, id)
     running === nothing && throw(KeyError(id))
 
-    snapshot, extra = lock(running.lock) do
+    frame, extra = lock(running.lock) do
+        before = session_fingerprint(running.session)
         extra_value = f(running.session)
         running.has_unsaved_changes = true
         save_project(running.session)
         running.has_unsaved_changes = false
         running.last_saved = timestamp()
-        return session_state_payload_unlocked(id, running), extra_value
+        after = session_fingerprint(running.session)
+        return begin_revision!(id, running, before, after), extra_value
     end
 
-    broadcast_session!(state, id, snapshot; exclude_client=sender_id)
+    broadcast_session!(state, id, frame; exclude_client=sender_id)
     broadcast_home!(state)
-    return snapshot, extra
+    return frame, extra
 end
 
 function with_request_id(payload::Dict{String,Any}, request_id)
@@ -367,10 +356,11 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         running = get_running_session(state, session_id)
         running === nothing && throw(KeyError(session_id))
         set_client_session!(state, client, session_id)
-        return with_request_id(Dict{String,Any}(
-            "type" => "session",
-            "session" => session_state_payload(session_id, running),
-        ), request_id)
+        return session_reply(
+            "session",
+            current_session_frame(session_id, running);
+            request_id=request_id,
+        )
     end
 
     session_id = resolve_session_id(client, data)
@@ -402,15 +392,15 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         cell_id = haskey(data, "cell_id") && data["cell_id"] !== nothing ?
             parse_uuid_value(data["cell_id"], "cell id") : uuid4()
 
-        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+        frame, _ = mutate_session!(state, session_id; sender_id=client.id) do session
             add_cell!(session, sheet, code; id=cell_id, layer=layer, folded=folded, index=index)
             return cell_id
         end
-        return with_request_id(Dict{String,Any}(
-            "type" => "ack",
-            "cell_id" => string(cell_id),
-            "session" => snapshot,
-        ), request_id)
+        return session_reply(
+            "ack", frame;
+            request_id=request_id,
+            extra=Dict{String,Any}("cell_id" => string(cell_id)),
+        )
     elseif kind == "update_cell"
         cell_id = parse_uuid_value(get(data, "cell_id", nothing), "cell id")
         code = optional_string_field(data, "code")
@@ -426,7 +416,7 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         metadata_patch === nothing || (metadata_patch = validate_cell_metadata(metadata_patch))
         force_run = something(optional_bool_field(data, "force_run"), false)
 
-        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+        frame, _ = mutate_session!(state, session_id; sender_id=client.id) do session
             existing = get_cell(session, cell_id)
             next_metadata = metadata_patch === nothing ? metadata : merge(existing.metadata, metadata_patch)
             unchanged_code = code === nothing || code == existing.code
@@ -446,110 +436,86 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
             end
             return nothing
         end
-        return with_request_id(Dict{String,Any}(
-            "type" => "ack",
-            "session" => snapshot,
-        ), request_id)
+        return session_reply("ack", frame; request_id=request_id)
     elseif kind == "run_multiple_cells"
         updates = get(data, "updates", nothing)
-        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+        frame, _ = mutate_session!(state, session_id; sender_id=client.id) do session
             update_multiple_cells!(session, updates)
             return nothing
         end
-        return with_request_id(Dict{String,Any}(
-            "type" => "ack",
-            "session" => snapshot,
-        ), request_id)
+        return session_reply("ack", frame; request_id=request_id)
     elseif kind == "delete_cell"
         cell_id = parse_uuid_value(get(data, "cell_id", nothing), "cell id")
-        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+        frame, _ = mutate_session!(state, session_id; sender_id=client.id) do session
             delete_cell!(session, cell_id)
             return nothing
         end
-        return with_request_id(Dict{String,Any}(
-            "type" => "ack",
-            "session" => snapshot,
-        ), request_id)
+        return session_reply("ack", frame; request_id=request_id)
     elseif kind == "move_cell"
         cell_id = parse_uuid_value(get(data, "cell_id", nothing), "cell id")
         index = required_int_field(data, "index")
         sheet = optional_string_field(data, "sheet")
-        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+        frame, _ = mutate_session!(state, session_id; sender_id=client.id) do session
             move_cell!(session, cell_id, index; sheet=sheet)
             return nothing
         end
-        return with_request_id(Dict{String,Any}(
-            "type" => "ack",
-            "session" => snapshot,
-        ), request_id)
+        return session_reply("ack", frame; request_id=request_id)
     elseif kind == "set_folded"
         cell_id = parse_uuid_value(get(data, "cell_id", nothing), "cell id")
         folded = required_bool_field(data, "folded")
-        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+        frame, _ = mutate_session!(state, session_id; sender_id=client.id) do session
             set_folded!(session, cell_id, folded)
             return nothing
         end
-        return with_request_id(Dict{String,Any}(
-            "type" => "ack",
-            "session" => snapshot,
-        ), request_id)
+        return session_reply("ack", frame; request_id=request_id)
     elseif kind == "set_disabled"
         cell_id = parse_uuid_value(get(data, "cell_id", nothing), "cell id")
         disabled = required_bool_field(data, "disabled")
-        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+        frame, _ = mutate_session!(state, session_id; sender_id=client.id) do session
             set_disabled!(session, cell_id, disabled)
             return nothing
         end
-        return with_request_id(Dict{String,Any}(
-            "type" => "ack",
-            "session" => snapshot,
-        ), request_id)
+        return session_reply("ack", frame; request_id=request_id)
     elseif kind == "add_sheet"
         raw_name = required_string(data, "name")
         sheet_name = normalize_sheet_name(strip(raw_name))
         raw_kind = something(optional_string_field(data, "kind"), "calculation")
         index = optional_int_field(data, "index")
-        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+        frame, _ = mutate_session!(state, session_id; sender_id=client.id) do session
             add_sheet!(session, sheet_name; kind=Symbol(raw_kind), index=index)
             return sheet_name
         end
-        return with_request_id(Dict{String,Any}(
-            "type" => "ack",
-            "sheet" => sheet_name,
-            "session" => snapshot,
-        ), request_id)
+        return session_reply(
+            "ack", frame;
+            request_id=request_id,
+            extra=Dict{String,Any}("sheet" => sheet_name),
+        )
     elseif kind == "rename_sheet"
         name = required_string(data, "name")
         sheet_name = normalize_sheet_name(strip(required_string(data, "new_name")))
-        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+        frame, _ = mutate_session!(state, session_id; sender_id=client.id) do session
             rename_sheet!(session, name, sheet_name)
         end
-        return with_request_id(Dict{String,Any}(
-            "type" => "ack",
-            "sheet" => sheet_name,
-            "session" => snapshot,
-        ), request_id)
+        return session_reply(
+            "ack", frame;
+            request_id=request_id,
+            extra=Dict{String,Any}("sheet" => sheet_name),
+        )
     elseif kind == "delete_sheet"
         name = required_string(data, "name")
-        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+        frame, _ = mutate_session!(state, session_id; sender_id=client.id) do session
             delete_sheet!(session, name)
             return nothing
         end
-        return with_request_id(Dict{String,Any}(
-            "type" => "ack",
-            "session" => snapshot,
-        ), request_id)
+        return session_reply("ack", frame; request_id=request_id)
     elseif kind == "move_sheet"
         name = required_string(data, "name")
         index = required_int_field(data, "index")
-        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+        frame, _ = mutate_session!(state, session_id; sender_id=client.id) do session
             move_sheet!(session, name, index)
             return nothing
         end
-        return with_request_id(Dict{String,Any}(
-            "type" => "ack",
-            "session" => snapshot,
-        ), request_id)
+        return session_reply("ack", frame; request_id=request_id)
     elseif kind == "set_imports"
         raw_imports = get(data, "imports", nothing)
         raw_imports isa AbstractVector || throw(ArgumentError("The field \"imports\" must be a list."))
@@ -559,14 +525,11 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
             trimmed = strip(String(item))
             isempty(trimmed) || push!(lines, trimmed)
         end
-        snapshot, _ = mutate_session!(state, session_id; sender_id=client.id) do session
+        frame, _ = mutate_session!(state, session_id; sender_id=client.id) do session
             set_imports!(session, lines)
             return nothing
         end
-        return with_request_id(Dict{String,Any}(
-            "type" => "ack",
-            "session" => snapshot,
-        ), request_id)
+        return session_reply("ack", frame; request_id=request_id)
     elseif kind == "list_project_files"
         running = get_running_session(state, session_id)
         running === nothing && throw(KeyError(session_id))

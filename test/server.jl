@@ -1532,6 +1532,86 @@ end
     end
 end
 
+@testset "protocol revision frames" begin
+    state, _ = start_test_server()
+    base = "http://127.0.0.1:$(state.port)"
+    ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
+    try
+        root = copy_server_example()
+        id, _ = Sourcebooks.open_session!(state, root)
+        session_id = string(id)
+        ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$session_id"
+        revision = nothing
+
+        HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+            initial = ws_receive_until(ws, msg -> msg["type"] == "session")
+            @test initial["kind"] == "structural"
+            @test initial["session"]["version"] == initial["version"]
+            snapshot = response_msgpack(server_get("$base/api/sessions/$session_id"))
+            @test initial["session"]["cells"] == snapshot["cells"]
+
+            before_ids = Set(keys(initial["session"]["cells"]))
+            added = ws_send_action(ws, "add_cell", Dict(
+                "sheet" => "calculations.jl",
+                "code" => "frame_test = 1",
+            ))
+            @test added["kind"] == "structural"
+            @test added["version"] == initial["version"] + 1
+            @test added["seq"] > initial["seq"]
+            new_id = String(added["cell_id"])
+            @test Set(keys(added["session"]["cells"])) == push!(before_ids, new_id)
+
+            # A code edit changes values, not structure. The patch carries only
+            # the cell that ran and names the source it belongs to.
+            value = ws_send_action(ws, "update_cell", Dict(
+                "cell_id" => new_id,
+                "code" => "frame_test = 2",
+                "force_run" => true,
+            ))
+            @test value["kind"] == "value"
+            @test value["version"] == added["version"]
+            @test haskey(value["session"]["cells"], new_id)
+            @test value["session"]["cells"][new_id]["source_hash"] ==
+                  Sourcebooks.source_hash("frame_test = 2")
+            @test value["session"]["cells"][new_id]["output"]["body"] == "2"
+            @test !haskey(value["session"], "sheet_order")
+
+            # Folding runs nothing and changes no output, so it uses a status
+            # frame that leaves the rendered output in place.
+            folded = ws_send_action(ws, "set_folded", Dict(
+                "cell_id" => new_id,
+                "folded" => true,
+            ))
+            @test folded["kind"] == "status"
+            @test !haskey(folded["session"]["cells"][new_id], "output")
+            @test folded["session"]["cells"][new_id]["folded"] === true
+
+            revision = (version=folded["version"], seq=folded["seq"])
+        end
+
+        # A reconnecting page that already holds this revision skips a render.
+        sync_url = "$ws_url&since_version=$(revision.version)&since_seq=$(revision.seq)"
+        HTTP.WebSockets.open(sync_url; headers=ws_headers) do ws
+            hello = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+            @test hello["type"] == "hello"
+            synced = ws_receive_until(ws, msg -> msg["type"] == "session_synced")
+            @test synced["version"] == revision.version
+            @test synced["seq"] == revision.seq
+        end
+
+        # A page that missed a revision gets the full snapshot instead.
+        stale_url = "$ws_url&since_version=$(revision.version)&since_seq=0"
+        HTTP.WebSockets.open(stale_url; headers=ws_headers) do ws
+            Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+            full = ws_receive_until(ws, msg -> msg["type"] == "session")
+            @test full["kind"] == "structural"
+            @test full["seq"] == revision.seq
+        end
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
 @testset "edit summary width without rewriting existing metadata" begin
     state, _ = start_test_server()
     base = "http://127.0.0.1:$(state.port)"

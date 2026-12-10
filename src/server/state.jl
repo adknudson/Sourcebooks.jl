@@ -4,7 +4,8 @@
 A live `Session`, when the launcher opened it, when it last saved, and a lock
 that serializes edits and snapshots for this session. `layout` caches the
 opaque browser layout string, and `layout_version` lets clients ignore an older
-snapshot after a newer layout message.
+snapshot after a newer layout message. `version` advances when the structure of
+the session changes, and `seq` advances with every revision frame.
 """
 mutable struct RunningSession
     const session::Session
@@ -13,11 +14,13 @@ mutable struct RunningSession
     has_unsaved_changes::Bool
     layout::Union{Nothing,String}
     layout_version::Int
+    version::Int
+    seq::Int
     const lock::ReentrantLock
 end
 
 RunningSession(session::Session, opened_at::String, layout::Union{Nothing,String}=nothing) =
-    RunningSession(session, opened_at, opened_at, false, layout, 0, ReentrantLock())
+    RunningSession(session, opened_at, opened_at, false, layout, 0, 0, 0, ReentrantLock())
 
 """
     ClientConnection
@@ -234,7 +237,7 @@ function broadcast_home!(state::ServerState)
     return broadcast_clients!(state, clients, Dict("type" => "home", "home" => home_payload(state)))
 end
 
-function broadcast_session!(state::ServerState, session_id::UUID, payload;
+function broadcast_session!(state::ServerState, session_id::UUID, frame;
     exclude_client::Union{Nothing,UUID}=nothing,
 )
     clients = lock(state.lock) do
@@ -244,7 +247,7 @@ function broadcast_session!(state::ServerState, session_id::UUID, payload;
         ]
     end
     isempty(clients) && return nothing
-    return broadcast_clients!(state, clients, Dict("type" => "session", "session" => payload))
+    return broadcast_clients!(state, clients, session_reply("session", frame))
 end
 
 function broadcast_layout!(state::ServerState, session_id::UUID, layout::AbstractString, version::Integer;

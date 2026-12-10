@@ -16,7 +16,7 @@ function uniqueRequestId() {
  *
  * @param {{
  *   sessionId: string,
- *   onSession: (session: any, selectedSheet?: string) => void,
+ *   onSession: (session: any, frame: any) => void,
  *   onSessionClosed: (sessionId: string) => void,
  *   onError: (error: any) => void,
  *   onConnectionChange: (connected: boolean) => void,
@@ -34,7 +34,6 @@ export function createSessionConnection({
   onHello,
 }) {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
-  const wsUrl = `${scheme}://${location.host}/ws?session_id=${encodeURIComponent(sessionId)}`;
 
   /** @type {WebSocket | null} */
   let socket = null;
@@ -43,6 +42,8 @@ export function createSessionConnection({
   /** @type {number | null} */
   let reconnectTimer = null;
   let messageQueue = Promise.resolve();
+  let lastSeq = /** @type {number | null} */ (null);
+  let lastVersion = /** @type {number | null} */ (null);
 
   /** @type {Map<string, { resolve: (value: any) => void, reject: (err: any) => void, timer: number }>} */
   const pending = new Map();
@@ -55,8 +56,25 @@ export function createSessionConnection({
     }
   }
 
+  function trackRevision(message) {
+    if (typeof message.version === "number") lastVersion = message.version;
+    if (typeof message.seq !== "number") return;
+    const gap =
+      lastSeq !== null &&
+      message.kind !== "structural" &&
+      message.seq > lastSeq + 1;
+    lastSeq = lastSeq === null ? message.seq : Math.max(lastSeq, message.seq);
+    if (gap) {
+      // A revision went missing, so a patch cannot bring the page back in step.
+      // Ask for a structural snapshot and let it reconcile.
+      send("subscribe").catch(() => {});
+    }
+  }
+
   function handleMessage(message) {
     if (!message || typeof message !== "object") return;
+
+    trackRevision(message);
 
     const reqId = message.request_id;
     if (reqId && pending.has(reqId)) {
@@ -67,7 +85,7 @@ export function createSessionConnection({
         const err = Object.assign(new Error(message.message || "Request failed."), message);
         entry.reject(err);
       } else {
-        if (message.session) onSession(message.session, message.sheet);
+        if (message.session) onSession(message.session, message);
         entry.resolve(message);
       }
       return;
@@ -76,7 +94,7 @@ export function createSessionConnection({
     if (message.type === "hello") {
       onHello?.(message);
     } else if (message.type === "session" && message.session) {
-      onSession(message.session);
+      onSession(message.session, message);
     } else if (message.type === "layout" && typeof message.layout === "string") {
       onLayout?.(message.layout, message.layout_version ?? 0);
     } else if (message.type === "session_closed") {
@@ -88,6 +106,10 @@ export function createSessionConnection({
 
   function connect() {
     if (stopped) return;
+    const params = new URLSearchParams({ session_id: sessionId });
+    if (lastSeq !== null) params.set("since_seq", String(lastSeq));
+    if (lastVersion !== null) params.set("since_version", String(lastVersion));
+    const wsUrl = `${scheme}://${location.host}/ws?${params.toString()}`;
     try {
       socket = new WebSocket(wsUrl);
       socket.binaryType = "arraybuffer";

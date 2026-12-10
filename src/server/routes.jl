@@ -504,6 +504,12 @@ function request_query_param(req::HTTP.Request, key::AbstractString)
     end
 end
 
+function request_query_int(req::HTTP.Request, key::AbstractString)
+    raw = request_query_param(req, key)
+    raw === nothing && return nothing
+    return tryparse(Int, raw)
+end
+
 function handle_websocket(state::ServerState, stream)
     req = stream.message
     if !authorized(state, req)
@@ -531,10 +537,21 @@ function handle_websocket(state::ServerState, stream)
                         running = get_running_session(state, session_id)
                         running === nothing && throw(KeyError(session_id))
                         set_client_session!(state, client, session_id)
-                        Dict{String,Any}(
-                            "type" => "session",
-                            "session" => session_state_payload(session_id, running),
-                        )
+                        frame = current_session_frame(session_id, running)
+                        # A reconnecting page already holds this revision, so it
+                        # keeps its editor state instead of rendering again.
+                        since_version = request_query_int(req, "since_version")
+                        since_seq = request_query_int(req, "since_seq")
+                        if since_version == frame.version && since_seq == frame.seq
+                            Dict{String,Any}(
+                                "type" => "session_synced",
+                                "seq" => frame.seq,
+                                "version" => frame.version,
+                                "session_id" => string(session_id),
+                            )
+                        else
+                            session_reply("session", frame)
+                        end
                     catch err
                         err isa InterruptException && rethrow()
                         editor_error_message(err, nothing)
