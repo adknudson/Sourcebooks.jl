@@ -1635,10 +1635,17 @@ end
             mv(path, path * ".backup")
             mkdir(path)
             try
-                failed = ws_send_action(ws, "add_cell", Dict(
+                request = Dict(
+                    "type" => "add_cell",
+                    "request_id" => "failed-save",
                     "sheet" => "calculations.jl",
                     "code" => "unsaved_frame_binding = 1",
-                ))
+                )
+                HTTP.WebSockets.send(ws, Sourcebooks.pack_msgpack(request))
+                failed = ws_receive_until(ws, msg -> begin
+                    @test msg["type"] != "session"
+                    get(msg, "request_id", nothing) == "failed-save"
+                end)
                 @test failed["type"] == "error"
             finally
                 rm(path)
@@ -1652,6 +1659,17 @@ end
             @test reply["version"] == revision.version + 1
             cells = get(get(reply, "session", Dict()), "cells", Dict())
             @test any(cell -> cell["code"] == "unsaved_frame_binding = 1", values(cells))
+        end
+
+        interrupted_url = "$ws_url&since_version=$(revision.version + 1)&since_seq=$(revision.seq + 1)"
+        @test_throws InterruptException Sourcebooks.mutate_session!(state, id) do session
+            Sourcebooks.add_cell!(session, "calculations.jl", "throw(InterruptException())")
+        end
+        HTTP.WebSockets.open(interrupted_url; headers=ws_headers) do ws
+            reply = ws_receive_until(ws, msg -> msg["type"] in ("session", "session_synced"))
+            @test reply["seq"] == revision.seq + 2
+            cells = get(get(reply, "session", Dict()), "cells", Dict())
+            @test any(cell -> cell["code"] == "throw(InterruptException())", values(cells))
         end
     finally
         Sourcebooks.stop_server!(state)

@@ -292,7 +292,7 @@ end
     mutate_session!(f, state, id; sender_id=nothing)
 
 Run `f(session)` under the session lock and save the project files. Publish the
-live revision even if the save fails, because the mutation already took effect.
+live revision to peers even if the save fails or evaluation is interrupted.
 """
 function mutate_session!(f::Function, state::ServerState, id::UUID;
     sender_id::Union{Nothing,UUID}=nothing,
@@ -301,27 +301,36 @@ function mutate_session!(f::Function, state::ServerState, id::UUID;
     running === nothing && throw(KeyError(id))
 
     frame = nothing
-    saved = false
     extra = try
         lock(running.lock) do
             before = session_fingerprint(running.session)
-            extra_value = f(running.session)
-            running.has_unsaved_changes = true
+            publish = false
             try
+                extra_value = f(running.session)
+                running.has_unsaved_changes = true
+                publish = true
                 save_project(running.session)
                 running.has_unsaved_changes = false
                 running.last_saved = timestamp()
-                saved = true
+                return extra_value
+            catch err
+                if err isa InterruptException
+                    # Evaluation can commit the edit before it throws the interrupt.
+                    running.has_unsaved_changes = true
+                    publish = true
+                end
+                rethrow()
             finally
-                after = session_fingerprint(running.session)
-                frame = begin_revision!(id, running, before, after)
+                if publish
+                    after = session_fingerprint(running.session)
+                    frame = begin_revision!(id, running, before, after)
+                end
             end
-            return extra_value
         end
     finally
         if frame !== nothing
-            # On a failed save the sender gets an error reply instead of a revision ack.
-            broadcast_session!(state, id, frame; exclude_client=saved ? sender_id : nothing)
+            # On save failure, the sender keeps its draft so it can retry.
+            broadcast_session!(state, id, frame; exclude_client=sender_id)
             broadcast_home!(state)
         end
     end
