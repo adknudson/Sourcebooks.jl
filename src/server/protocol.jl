@@ -47,6 +47,7 @@ function session_fingerprint(session::Session)
             error = cell_error_payload(session, cell, status),
             runtime = get(session.runtimes, cell.id, nothing),
             output = output === nothing ? zero(UInt) : objectid(output),
+            logs = haskey(session.logs, cell.id) ? objectid(session.logs[cell.id]) : zero(UInt),
         )
     end
     sheets = Tuple{String,Symbol,Vector{UUID}}[
@@ -97,6 +98,8 @@ function revision_kind(before::SessionFingerprint, after::SessionFingerprint)
         # of its output. Every other field change can change what a cell shows.
         changed = previous.runtime != current.runtime ||
             previous.output != current.output ||
+            previous.logs != current.logs ||
+            previous.error != current.error ||
             previous.code != current.code ||
             previous.layer != current.layer ||
             previous.sheet != current.sheet ||

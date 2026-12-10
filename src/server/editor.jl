@@ -132,6 +132,14 @@ function cell_state_payload(session::Session, cell::Cell; include_output::Bool=t
         "definitions" => [string(sym) for sym in inspected.definitions],
         "references" => [string(sym) for sym in inspected.references],
         "runtime_ns" => runtime_ns,
+        "logs" => [
+            Dict(
+                "level" => string(log.level),
+                "message" => log.message,
+                "time" => log.time,
+            )
+            for log in get(session.logs, cell.id, CellLog[])
+        ],
         "error" => cell_error_payload(session, cell, inspected.status),
     )
     if include_output

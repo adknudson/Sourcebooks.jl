@@ -12,6 +12,7 @@ using HypertextLiteral: @htl
 import Base64
 import HTTP
 import JSON
+import Logging
 import Markdown
 import MIMEs
 import MsgPack
@@ -25,6 +26,7 @@ const SOURCEBOOKS_VERSION = pkgversion(@__MODULE__)
 include("cells.jl")
 include("format.jl")
 include("topology.jl")
+include("logs.jl")
 include("session.jl")
 include("completions.jl")
 include("packages.jl")

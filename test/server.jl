@@ -1787,6 +1787,40 @@ end
     end
 end
 
+@testset "cell logs in the editor payload" begin
+    state, _ = start_test_server()
+    ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
+    try
+        root = copy_server_example()
+        id, _ = Sourcebooks.open_session!(state, root)
+        ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$id"
+        HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+            ws_receive_until(ws, msg -> msg["type"] == "session")
+
+            added = ws_send_action(ws, "add_cell", Dict(
+                "sheet" => "calculations.jl",
+                "code" => "begin; @warn \"careful\"; log_test = 1; end",
+            ))
+            cell_id = String(added["cell_id"])
+            logs = added["session"]["cells"][cell_id]["logs"]
+            @test length(logs) == 1
+            @test logs[1]["level"] == "warn"
+            @test logs[1]["message"] == "careful"
+            @test logs[1]["time"] isa Real
+
+            updated = ws_send_action(ws, "update_cell", Dict(
+                "cell_id" => cell_id,
+                "code" => "begin; @info \"new\"; log_test = 2; end",
+                "force_run" => true,
+            ))
+            @test [log["message"] for log in updated["session"]["cells"][cell_id]["logs"]] ==
+                  ["new"]
+        end
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
 @testset "edit summary width without rewriting existing metadata" begin
     state, _ = start_test_server()
     base = "http://127.0.0.1:$(state.port)"
