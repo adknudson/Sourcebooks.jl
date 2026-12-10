@@ -9,6 +9,9 @@ const EDITOR_MESSAGE_TYPES = Set((
     "complete_symbols",
     "docs",
     "list_packages",
+    "package_operation",
+    "cancel_pkg",
+    "get_pkg_state",
     "restart_project",
     "add_cell",
     "update_cell",
@@ -467,6 +470,39 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         response = Dict{String,Any}("type" => "docs")
         merge!(response, payload)
         return with_request_id(response, request_id)
+    elseif kind == "package_operation"
+        op = required_string(data, "op")
+        names = String[]
+        raw_names = get(data, "names", nothing)
+        if raw_names !== nothing
+            raw_names isa AbstractVector || throw(ArgumentError("The field \"names\" must be a list."))
+            for item in raw_names
+                item isa AbstractString || throw(ArgumentError("Each package name must be a string."))
+                push!(names, String(item))
+            end
+        end
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        label = package_job_label(op, names)
+        cmd = package_operation_command(running.session.root, op, names)
+        start_package_job!(state, session_id, running; label, cmd)
+        return with_request_id(Dict{String,Any}(
+            "type" => "pkg_started",
+            "label" => label,
+            "status" => "running",
+        ), request_id)
+    elseif kind == "cancel_pkg"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        cancelled = stop_package_job!(running)
+        return with_request_id(Dict{String,Any}(
+            "type" => "ack",
+            "cancelled" => cancelled,
+        ), request_id)
+    elseif kind == "get_pkg_state"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        return with_request_id(package_state_payload(running), request_id)
     elseif kind == "complete_symbols"
         # These tables come from Julia itself, so the browser stays in step
         # with the running version. The client asks once and caches the result.

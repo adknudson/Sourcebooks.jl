@@ -141,6 +141,32 @@ Base.show(::IO, ::MIME"text/plain", ::ServerBrokenPreview) = error("Cannot forma
 struct ServerCatalogPreview end
 Base.show(io::IO, ::ServerCatalogPreview) = print(io, "first\nsecond\t", repeat("α", 1_000))
 
+@testset "package operation commands" begin
+    root = mktempdir()
+    instantiate = Sourcebooks.package_operation_command(root, "instantiate")
+    args = collect(String.(instantiate.exec))
+    @test "--color=yes" in args
+    @test "--project=$(root)" in args
+    @test "--startup-file=no" in args
+    @test any(arg -> occursin("Pkg.instantiate()", arg), args)
+
+    add = Sourcebooks.package_operation_command(root, "add", ["DataFrames", "TOML"])
+    add_args = collect(String.(add.exec))
+    @test any(arg -> occursin("[\"DataFrames\", \"TOML\"]", arg) &&
+        occursin("Pkg.PackageSpec", arg), add_args)
+
+    update_all = Sourcebooks.package_operation_command(root, "update")
+    @test any(arg -> occursin("Pkg.update()", arg), collect(String.(update_all.exec)))
+
+    resolve = Sourcebooks.package_operation_command(root, "resolve")
+    @test any(arg -> occursin("Pkg.resolve()", arg), collect(String.(resolve.exec)))
+
+    @test_throws ArgumentError Sourcebooks.package_operation_command(root, "add")
+    @test_throws ArgumentError Sourcebooks.package_operation_command(root, "add", ["bad name"])
+    @test_throws ArgumentError Sourcebooks.package_operation_command(root, "add", ["x; rm -rf /"])
+    @test_throws ArgumentError Sourcebooks.package_operation_command(root, "explode")
+end
+
 @testset "compact catalog previews" begin
     preview = Sourcebooks.catalog_preview(ServerCatalogPreview())
     @test startswith(preview, "first second ")
@@ -1545,6 +1571,87 @@ end
                 @test Set(diagnostic["cells"]) == Set([duplicate_id, "10000000-0000-4000-8000-000000000003"])
                 @test ws_send_action(ws, "delete_cell", Dict("cell_id" => duplicate_id))["type"] == "ack"
             end
+        end
+
+        @testset "package terminal streams output" begin
+            running = Sourcebooks.get_running_session(state, UUID(session_id))
+            @test running !== nothing
+            ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$session_id"
+            HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+                ws_receive_until(ws, msg -> msg["type"] == "session")
+
+                # A second operation is refused while one runs, and a stop keeps
+                # the interrupted state.
+                sleeper = `$(Base.julia_cmd()) --startup-file=no -e 'sleep(5)'`
+                Sourcebooks.start_package_job!(state, UUID(session_id), running;
+                    label="sleep", cmd=sleeper)
+                @test_throws ArgumentError Sourcebooks.start_package_job!(state,
+                    UUID(session_id), running; label="second", cmd=sleeper)
+                @test Sourcebooks.stop_package_job!(running)
+                stopped = ws_receive_until(ws, msg -> msg["type"] == "pkg_done")
+                @test stopped["status"] == "interrupted"
+                @test stopped["label"] == "sleep"
+
+                idle = ws_send_action(ws, "cancel_pkg")
+                @test idle["type"] == "ack"
+                @test idle["cancelled"] === false
+
+                rejected = ws_send_action(ws, "package_operation", Dict("op" => "explode"))
+                @test rejected["code"] == "invalid_argument"
+                bad_name = ws_send_action(ws, "package_operation",
+                    Dict("op" => "add", "names" => ["bad name"]))
+                @test bad_name["code"] == "invalid_argument"
+
+                state_before = ws_send_action(ws, "get_pkg_state")
+                @test state_before["type"] == "pkg_state"
+                @test state_before["status"] == "interrupted"
+                @test !haskey(state_before, "session")
+
+                probe_code = "println(\"first line\"); println(stderr, \"second line\"); " *
+                    "println(\"\e[31mred line\e[0m\"); print(\"trailing\"); exit(0)"
+                probe = `$(Base.julia_cmd()) --startup-file=no --color=yes -e $probe_code`
+                Sourcebooks.start_package_job!(state, UUID(session_id), running;
+                    label="probe", cmd=probe)
+
+                lines = String[]
+                done = nothing
+                for _ in 1:100
+                    message = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+                    if message["type"] == "pkg_output"
+                        @test message["label"] == "probe"
+                        push!(lines, message["line"])
+                    elseif message["type"] == "pkg_done"
+                        done = message
+                        break
+                    end
+                end
+                @test done !== nothing
+                @test done["status"] == "ok"
+                @test done["label"] == "probe"
+                @test "first line" in lines
+                @test "second line" in lines
+                @test "trailing" in lines
+                @test any(line -> occursin("red line", line) && occursin('\e', line), lines)
+
+                after = ws_send_action(ws, "get_pkg_state")
+                @test after["status"] == "ok"
+                @test after["lines"] == lines
+            end
+
+            # The buffer keeps the newest lines and drops the front.
+            counter_code = "for i in 1:2100; println(i); end"
+            counter = `$(Base.julia_cmd()) --startup-file=no -e $counter_code`
+            Sourcebooks.start_package_job!(state, UUID(session_id), running;
+                label="counter", cmd=counter)
+            deadline = time() + 120
+            while time() < deadline
+                Sourcebooks.package_state_payload(running)["status"] == "ok" && break
+                sleep(0.05)
+            end
+            payload = Sourcebooks.package_state_payload(running)
+            @test payload["status"] == "ok"
+            @test length(payload["lines"]) == Sourcebooks.PKG_OUTPUT_LIMIT
+            @test payload["lines"][end] == "2100"
         end
 
         @testset "session broadcast and shutdown notification" begin
