@@ -1,0 +1,214 @@
+"""
+    WorkerActionError
+
+A structured failure that the project worker reported for one action. The
+server turns it back into the WebSocket error code the UI expects.
+"""
+struct WorkerActionError <: Exception
+    code::String
+    message::String
+    extra::Dict{String,Any}
+end
+
+Base.showerror(io::IO, err::WorkerActionError) = print(io, err.message)
+
+function WorkerActionError(error::AbstractDict)
+    code = get(error, "kind", "internal")
+    message = get(error, "message", "Action failed.")
+    extra = Dict{String,Any}(error)
+    delete!(extra, "kind")
+    delete!(extra, "message")
+    return WorkerActionError(String(code), String(message), extra)
+end
+
+"""
+    WorkerLostError
+
+The project worker is gone or unreachable. The session keeps its last payload
+until the user restarts the project.
+"""
+struct WorkerLostError <: Exception
+    message::String
+end
+
+struct SaveFailedError <: Exception
+    message::String
+end
+
+function worker_call_error(err)
+    err isa InterruptException && rethrow()
+    if err isa Malt.TerminatedWorkerException || err isa Base.IOError
+        return WorkerLostError("The project worker stopped. Restart the project.")
+    end
+    return err
+end
+
+function worker_alive(worker)
+    return worker !== nothing && Malt.isrunning(worker)
+end
+
+"""
+    start_project_worker()
+
+Start one Malt worker in the server's boot environment. The worker loads
+Sourcebooks there, then points itself at a workbook project.
+"""
+function start_project_worker()
+    boot = Base.active_project()
+    boot === nothing && throw(ArgumentError(
+        "The server has no active project to boot a project worker from.",
+    ))
+    worker = Malt.Worker(exeflags=["--project=" * boot])
+    try
+        Malt.remote_eval_fetch(worker, :(using Sourcebooks))
+    catch
+        stop_project_worker(worker)
+        rethrow()
+    end
+    return worker
+end
+
+"""
+    stop_project_worker(worker)
+
+Stop a worker, with a short grace period before a hard kill. A busy worker does
+not answer a stop message, so the kill is the only way out of a tight loop.
+"""
+function stop_project_worker(worker)
+    worker === nothing && return nothing
+    try
+        Malt.stop(worker; exit_timeout=4, term_timeout=1)
+    catch err
+        err isa InterruptException && rethrow()
+        # A broken transport can prevent Malt from sending the exit request.
+        Malt.isrunning(worker) && kill(worker, Base.SIGKILL)
+        wait(worker.proc)
+    end
+    return nothing
+end
+
+function stop_running_session!(running::RunningSession)
+    workers = lock(running.lock) do
+        running.closed = true
+        workers = (running.worker, running.starting)
+        running.worker = running.starting = nothing
+        return workers
+    end
+    stop_package_job!(running)
+    foreach(stop_project_worker, workers)
+    # A worker still booting when close began must exit before close returns.
+    lock(running.worker_lock) do
+        nothing
+    end
+end
+
+function call_worker_open(worker, id::UUID, root::AbstractString)
+    result = try
+        Malt.remote_eval_fetch(worker, :(Sourcebooks.worker_open($(string(id)), $root)))
+    catch err
+        throw(worker_call_error(err))
+    end
+    result["ok"] || throw(WorkerActionError(result["error"]))
+    return result["snapshot"]
+end
+
+function call_worker_apply(worker, kind::AbstractString, data::AbstractDict)
+    return Malt.remote_eval_fetch(
+        worker,
+        :(Sourcebooks.worker_apply($(String(kind)), $data)),
+    )
+end
+
+function call_worker_read(worker, kind::AbstractString, data::AbstractDict)
+    return Malt.remote_eval_fetch(
+        worker,
+        :(Sourcebooks.worker_read($(String(kind)), $data)),
+    )
+end
+
+function call_worker_ping(worker)
+    return Malt.remote_eval_fetch(worker, :(Sourcebooks.worker_ping()))
+end
+
+function call_worker_snapshot(worker)
+    return Malt.remote_eval_fetch(worker, :(Sourcebooks.worker_snapshot()))
+end
+
+function current_worker(running::RunningSession)
+    return lock(running.lock) do
+        running.closed && throw(ArgumentError("The project is closed."))
+        return running.worker
+    end
+end
+
+function project_worker_call(f::Function, running::RunningSession)
+    worker = current_worker(running)
+    worker === nothing && throw(WorkerLostError("The project worker stopped. Restart the project."))
+    try
+        return f(worker)
+    catch err
+        error = worker_call_error(err)
+        if error isa WorkerLostError
+            lock(running.lock) do
+                running.worker === worker && (running.worker = nothing)
+            end
+            stop_project_worker(worker)
+        end
+        throw(error)
+    end
+end
+
+function worker_read(running::RunningSession, kind::AbstractString, data::AbstractDict)
+    return lock(running.worker_lock) do
+        result = project_worker_call(running) do worker
+            call_worker_read(worker, kind, data)
+        end
+        result["ok"] || throw(WorkerActionError(result["error"]))
+        return result["payload"]
+    end
+end
+
+"""
+    restart_worker!(running, session_id)
+
+Open the saved project in a new worker and return its structural frame. Edits
+wait until the new worker is ready. If open fails, keep the current worker.
+"""
+function restart_worker!(running::RunningSession, session_id::UUID)
+    return lock(running.worker_lock) do
+        old = current_worker(running)
+        if worker_alive(old) && running.save_error !== nothing
+            throw(ArgumentError("Save the project before reloading its environment. The last save failed."))
+        end
+        worker = start_project_worker()
+        frame = try
+            lock(running.lock) do
+                running.closed && throw(ArgumentError("The project is closed."))
+                running.starting = worker
+            end
+            snapshot = call_worker_open(worker, session_id, running.root)
+            lock(running.lock) do
+                running.closed && throw(ArgumentError("The project is closed."))
+                if !isempty(running.payload)
+                    running.version += 1
+                    running.seq += 1
+                end
+                install_payload!(running, snapshot)
+                running.worker = worker
+                running.starting = nothing
+                running.save_error = nothing
+                return current_session_frame_unlocked(session_id, running)
+            end
+        catch
+            closed = lock(running.lock) do
+                running.starting = nothing
+                return running.closed
+            end
+            stop_project_worker(worker)
+            closed && throw(ArgumentError("The project is closed."))
+            rethrow()
+        end
+        stop_project_worker(old)
+        return frame
+    end
+end

@@ -201,6 +201,23 @@ function print_card_payload(session::Session, id::UUID)
     )
 end
 
+function select_print_sheets(running::RunningSession, requested_sheet::Union{Nothing,AbstractString})
+    sheets, save_error = lock(running.lock) do
+        running.payload["sheets"], running.save_error
+    end
+    selected = sheets
+    if requested_sheet !== nothing && !isempty(requested_sheet)
+        selected = filter(sheet -> sheet["name"] == requested_sheet, selected)
+        isempty(selected) && return text_response(404, "Sheet not found.")
+        only(selected)["kind"] == "summary" || return text_response(400, "Only summary sheets can print.")
+    end
+    names = String[sheet["name"] for sheet in selected if sheet["kind"] == "summary"]
+    isempty(names) && return text_response(400, "This project has no summary sheets to print.")
+    save_error === nothing ||
+        return text_response(409, "Save the project before printing. The last save failed.")
+    return names
+end
+
 """
     serve_print_page(state, id, requested_sheet)
 
@@ -220,26 +237,19 @@ function serve_print_page(
     path = joinpath(state.frontend_dir, "print.html")
     isfile(path) || return text_response(500, "Print page not found.")
 
-    report = lock(running.lock) do
-        session = running.session
-        all_sheets = ordered_sheets(session)
-        if requested_sheet !== nothing && !isempty(requested_sheet)
-            filter!(sheet -> sheet.name == requested_sheet, all_sheets)
-            isempty(all_sheets) && return text_response(404, "Sheet not found.")
-            only(all_sheets).kind === :summary || return text_response(400, "Only summary sheets can print.")
-        end
-        summary_sheets = filter(sheet -> sheet.kind === :summary, all_sheets)
-        isempty(summary_sheets) && return text_response(400, "This project has no summary sheets to print.")
-        running.has_unsaved_changes &&
-            return text_response(409, "Save the project before printing. The last save failed.")
+    checked = select_print_sheets(running, requested_sheet)
+    checked isa HTTP.Response && return checked
 
-        return Dict(
-            "name" => session.project.name,
-            "sheets" => [Dict(
-                "name" => sheet.name,
-                "cards" => [print_card_payload(session, cell_id) for cell_id in sheet.display_order],
-            ) for sheet in summary_sheets],
-        )
+    report = lock(running.worker_lock) do
+        names = select_print_sheets(running, requested_sheet)
+        names isa HTTP.Response && return names
+        try
+            return worker_read(running, "print_report", Dict("sheets" => names))["report"]
+        catch err
+            err isa WorkerActionError && return text_response(400, err.message)
+            err isa WorkerLostError && return text_response(503, err.message)
+            rethrow()
+        end
     end
     report isa HTTP.Response && return report
 
@@ -455,6 +465,10 @@ function error_middleware(handler)
                 return error_response(400, err.msg)
             elseif err isa KeyError
                 return error_response(404, "Not found.")
+            elseif err isa WorkerActionError
+                return error_response(err.code == "not_found" ? 404 : 400, err.message)
+            elseif err isa WorkerLostError
+                return error_response(503, err.message)
             end
             @error "Failed to handle request." method=req.method target=req.target exception=(err, catch_backtrace())
             return error_response(500, "Internal server error.")

@@ -116,17 +116,15 @@ Wait for a package operation and publish its final state. A job that a newer
 one replaced keeps no state, so a late reader cannot overwrite the pane.
 """
 function finish_package_job!(state::ServerState, session_id::UUID, running::RunningSession,
-    job::Int, process::Base.Process, io::IO,
+    job::Int, process::Base.Process, io::IO, restart::Bool,
 )
     read_package_output!(state, session_id, running, job, io)
     status = try
         wait(process)
         lock(running.lock) do
             running.pkg_job == job || return :stale
-            running.pkg_process = nothing
             running.pkg_status === :interrupted && return :interrupted
-            running.pkg_status = success(process) ? :ok : :error
-            return running.pkg_status
+            return success(process) ? :ok : :error
         end
     catch err
         err isa InterruptException && rethrow()
@@ -134,15 +132,32 @@ function finish_package_job!(state::ServerState, session_id::UUID, running::Runn
     end
     status === :stale && return nothing
 
-    label = lock(running.lock) do
-        running.pkg_label
+    if restart && status === :ok
+        try
+            frame = restart_worker!(running, session_id)
+            broadcast_session!(state, session_id, frame)
+            broadcast_home!(state)
+        catch err
+            err isa InterruptException && rethrow()
+            status = :error
+            record_package_line!(state, session_id, running, job,
+                "Could not reload the package environment: $(sprint(showerror, err))")
+        end
     end
-    return broadcast_package!(state, session_id, Dict(
+    label = lock(running.lock) do
+        running.pkg_job == job || return nothing
+        running.pkg_process = nothing
+        running.pkg_status = status
+        return running.pkg_label
+    end
+    label === nothing && return nothing
+    broadcast_package!(state, session_id, Dict(
         "type" => "pkg_done",
         "label" => label,
         "status" => string(status),
         "done" => true,
     ))
+    return nothing
 end
 
 """
@@ -152,9 +167,10 @@ Start one package operation in a child process and stream its output. Only one
 job runs per session, so the second request fails with an argument error.
 """
 function start_package_job!(state::ServerState, session_id::UUID, running::RunningSession;
-    label::AbstractString, cmd::Cmd,
+    label::AbstractString, cmd::Cmd, restart::Bool=false,
 )
     job, process, pipe = lock(running.lock) do
+        running.closed && throw(ArgumentError("The project is closed."))
         running.pkg_process === nothing ||
             throw(ArgumentError("A package operation is already running."))
         running.pkg_job += 1
@@ -168,7 +184,7 @@ function start_package_job!(state::ServerState, session_id::UUID, running::Runni
         running.pkg_process = process
         return running.pkg_job, process, pipe
     end
-    @async finish_package_job!(state, session_id, running, job, process, pipe.out)
+    @async finish_package_job!(state, session_id, running, job, process, pipe.out, restart)
     return job
 end
 
@@ -180,9 +196,9 @@ Kill the running package operation, if any. The reader task publishes the
 """
 function stop_package_job!(running::RunningSession)
     process = lock(running.lock) do
-        running.pkg_status === :running && (running.pkg_status = :interrupted)
         process = running.pkg_process
-        running.pkg_process = nothing
+        (process === nothing || !Base.process_running(process)) && return nothing
+        running.pkg_status = :interrupted
         return process
     end
     process === nothing && return false

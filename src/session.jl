@@ -118,6 +118,8 @@ mutable struct Session
     import_error::Union{Nothing,Exception}
     stats::SessionStats
     saved_sheets::Set{String}
+    run_counter::Int
+    output_runs::Dict{UUID,Int}
 end
 
 """
@@ -364,6 +366,7 @@ function evaluate_cells!(s::Session)
         if failure === nothing
             s.statuses[cell.id] = :ok
             s.outputs[cell.id] = output
+            s.output_runs[cell.id] = (s.run_counter += 1)
         else
             s.statuses[cell.id] = :error
             s.diagnostics[cell.id] = failure
@@ -424,6 +427,8 @@ function evaluate_project(source::ProjectSource, cells::Dict{UUID,Cell},
         nothing,
         stats,
         Set(source.project.includes),
+        0,
+        Dict{UUID,Int}(),
     )
     evaluation_started = time_ns()
     session.import_error = evaluate_imports!(session)
@@ -453,6 +458,7 @@ function restart!(s::Session)
     s.workspace = new_workspace(s.project.name)
     s.statuses = copy(s.topology.statuses)
     s.outputs = Dict{UUID,Any}()
+    s.output_runs = Dict{UUID,Int}()
     s.logs = Dict{UUID,Vector{CellLog}}()
     # Parse, layer, and cycle diagnostics still describe cells that do not run.
     s.diagnostics = copy(s.topology.diagnostics)
@@ -888,6 +894,7 @@ function apply_change!(s::Session;
     old_topology = s.topology
     old_statuses = copy(s.statuses)
     old_outputs = copy(s.outputs)
+    old_output_runs = copy(s.output_runs)
     old_logs = copy(s.logs)
     old_diagnostics = copy(s.diagnostics)
     old_runtimes = copy(s.runtimes)
@@ -934,6 +941,7 @@ function apply_change!(s::Session;
 
     statuses = Dict{UUID,Symbol}()
     outputs = Dict{UUID,Any}()
+    output_runs = Dict{UUID,Int}()
     logs = Dict{UUID,Vector{CellLog}}()
     diagnostics = Dict{UUID,Exception}()
     runtimes = Dict{UUID,Float64}()
@@ -948,6 +956,7 @@ function apply_change!(s::Session;
         else
             statuses[id] = old_statuses[id]
             haskey(old_outputs, id) && (outputs[id] = old_outputs[id])
+            haskey(old_output_runs, id) && (output_runs[id] = old_output_runs[id])
             haskey(old_logs, id) && (logs[id] = old_logs[id])
             haskey(old_diagnostics, id) && (diagnostics[id] = old_diagnostics[id])
             haskey(old_runtimes, id) && (runtimes[id] = old_runtimes[id])
@@ -974,6 +983,7 @@ function apply_change!(s::Session;
             if get(statuses, id, :error) in (:ok, :blocked)
                 statuses[id] = :blocked
                 delete!(outputs, id)
+                delete!(output_runs, id)
                 delete!(runtimes, id)
             end
         end
@@ -1000,6 +1010,7 @@ function apply_change!(s::Session;
             if failure === nothing
                 statuses[id] = :ok
                 outputs[id] = output
+                output_runs[id] = (s.run_counter += 1)
             else
                 statuses[id] = :error
                 diagnostics[id] = failure
@@ -1011,6 +1022,7 @@ function apply_change!(s::Session;
         for id in affected
             if get(statuses, id, :error) === :blocked && haskey(outputs, id)
                 delete!(outputs, id)
+                delete!(output_runs, id)
                 delete!(runtimes, id)
                 push!(failed_runs, id)
             end
@@ -1030,6 +1042,7 @@ function apply_change!(s::Session;
     s.cells = new_cells
     s.statuses = statuses
     s.outputs = outputs
+    s.output_runs = output_runs
     s.logs = logs
     s.diagnostics = diagnostics
     s.definitions = new_definitions

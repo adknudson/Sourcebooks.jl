@@ -4,6 +4,7 @@ using Dates
 using HTTP
 using TOML
 using UUIDs
+using Malt
 using Sourcebooks
 import Markdown
 import MsgPack
@@ -729,6 +730,10 @@ end
         end
 
         @testset "api validation" begin
+            response = server_post(base * "/api/open", SERVER_TOKEN, Dict("path" => mktempdir()))
+            @test response.status == 400
+            @test occursin("Project.toml", response_msgpack(response)["error"])
+
             response = server_post(base * "/api/open", SERVER_TOKEN, Dict{String,Any}())
             @test response.status == 400
             @test haskey(response_msgpack(response), "error")
@@ -1065,6 +1070,12 @@ function ws_receive_until(ws, predicate; limit::Int=20)
     error("Did not receive matching WebSocket message within $limit frames.")
 end
 
+function server_apply!(state, session_id, kind, data=Dict{String,Any}())
+    running = Sourcebooks.get_running_session(state, UUID(session_id))
+    return Sourcebooks.worker_mutate!(state, UUID(session_id), running, kind,
+        Dict{String,Any}(data))
+end
+
 function ws_send_action(ws, type::AbstractString, payload::AbstractDict=Dict{String,Any}();
     request_id::String=string(uuid4()),
     session_id::Union{Nothing,AbstractString}=nothing,
@@ -1168,11 +1179,14 @@ end
             print_root = copy_server_example()
             print_id, running = Sourcebooks.open_session!(state, print_root)
             report_cell_id = uuid4()
-            Sourcebooks.add_cell!(running.session, "summary.jl",
-                "squares = [(n=i, square=i^2) for i in 1:25]";
-                id=report_cell_id, metadata=Dict("width" => "half", "title" => "Squares"))
-            Sourcebooks.add_sheet!(running.session, "appendix.jl"; kind=:summary)
-            save_project(running.session)
+            server_apply!(state, print_id, "add_cell", Dict(
+                "sheet" => "summary.jl",
+                "code" => "squares = [(n=i, square=i^2) for i in 1:25]",
+                "cell_id" => string(report_cell_id),
+                "metadata" => Dict("width" => "half", "title" => "Squares"),
+            ))
+            server_apply!(state, print_id, "add_sheet",
+                Dict("name" => "appendix.jl", "kind" => "summary"))
             before = response_msgpack(server_get("$base/api/sessions/$print_id"))
 
             report = server_get("$base/print/$print_id?sheet=summary.jl")
@@ -1204,11 +1218,21 @@ end
                 try
                     failed = ws_send_action(ws, "update_cell", update)
                     @test failed["type"] == "error"
-                    @test value(running.session, :squares) == 81
+                    snapshot = Sourcebooks.call_worker_snapshot(running.worker)
+                    entries = Dict(entry["name"] => entry for entry in snapshot["catalog"])
+                    @test entries["squares"]["preview"] == "81"
 
                     blocked_print = server_get("$base/print/$print_id?sheet=summary.jl")
                     @test blocked_print.status == 409
                     @test occursin("Save the project before printing", response_text(blocked_print))
+                    @test ws_send_action(ws, "restart_project")["type"] == "ack"
+                    @test server_get("$base/print/$print_id?sheet=summary.jl").status == 409
+                    worker = running.worker
+                    Sourcebooks.start_package_job!(state, print_id, running; label="reload",
+                        cmd=`$(Base.julia_cmd()) --startup-file=no -e 'exit()'`, restart=true)
+                    @test ws_receive_until(ws, msg -> msg["type"] == "pkg_done")["status"] == "error"
+                    @test running.worker === worker && Malt.isrunning(worker)
+                    @test occursin("Save the project", last(Sourcebooks.package_state_payload(running)["lines"]))
                 finally
                     rm(sheet_path)
                     mv(backup, sheet_path)
@@ -1908,14 +1932,17 @@ end
         end
 
         interrupted_url = "$ws_url&since_version=$(revision.version + 1)&since_seq=$(revision.seq + 1)"
-        @test_throws InterruptException Sourcebooks.mutate_session!(state, id) do session
-            Sourcebooks.add_cell!(session, "calculations.jl", "throw(InterruptException())")
+        HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+            ws_receive_until(ws, msg -> msg["type"] == "session")
+            reply = ws_send_action(ws, "add_cell", Dict("sheet" => "calculations.jl",
+                "code" => "throw(InterruptException())"))
+            @test reply["code"] == "interrupted"
         end
         HTTP.WebSockets.open(interrupted_url; headers=ws_headers) do ws
             reply = ws_receive_until(ws, msg -> msg["type"] in ("session", "session_synced"))
             @test reply["seq"] == revision.seq + 2
-            cells = get(get(reply, "session", Dict()), "cells", Dict())
-            @test any(cell -> cell["code"] == "throw(InterruptException())", values(cells))
+            @test any(cell -> cell["code"] == "throw(InterruptException())" && cell["status"] == "error",
+                values(reply["session"]["cells"]))
         end
     finally
         Sourcebooks.stop_server!(state)
@@ -1986,7 +2013,7 @@ end
             ))
             @test invalid["type"] == "error"
             @test invalid["code"] == "invalid_argument"
-            @test !haskey(Sourcebooks.get_cell(running.session, UUID(headline_id)).metadata, "extra")
+            @test !haskey(running.payload["cells"][headline_id]["metadata"], "extra")
 
             updated = ws_send_action(ws, "update_cell", Dict(
                 "cell_id" => headline_id, "metadata_patch" => Dict("width" => "third"),
@@ -2305,6 +2332,151 @@ end
     @test isempty(state.sessions)
 end
 
+@testset "project workers" begin
+    state, _ = start_test_server()
+    base = "http://127.0.0.1:$(state.port)"
+    ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
+    running1 = nothing
+    running2 = nothing
+    try
+        root1 = copy_server_example()
+        root2 = copy_server_example()
+        id1, running1 = Sourcebooks.open_session!(state, root1)
+        id2, running2 = Sourcebooks.open_session!(state, root2)
+        session1 = string(id1)
+        session2 = string(id2)
+
+        # Two projects run in two different processes.
+        @test running1.worker !== running2.worker
+        @test Sourcebooks.call_worker_ping(running1.worker) !=
+              Sourcebooks.call_worker_ping(running2.worker)
+
+        # Use the editor path so this test includes the server's locks.
+        worker1 = running1.worker
+        marker = joinpath(root1, "entered")
+        busy = @async try
+            server_apply!(state, id1, "update_cell", Dict(
+                "cell_id" => "10000000-0000-4000-8000-000000000003",
+                "code" => "weight = begin; touch($(repr(marker))); while true; end; end",
+            ))
+        catch err
+            err
+        end
+        @test timedwait(() -> isfile(marker), 30) == :ok
+        home = @async server_get("$base/api/home")
+        try
+            @test timedwait(() -> istaskdone(home), 5) == :ok
+        finally
+            istaskdone(home) || kill(worker1, Base.SIGKILL)
+        end
+        @test fetch(home).status == 200
+        ws_url2 = "ws://127.0.0.1:$(state.port)/ws?session_id=$session2"
+        HTTP.WebSockets.open(ws_url2; headers=ws_headers) do ws
+            ws_receive_until(ws, msg -> msg["type"] == "session")
+            reply = ws_send_action(ws, "set_folded", Dict(
+                "cell_id" => "10000000-0000-4000-8000-000000000003",
+                "folded" => true,
+            ))
+            @test reply["type"] == "ack"
+            @test server_get("$base/api/home").status == 200
+        end
+
+        # A hard kill leaves the server up. Project 1 reports the loss, then
+        # recovers on the restart action.
+        Malt.isrunning(worker1) && kill(worker1, Base.SIGKILL)
+        @test fetch(busy) isa Sourcebooks.WorkerLostError
+        ws_url1 = "ws://127.0.0.1:$(state.port)/ws?session_id=$session1"
+        HTTP.WebSockets.open(ws_url1; headers=ws_headers) do ws
+            ws_receive_until(ws, msg -> msg["type"] == "session")
+            lost = ws_send_action(ws, "set_folded", Dict(
+                "cell_id" => "10000000-0000-4000-8000-000000000003",
+                "folded" => false,
+            ))
+            @test lost["type"] == "error"
+            @test lost["code"] == "worker_lost"
+
+            recovered = ws_send_action(ws, "restart_project")
+            @test recovered["type"] == "ack"
+            @test recovered["kind"] == "structural"
+            @test recovered["session"]["status"] == "ready"
+            @test length(recovered["session"]["cells"]) == 9
+            @test running1.worker !== nothing
+            @test Sourcebooks.worker_alive(running1.worker)
+        end
+
+        # Project 2 never noticed.
+        snap2 = response_msgpack(server_get("$base/api/sessions/$session2"))
+        @test snap2["status"] == "ready"
+
+        # A package change reopens the project in a fresh worker with the same
+        # session id.
+        sheet_path = joinpath(root2, "src", "inputs.jl")
+        entered = joinpath(root2, "reloading")
+        release = joinpath(root2, "continue")
+        gate = "weight = begin\n    touch($(repr(entered)))\n    while !isfile($(repr(release)))\n        sleep(0.02)\n    end\n    1\nend"
+        write(sheet_path, replace(read(sheet_path, String), "weight = 1" => gate))
+        Sourcebooks.start_package_job!(state, id2, running2; label="reload",
+            cmd=`$(Base.julia_cmd()) --startup-file=no -e 'exit()'`, restart=true)
+        @test timedwait(() -> isfile(entered), 45) == :ok
+        @test Sourcebooks.package_state_payload(running2)["status"] == "running"
+        cell_id = "10000000-0000-4000-8000-000000000003"
+        edit = @async server_apply!(state, id2, "set_folded", Dict("cell_id" => cell_id, "folded" => false))
+        yield()
+        touch(release)
+        fetch(edit)
+        @test timedwait(() -> Sourcebooks.package_state_payload(running2)["status"] == "ok", 15) == :ok
+        @test !running2.payload["cells"][cell_id]["folded"]
+        @test !Sourcebooks.call_worker_snapshot(running2.worker)["cells"][cell_id]["folded"]
+        @test running2.payload["id"] == session2
+        @test running2.payload["status"] == "ready"
+
+        # Closing a project stops its worker.
+        worker2 = running2.worker
+        @test Sourcebooks.close_session!(state, id2)
+        @test !Malt.isrunning(worker2)
+
+        # Server shutdown stops the remaining worker.
+        worker1 = running1.worker
+        Sourcebooks.stop_server!(state)
+        @test !Malt.isrunning(worker1)
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
+@testset "shutdown during project open" begin
+    state, _ = start_test_server()
+    root = copy_server_example()
+    sheet = joinpath(root, "src", "inputs.jl")
+    entered = joinpath(root, "entered")
+    release = joinpath(root, "release")
+    gate = "weight = begin\n    touch($(repr(entered)))\n    while !isfile($(repr(release)))\n        sleep(0.02)\n    end\n    1\nend"
+    write(sheet, replace(read(sheet, String), "weight = 1" => gate))
+    try
+        opening = @async Sourcebooks.open_session!(state, root)
+        @test timedwait(() -> isfile(entered), 45) == :ok
+        duplicate = @async Sourcebooks.open_session!(state, root)
+        other = @async Sourcebooks.open_session!(state, copy_server_example())
+        try
+            @test timedwait(() -> istaskdone(other), 45) == :ok
+        finally
+            istaskdone(other) || touch(release)
+        end
+        _, live = fetch(other)
+        @test !istaskdone(duplicate)
+        pending_worker = state.opening[realpath(root)].starting
+        live_worker = live.worker
+        Sourcebooks.stop_server!(state)
+        @test !Malt.isrunning(live_worker) && !Malt.isrunning(pending_worker)
+        @test_throws TaskFailedException fetch(opening)
+        @test_throws TaskFailedException fetch(duplicate)
+        @test isempty(state.sessions) && isempty(state.opening)
+    finally
+        touch(release)
+        Sourcebooks.stop_server!(state)
+    end
+end
+
 @testset "restart project action" begin
     state, _ = start_test_server()
     base = "http://127.0.0.1:$(state.port)"
@@ -2317,8 +2489,13 @@ end
         HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
             ws_receive_until(ws, msg -> msg["type"] == "session")
             before = response_msgpack(server_get("$base/api/sessions/$session_id"))
+            sheet_path = joinpath(root, "src", "inputs.jl")
+            saved = read(sheet_path, String) * "\n# External edit.\n"
+            write(sheet_path, saved)
             reply = ws_send_action(ws, "restart_project")
             @test reply["type"] == "ack"
+            @test read(sheet_path, String) == saved
+            @test !haskey(reply, "wait_seconds")
             @test reply["session"]["id"] == session_id
             @test reply["session"]["last_saved"] == before["last_saved"]
             @test reply["session"]["stats"]["cells_evaluated"] > 0
@@ -2327,7 +2504,7 @@ end
             end
 
             held = Channel{Nothing}(1)
-            holder = @async lock(running.lock) do
+            holder = @async lock(running.worker_lock) do
                 put!(held, nothing)
                 sleep(0.6)
             end
@@ -2340,7 +2517,69 @@ end
             @test haskey(waited, "wait_seconds")
             @test waited["wait_seconds"] >= 0.4
             @test elapsed >= 0.4
+
+            ws_send_action(ws, "add_cell", Dict("sheet" => "calculations.jl", "code" => "slow_restart = sleep(0.35)"))
+            uncontended = ws_send_action(ws, "restart_project")
+            @test uncontended["type"] == "ack"
+            @test !haskey(uncontended, "wait_seconds")
         end
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
+@testset "worker snapshots render workbook HTML once per cell run" begin
+    state, _ = start_test_server()
+    try
+        root = mktempdir()
+        new_project(root; name="RenderWorkbook", imports=String[])
+        id, running = Sourcebooks.open_session!(state, root)
+        url = "http://127.0.0.1:$(state.port)/api/sessions/$id"
+        _, fixture = server_apply!(state, id, "add_cell", Dict(
+            "sheet" => "sheet1.jl",
+            "code" => """
+                begin
+                    mutable struct WorkbookHTML
+                        renders::Int
+                    end
+                    Base.show(io::IO, ::WorkbookHTML) = print(io, "workbook preview")
+                    function Base.show(io::IO, ::MIME"text/html", value::WorkbookHTML)
+                        value.renders += 1
+                        print(io, "<b>", value.renders, "</b>")
+                    end
+                    shared_preview = WorkbookHTML(0)
+                end;
+                """,
+        ))
+        code = "preview = shared_preview"
+        _, added = server_apply!(state, id, "add_cell", Dict("sheet" => "sheet1.jl", "code" => code))
+        cell_id = added["cell_id"]
+        initial = response_msgpack(server_get(url))
+        output = initial["cells"][cell_id]["output"]
+        @test output == Dict("mime" => "text/html", "body" => "<b>1</b>")
+        entry = only(filter(entry -> entry["name"] == "preview", initial["catalog"]))
+        @test endswith(entry["value_type"], "WorkbookHTML")
+        @test entry["preview"] == "workbook preview"
+
+        fold, _ = server_apply!(state, id, "set_folded", Dict("cell_id" => fixture["cell_id"], "folded" => true))
+        @test fold.session["stats"]["cells_evaluated"] == 0
+        @test fold.kind == "status"
+        @test only(keys(fold.session["cells"])) == fixture["cell_id"]
+        @test response_msgpack(server_get(url))["cells"][cell_id]["output"] == output
+        @test Sourcebooks.call_worker_snapshot(running.worker)["cells"][cell_id]["output"] == output
+
+        # The cell returns the same object on every run. Each run needs a new render.
+        rerun, _ = server_apply!(state, id, "update_cell", Dict("cell_id" => cell_id, "force_run" => true))
+        @test rerun.session["cells"][cell_id]["output"]["body"] == "<b>2</b>"
+        hidden, _ = server_apply!(state, id, "update_cell", Dict("cell_id" => cell_id, "code" => code * ";"))
+        @test hidden.session["cells"][cell_id]["output"] === nothing
+        shown, _ = server_apply!(state, id, "update_cell", Dict("cell_id" => cell_id, "code" => code))
+        @test shown.session["cells"][cell_id]["output"]["body"] == "<b>3</b>"
+
+        @test_throws Sourcebooks.WorkerActionError server_apply!(state, id, "add_cell",
+            Dict("sheet" => "sheet1.jl", "code" => "throw(InterruptException())"))
+        interrupted = response_msgpack(server_get(url))
+        @test interrupted["cells"][cell_id]["output"] == shown.session["cells"][cell_id]["output"]
     finally
         Sourcebooks.stop_server!(state)
     end

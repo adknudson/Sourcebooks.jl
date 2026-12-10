@@ -1,24 +1,26 @@
 """
     RunningSession
 
-A live `Session`, when the launcher opened it, when it last saved, and a lock
-that serializes edits and snapshots for this session. `layout` caches the
-opaque browser layout string, and `layout_version` lets clients ignore an older
-snapshot after a newer layout message. `version` advances when the structure of
-the session changes, and `seq` advances with every revision frame. The package
-job fields hold the newest terminal lines, the job state, its label, the child
-process, and a job number that marks a reader as current.
+One live project on the server. The server keeps the newest worker payload, the
+layout, the revision counters, and the worker handle. `lock` guards those
+fields. `worker_lock` orders worker calls without blocking cached reads or
+server shutdown.
 """
 mutable struct RunningSession
-    const session::Session
+    const root::String
     const opened_at::String
     last_saved::String
-    has_unsaved_changes::Bool
-    layout::Union{Nothing,String}
-    layout_version::Int
     version::Int
     seq::Int
+    layout::Union{Nothing,String}
+    layout_version::Int
+    payload::Dict{String,Any}
+    worker::Union{Nothing,Malt.Worker}
+    starting::Union{Nothing,Malt.Worker}
+    closed::Bool
+    save_error::Union{Nothing,String}
     const lock::ReentrantLock
+    const worker_lock::ReentrantLock
     pkg_lines::Vector{String}
     pkg_status::Symbol
     pkg_label::String
@@ -26,9 +28,12 @@ mutable struct RunningSession
     pkg_job::Int
 end
 
-RunningSession(session::Session, opened_at::String, layout::Union{Nothing,String}=nothing) =
-    RunningSession(session, opened_at, opened_at, false, layout, 0, 0, 0, ReentrantLock(),
+function RunningSession(root::String, layout::Union{Nothing,String})
+    opened = timestamp()
+    return RunningSession(root, opened, opened, 0, 0, layout, 0, Dict{String,Any}(),
+        nothing, nothing, false, nothing, ReentrantLock(), ReentrantLock(),
         String[], :idle, "", nothing, 0)
+end
 
 """
     ClientConnection
@@ -49,8 +54,8 @@ end
 
 Everything one local server owns: the resolved options, the bound port, the
 session token, the recent projects file, live sessions, and connected WebSocket
-clients. `lock` protects `sessions` and `clients`. `load_lock` serializes project
-opens and creates without blocking status reads.
+clients. `lock` guards the session and client registries. Requests to open the
+same directory wait on `opened`. `load_lock` guards file creation and config writes.
 """
 mutable struct ServerState
     options::SourcebooksOptions
@@ -59,8 +64,10 @@ mutable struct ServerState
     config_path::String
     frontend_dir::String
     sessions::Dict{UUID,RunningSession}
+    opening::Dict{String,RunningSession}
     clients::Dict{UUID,ClientConnection}
     lock::ReentrantLock
+    opened::Threads.Condition
     load_lock::ReentrantLock
     http::Union{Nothing,HTTP.Server}
 end
@@ -126,6 +133,7 @@ function start_server(;
     isempty(token) && throw(ArgumentError("The session token cannot be empty."))
 
     exact_port = port === nothing ? options.port : Int(port)
+    state_lock = ReentrantLock()
     state = ServerState(
         options,
         exact_port === nothing ? options.port_hint : exact_port,
@@ -133,8 +141,10 @@ function start_server(;
         abspath(String(config_path)),
         root,
         Dict{UUID,RunningSession}(),
+        Dict{String,RunningSession}(),
         Dict{UUID,ClientConnection}(),
-        ReentrantLock(),
+        state_lock,
+        Threads.Condition(state_lock),
         ReentrantLock(),
         nothing,
     )
@@ -157,11 +167,17 @@ Close connected WebSocket clients, stop the HTTP server, and forget the running
 sessions.
 """
 function stop_server!(state::ServerState)
-    clients = lock(state.lock) do
-        snapshot = collect(values(state.clients))
+    server, clients, sessions = lock(state.lock) do
+        server = state.http
+        state.http = nothing
+        clients = collect(values(state.clients))
+        sessions = union(values(state.sessions), values(state.opening))
         empty!(state.clients)
-        return snapshot
+        empty!(state.sessions)
+        notify(state.opened)
+        return server, clients, sessions
     end
+    foreach(stop_running_session!, sessions)
     for client in clients
         try
             close(client.ws)
@@ -170,17 +186,7 @@ function stop_server!(state::ServerState)
         end
     end
 
-    server = state.http
-    state.http = nothing
     server === nothing || HTTP.forceclose(server)
-    sessions = lock(state.lock) do
-        snapshot = collect(values(state.sessions))
-        empty!(state.sessions)
-        return snapshot
-    end
-    for running in sessions
-        stop_package_job!(running)
-    end
     return state
 end
 
@@ -313,16 +319,16 @@ end
 
 function session_payload(id::UUID, running::RunningSession)
     return lock(running.lock) do
-        session = running.session
+        payload = running.payload
         return Dict(
             "id" => string(id),
-            "name" => session.project.name,
-            "root" => session.root,
-            "status" => string(project_status(session)),
+            "name" => payload["name"],
+            "root" => payload["root"],
+            "status" => payload["status"],
             "opened_at" => running.opened_at,
             "last_saved" => running.last_saved,
-            "cells" => length(session.cells),
-            "sheets" => length(session.sheets),
+            "cells" => length(payload["cells"]),
+            "sheets" => length(payload["sheets"]),
         )
     end
 end
@@ -356,20 +362,6 @@ function home_payload(state::ServerState)
     )
 end
 
-function register_session!(state::ServerState, session::Session)
-    id = uuid4()
-    running = RunningSession(session, timestamp(), read_layout(state.config_path, session.root))
-    lock(state.lock) do
-        state.sessions[id] = running
-    end
-    record_recent!(session.root;
-        name=session.project.name,
-        config_path=state.config_path,
-        limit=state.options.recent_limit,
-    )
-    return id, running
-end
-
 """
     open_session!(state, root)
 
@@ -380,28 +372,44 @@ function open_session!(state::ServerState, root::AbstractString)
     path = canonical_path(root)
     isdir(path) || throw(ArgumentError("Project directory not found: $path."))
 
-    result = lock(state.load_lock) do
-        existing = lock(state.lock) do
-            for (id, running) in state.sessions
-                same_path(running.session.root, path) && return (id, running)
+    key = realpath(path)
+    id, running, is_new = lock(state.lock) do
+        while haskey(state.opening, key) && state.http !== nothing
+            wait(state.opened)
+        end
+        state.http === nothing && throw(ArgumentError("The server has stopped."))
+        for (id, running) in state.sessions
+            same_path(running.root, path) && return id, running, false
+        end
+        running = RunningSession(path, read_layout(state.config_path, path))
+        state.opening[key] = running
+        return uuid4(), running, true
+    end
+    try
+        is_new && restart_worker!(running, id)
+        name = session_payload(id, running)["name"]
+        lock(state.load_lock) do
+            record_recent!(running.root; name, config_path=state.config_path, limit=state.options.recent_limit)
+        end
+        if is_new
+            lock(state.lock) do
+                state.http === nothing && throw(ArgumentError("The server has stopped."))
+                state.sessions[id] = running
             end
-            return nothing
         end
-        if existing !== nothing
-            id, running = existing
-            record_recent!(running.session.root;
-                name=running.session.project.name,
-                config_path=state.config_path,
-                limit=state.options.recent_limit,
-            )
-            return id, running
+    catch
+        is_new && stop_running_session!(running)
+        rethrow()
+    finally
+        if is_new
+            lock(state.lock) do
+                delete!(state.opening, key)
+                notify(state.opened)
+            end
         end
-
-        session = open_project(path)
-        return register_session!(state, session)
     end
     broadcast_home!(state)
-    return result
+    return id, running
 end
 
 """
@@ -446,7 +454,7 @@ function create_session!(state::ServerState;
     clean_module = strip(module_name)
     module_name = isempty(clean_module) ? normalize_module_name(clean_folder) : clean_module
 
-    result = lock(state.load_lock) do
+    lock(state.load_lock) do
         # Keep the empty-folder check and the write together, so two requests
         # cannot claim the same folder.
         if ispath(path)
@@ -455,11 +463,11 @@ function create_session!(state::ServerState;
                 "The project folder $(repr(clean_folder)) is not empty.",
             ))
         end
-        session = new_project(path; name=module_name)
-        return register_session!(state, session)
+        # Creating the package is file work. The worker opens the result, so
+        # the first evaluation already uses the workbook environment.
+        new_project(path; name=module_name)
     end
-    broadcast_home!(state)
-    return result
+    return open_session!(state, path)
 end
 
 """
@@ -471,7 +479,8 @@ function close_session!(state::ServerState, id::UUID)
     running = lock(state.lock) do
         get(state.sessions, id, nothing)
     end
-    running === nothing || stop_package_job!(running)
+    running === nothing && return false
+    stop_running_session!(running)
     removed = lock(state.lock) do
         haskey(state.sessions, id) || return false
         delete!(state.sessions, id)
