@@ -182,7 +182,7 @@ function EditorApp() {
     const structural = frame?.kind === "structural" || !sessionRef.current;
     const merged = structural
       ? nextSession
-      : mergeSession(sessionRef.current, nextSession, { drafts: localCodesRef.current });
+      : mergeSession(sessionRef.current, nextSession);
 
     sessionRef.current = merged;
     setSession(merged);

@@ -1,41 +1,35 @@
 import { sourceHash } from "./SourceHash.js";
 
 /**
- * Apply one session revision to the client state.
- *
- * Structural frames carry the full session and replace it. Value and status
- * frames carry only the fields that changed; merging keeps the stable cell
- * objects and keys so the editor does not repaint unchanged outputs.
+ * Merge a value or status frame. Keep unchanged cells by identity.
  *
  * @param {any} current
  * @param {any} patch
- * @param {{ drafts?: Record<string, string> }} [options]
  * @returns {any}
  */
-export function mergeSession(current, patch, { drafts = {} } = {}) {
+export function mergeSession(current, patch) {
   if (!patch) return current;
   if (!current) return patch;
 
   const merged = { ...current, ...patch };
   const cells = { ...(current.cells ?? {}) };
   for (const [id, delta] of Object.entries(patch.cells ?? {})) {
-    const base = cells[id];
-    if (!base) {
-      cells[id] = { ...delta };
-      continue;
-    }
-
-    const next = { ...base, ...delta };
-    const local = drafts[id];
-    // The user may have typed again while the server ran the older text. Drop
-    // that output so the editor never shows a value from stale source.
-    if (delta.source_hash && local !== undefined && sourceHash(local) !== delta.source_hash) {
-      next.output = base.output;
-      next.error = base.error;
-      next.runtime_ns = base.runtime_ns;
-    }
-    cells[id] = next;
+    cells[id] = { ...cells[id], ...delta };
   }
   merged.cells = cells;
   return merged;
+}
+
+/**
+ * Keep the last displayed result while the draft differs from saved code.
+ * Undo can reveal the latest server result without another run.
+ *
+ * @param {any} cell
+ * @param {string} localCode
+ * @param {any} [previous]
+ */
+export function cellResult(cell, localCode, previous = null) {
+  const matches = localCode === cell.code ||
+    (cell.source_hash && sourceHash(localCode) === cell.source_hash);
+  return matches ? cell : previous;
 }

@@ -1,5 +1,5 @@
 import { h } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { CellInput } from "./CellInput.js";
 import { CellOutput } from "./CellOutput.js";
@@ -7,6 +7,7 @@ import { DiagnosticLinks } from "./DiagnosticLinks.js";
 import { RunArea } from "./RunArea.js";
 import { dependencyLabels } from "../common/Dependencies.js";
 import { usePopoverPosition } from "../common/Popover.js";
+import { cellResult } from "../common/Session.js";
 import { SUMMARY_WIDTHS, summaryTitle, summaryWidth } from "../common/Summary.js";
 
 const html = htm.bind(h);
@@ -72,6 +73,9 @@ export function Cell({
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = usePopoverPosition(menuOpen, "end", cell.id);
   const codeDiffers = localCode !== cell.code;
+  const lastResult = useRef(null);
+  const result = cellResult(cell, localCode, lastResult.current);
+  lastResult.current = result;
   const otherSheets = compatibleSheets.filter((sheet) => sheet.name !== cell.sheet);
   const summary = cell.layer === "summary";
   const width = summaryWidth(cell.metadata);
@@ -252,7 +256,7 @@ export function Cell({
           ${cell.disabled ? html`<span class="sb-pill-disabled">Disabled</span>` : null}
           ${codeDiffers ? html`<span class="sb-pill-dirty">Unsaved edit</span>` : null}
           <${RunArea}
-            runtimeNs=${cell.runtime_ns}
+            runtimeNs=${result?.runtime_ns}
             running=${running}
             disabled=${cell.disabled}
             codeDiffers=${codeDiffers}
@@ -299,20 +303,23 @@ export function Cell({
       <div class=${summary ? "sb-cell-body sb-summary-card" : "sb-cell-body"}>
         ${summary ? header : null}
 
-        ${cell.output
+        ${result?.output
           ? html`
               <div class="sb-cell-output">
-                <${CellOutput} output=${cell.output} onPage=${(page) => onOutputPage(cell.id, page)} />
+                <${CellOutput}
+                  output=${result.output}
+                  onPage=${result.output === cell.output ? (page) => onOutputPage(cell.id, page) : undefined}
+                />
               </div>
             `
           : null}
 
-        ${cell.error
+        ${result?.error
           ? html`
-              <div class="sb-cell-error ${cell.status}">
-                <strong class="sb-error-type">${cell.error.type}</strong>
-                <pre class="sb-error-message">${cell.error.message}</pre>
-                <${DiagnosticLinks} cellIds=${cell.error.cells} cells=${cells} onJump=${onJump} />
+              <div class="sb-cell-error ${result.status}">
+                <strong class="sb-error-type">${result.error.type}</strong>
+                <pre class="sb-error-message">${result.error.message}</pre>
+                <${DiagnosticLinks} cellIds=${result.error.cells} cells=${cells} onJump=${onJump} />
               </div>
             `
           : null}
@@ -350,7 +357,7 @@ export function Cell({
                   ? null
                   : html`
                       <${RunArea}
-                        runtimeNs=${cell.runtime_ns}
+                        runtimeNs=${result?.runtime_ns}
                         running=${running}
                         disabled=${cell.disabled}
                         codeDiffers=${codeDiffers}

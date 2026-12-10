@@ -1586,7 +1586,26 @@ end
             @test !haskey(folded["session"]["cells"][new_id], "output")
             @test folded["session"]["cells"][new_id]["folded"] === true
 
-            revision = (version=folded["version"], seq=folded["seq"])
+            providers = [ws_send_action(ws, "add_cell", Dict(
+                "sheet" => "calculations.jl",
+                "code" => "duplicate_frame_binding = $i",
+            ))["cell_id"] for i in 1:3]
+            diagnostics = ws_send_action(ws, "update_cell", Dict(
+                "cell_id" => last(providers),
+                "code" => "distinct_frame_binding = 3",
+            ))
+            unchanged_code = get(diagnostics["session"]["cells"], first(providers), nothing)
+            @test unchanged_code !== nothing
+            if unchanged_code !== nothing
+                @test Set(unchanged_code["error"]["cells"]) == Set(providers[1:2])
+            end
+
+            revision = (version=diagnostics["version"], seq=diagnostics["seq"])
+        end
+
+        HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+            ws_receive_until(ws, msg -> msg["type"] == "session")
+            @test ws_send_action(ws, "set_layout", Dict("layout" => "{}"))["layout_version"] == 1
         end
 
         # A reconnecting page that already holds this revision skips a render.
@@ -1597,6 +1616,8 @@ end
             synced = ws_receive_until(ws, msg -> msg["type"] == "session_synced")
             @test synced["version"] == revision.version
             @test synced["seq"] == revision.seq
+            @test get(synced, "layout", nothing) == "{}"
+            @test get(synced, "layout_version", nothing) == 1
         end
 
         # A page that missed a revision gets the full snapshot instead.
@@ -1606,6 +1627,31 @@ end
             full = ws_receive_until(ws, msg -> msg["type"] == "session")
             @test full["kind"] == "structural"
             @test full["seq"] == revision.seq
+        end
+
+        HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+            ws_receive_until(ws, msg -> msg["type"] == "session")
+            path = joinpath(root, "src", "calculations.jl")
+            mv(path, path * ".backup")
+            mkdir(path)
+            try
+                failed = ws_send_action(ws, "add_cell", Dict(
+                    "sheet" => "calculations.jl",
+                    "code" => "unsaved_frame_binding = 1",
+                ))
+                @test failed["type"] == "error"
+            finally
+                rm(path)
+                mv(path * ".backup", path)
+            end
+        end
+
+        HTTP.WebSockets.open(sync_url; headers=ws_headers) do ws
+            reply = ws_receive_until(ws, msg -> msg["type"] in ("session", "session_synced"))
+            @test reply["seq"] == revision.seq + 1
+            @test reply["version"] == revision.version + 1
+            cells = get(get(reply, "session", Dict()), "cells", Dict())
+            @test any(cell -> cell["code"] == "unsaved_frame_binding = 1", values(cells))
         end
     finally
         Sourcebooks.stop_server!(state)

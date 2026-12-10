@@ -35,6 +35,7 @@ function session_fingerprint(session::Session)
     cells = Dict{UUID,NamedTuple}()
     for cell in ordered_cells(session)
         output = get(session.outputs, cell.id, nothing)
+        status = get(session.statuses, cell.id, :error)
         cells[cell.id] = (
             code = cell.code,
             sheet = cell.sheet,
@@ -42,7 +43,8 @@ function session_fingerprint(session::Session)
             folded = cell.folded,
             disabled = cell.disabled,
             metadata = cell.metadata,
-            status = get(session.statuses, cell.id, :error),
+            status = status,
+            error = cell_error_payload(session, cell, status),
             runtime = get(session.runtimes, cell.id, nothing),
             output = output === nothing ? zero(UInt) : objectid(output),
         )
@@ -158,11 +160,8 @@ function session_patch_payload_unlocked(
     cells = Dict{String,Any}()
     for cell in ordered_cells(session)
         cell.id in changed || continue
-        payload = cell_state_payload(session, cell)
+        payload = cell_state_payload(session, cell; include_output=kind != "status")
         payload["source_hash"] = source_hash(cell.code)
-        # A status frame leaves the old output in place. The merge on the client
-        # keeps it because the frame has no "output" key.
-        kind == "status" && delete!(payload, "output")
         cells[string(cell.id)] = payload
     end
 
@@ -209,15 +208,14 @@ The structural frame a client receives when it subscribes or reconnects. It
 does not advance the counters because it reports state, not a new revision.
 """
 function current_session_frame(id::UUID, running::RunningSession)
-    payload, seq, version = lock(running.lock) do
-        (
-            session_state_payload_unlocked(id, running),
-            running.seq,
-            running.version,
-        )
+    return lock(running.lock) do
+        current_session_frame_unlocked(id, running)
     end
-    return SessionFrame("structural", seq, version, payload)
 end
+
+current_session_frame_unlocked(id::UUID, running::RunningSession) = SessionFrame(
+    "structural", running.seq, running.version, session_state_payload_unlocked(id, running),
+)
 
 function session_reply(
     type::AbstractString,

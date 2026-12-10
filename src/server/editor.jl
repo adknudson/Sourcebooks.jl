@@ -111,12 +111,11 @@ function visible_cell_output(session::Session, cell::Cell)
     return get(session.outputs, cell.id, nothing)
 end
 
-function cell_state_payload(session::Session, cell::Cell)
+function cell_state_payload(session::Session, cell::Cell; include_output::Bool=true)
     inspected = inspect(session, cell.id)
-    output = render_cell_output(visible_cell_output(session, cell))
     runtime_ns = haskey(session.runtimes, cell.id) ? round(Int64, session.runtimes[cell.id] * 1e9) : nothing
 
-    return Dict(
+    payload = Dict{String,Any}(
         "id" => string(cell.id),
         "sheet" => cell.sheet,
         "layer" => string(cell.layer),
@@ -128,9 +127,12 @@ function cell_state_payload(session::Session, cell::Cell)
         "definitions" => [string(sym) for sym in inspected.definitions],
         "references" => [string(sym) for sym in inspected.references],
         "runtime_ns" => runtime_ns,
-        "output" => output,
         "error" => cell_error_payload(session, cell, inspected.status),
     )
+    if include_output
+        payload["output"] = render_cell_output(visible_cell_output(session, cell))
+    end
+    return payload
 end
 
 function catalog_preview(value)
@@ -289,8 +291,8 @@ end
 """
     mutate_session!(f, state, id; sender_id=nothing)
 
-Run `f(session)` under the session lock, auto-save the project files, and
-broadcast the updated snapshot to other clients watching the same session.
+Run `f(session)` under the session lock and save the project files. Publish the
+live revision even if the save fails, because the mutation already took effect.
 """
 function mutate_session!(f::Function, state::ServerState, id::UUID;
     sender_id::Union{Nothing,UUID}=nothing,
@@ -298,19 +300,31 @@ function mutate_session!(f::Function, state::ServerState, id::UUID;
     running = get_running_session(state, id)
     running === nothing && throw(KeyError(id))
 
-    frame, extra = lock(running.lock) do
-        before = session_fingerprint(running.session)
-        extra_value = f(running.session)
-        running.has_unsaved_changes = true
-        save_project(running.session)
-        running.has_unsaved_changes = false
-        running.last_saved = timestamp()
-        after = session_fingerprint(running.session)
-        return begin_revision!(id, running, before, after), extra_value
+    frame = nothing
+    saved = false
+    extra = try
+        lock(running.lock) do
+            before = session_fingerprint(running.session)
+            extra_value = f(running.session)
+            running.has_unsaved_changes = true
+            try
+                save_project(running.session)
+                running.has_unsaved_changes = false
+                running.last_saved = timestamp()
+                saved = true
+            finally
+                after = session_fingerprint(running.session)
+                frame = begin_revision!(id, running, before, after)
+            end
+            return extra_value
+        end
+    finally
+        if frame !== nothing
+            # On a failed save the sender gets an error reply instead of a revision ack.
+            broadcast_session!(state, id, frame; exclude_client=saved ? sender_id : nothing)
+            broadcast_home!(state)
+        end
     end
-
-    broadcast_session!(state, id, frame; exclude_client=sender_id)
-    broadcast_home!(state)
     return frame, extra
 end
 

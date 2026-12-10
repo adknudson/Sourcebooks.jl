@@ -510,6 +510,24 @@ function request_query_int(req::HTTP.Request, key::AbstractString)
     return tryparse(Int, raw)
 end
 
+function initial_session_reply(req::HTTP.Request, id::UUID, running::RunningSession)
+    since_version = request_query_int(req, "since_version")
+    since_seq = request_query_int(req, "since_seq")
+    return lock(running.lock) do
+        if since_version == running.version && since_seq == running.seq
+            return Dict{String,Any}(
+                "type" => "session_synced",
+                "seq" => running.seq,
+                "version" => running.version,
+                "session_id" => string(id),
+                "layout" => running.layout,
+                "layout_version" => running.layout_version,
+            )
+        end
+        return session_reply("session", current_session_frame_unlocked(id, running))
+    end
+end
+
 function handle_websocket(state::ServerState, stream)
     req = stream.message
     if !authorized(state, req)
@@ -532,31 +550,21 @@ function handle_websocket(state::ServerState, stream)
                 )) || return
 
                 if requested_session !== nothing && !isempty(requested_session)
-                    initial_reply = try
-                        session_id = parse_uuid_value(requested_session, "session id")
-                        running = get_running_session(state, session_id)
-                        running === nothing && throw(KeyError(session_id))
-                        set_client_session!(state, client, session_id)
-                        frame = current_session_frame(session_id, running)
-                        # A reconnecting page already holds this revision, so it
-                        # keeps its editor state instead of rendering again.
-                        since_version = request_query_int(req, "since_version")
-                        since_seq = request_query_int(req, "since_seq")
-                        if since_version == frame.version && since_seq == frame.seq
-                            Dict{String,Any}(
-                                "type" => "session_synced",
-                                "seq" => frame.seq,
-                                "version" => frame.version,
-                                "session_id" => string(session_id),
-                            )
-                        else
-                            session_reply("session", frame)
+                    # Send the initial reply before any broadcast for this subscription.
+                    ok = lock(client.send_lock) do
+                        reply = try
+                            session_id = parse_uuid_value(requested_session, "session id")
+                            running = get_running_session(state, session_id)
+                            running === nothing && throw(KeyError(session_id))
+                            set_client_session!(state, client, session_id)
+                            initial_session_reply(req, session_id, running)
+                        catch err
+                            err isa InterruptException && rethrow()
+                            editor_error_message(err, nothing)
                         end
-                    catch err
-                        err isa InterruptException && rethrow()
-                        editor_error_message(err, nothing)
+                        return send_ws_msgpack(client, reply)
                     end
-                    send_ws_msgpack(client, initial_reply) || return
+                    ok || return
                 end
 
                 for message in ws
