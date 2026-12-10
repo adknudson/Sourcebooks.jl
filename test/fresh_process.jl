@@ -1,27 +1,32 @@
-using Test
-using Sourcebooks
+# Test items for the fresh_process area. Run only this area with
+#   SOURCEBOOKS_TEST_TAGS=fresh_process julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 
-const FRESH_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+@testsnippet FreshProcessSetup begin
+    using Sourcebooks
 
-function fresh_example_copy()
-    root = mktempdir()
-    for entry in readdir(FRESH_EXAMPLE_ROOT)
-        cp(joinpath(FRESH_EXAMPLE_ROOT, entry), joinpath(root, entry); force=true)
+    const FRESH_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+
+    function fresh_example_copy()
+        root = mktempdir()
+        for entry in readdir(FRESH_EXAMPLE_ROOT)
+            cp(joinpath(FRESH_EXAMPLE_ROOT, entry), joinpath(root, entry); force=true)
+        end
+        return root
     end
-    return root
+
+    function run_julia_process(root, code)
+        command = `$(Base.julia_cmd()) --startup-file=no --project=$(root) -e $code`
+        # Pkg.test narrows JULIA_LOAD_PATH for the test process. Drop it so the
+        # child process finds stdlib packages such as Pkg again.
+        command = addenv(command, "JULIA_LOAD_PATH" => nothing)
+        output = IOBuffer()
+        ok = success(pipeline(command; stdout=output, stderr=output))
+        return ok, String(take!(output))
+    end
+
 end
 
-function run_julia_process(root, code)
-    command = `$(Base.julia_cmd()) --startup-file=no --project=$(root) -e $code`
-    # Pkg.test narrows JULIA_LOAD_PATH for the test process. Drop it so the
-    # child process finds stdlib packages such as Pkg again.
-    command = addenv(command, "JULIA_LOAD_PATH" => nothing)
-    output = IOBuffer()
-    ok = success(pipeline(command; stdout=output, stderr=output))
-    return ok, String(take!(output))
-end
-
-@testset "fresh process parity" begin
+@testitem "fresh_process: fresh process parity" tags=[:fresh_process, :fast] setup=[FreshProcessSetup] begin
     root = fresh_example_copy()
     s = open_project(root)
 

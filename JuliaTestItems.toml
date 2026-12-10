@@ -1,0 +1,3 @@
+# Only the package tests hold test items. The example package and the frontend
+# assets are not searched.
+include = ["test/**"]

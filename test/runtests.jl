@@ -1,55 +1,35 @@
-using Test
-using Sourcebooks
+using TestItemRunner
 
-# `ALL` runs every suite in one process. `FAST` skips the suites that start a
-# server or a worker process. `SLOW` runs only those suites, in a process of
-# its own.
-const TEST_GROUPS = ("ALL", "FAST", "SLOW")
+# Test items carry one area tag (`:format`, `:server`, ...) and one speed tag
+# (`:fast` or `:slow`). `SOURCEBOOKS_TEST_TAGS` is a comma-separated list of tags;
+# a test item runs when it has any one of them. An empty value runs every item.
+const TEST_TAGS = String[
+    strip(tag) for tag in split(get(ENV, "SOURCEBOOKS_TEST_TAGS", ""), ",") if
+    !isempty(strip(tag))
+]
 
-const FAST_SUITES = [
-    "format.jl",
-    "topology.jl",
-    "session_open.jl",
-    "logs.jl",
-    "reactivity.jl",
-    "restart.jl",
-    "package_parity.jl",
-    "fresh_process.jl",
+const TEST_FILES = [
     "catalog.jl",
     "completions.jl",
     "docs.jl",
+    "format.jl",
+    "fresh_process.jl",
+    "logs.jl",
+    "package_parity.jl",
+    "reactivity.jl",
+    "restart.jl",
+    "session_open.jl",
+    "server.jl",
     "statistics.jl",
+    "topology.jl",
 ]
 
-const SLOW_SUITES = ["server.jl"]
-
-"""
-    selected_group(raw)
-
-Return the test group named by `raw`, or raise for an unknown name.
-"""
-function selected_group(raw::AbstractString)
-    group = uppercase(strip(raw))
-    group in TEST_GROUPS || error(
-        "SOURCEBOOKS_TEST_GROUP must be one of $(join(TEST_GROUPS, ", ")); got $(repr(raw)).",
-    )
-    return group
+# Including each file catches syntax errors before the runner starts. The
+# `@testitem` macro does nothing at include time.
+for file in TEST_FILES
+    include(file)
 end
 
-"""
-    selected_suites(group)
+tag_matches(item) = isempty(TEST_TAGS) || any(tag -> String(tag) in TEST_TAGS, item.tags)
 
-Return the suite files that `group` runs.
-"""
-function selected_suites(group::AbstractString)
-    group == "FAST" && return FAST_SUITES
-    group == "SLOW" && return SLOW_SUITES
-    return vcat(FAST_SUITES, SLOW_SUITES)
-end
-
-const TEST_GROUP = selected_group(get(ENV, "SOURCEBOOKS_TEST_GROUP", "ALL"))
-
-println("Sourcebooks test group: ", TEST_GROUP)
-for suite in selected_suites(TEST_GROUP)
-    include(suite)
-end
+@run_package_tests filter=tag_matches
