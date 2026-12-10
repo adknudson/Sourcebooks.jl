@@ -56,6 +56,7 @@ import {
 import { SheetTabs } from "./components/SheetTabs.js";
 import { Cell } from "./components/Cell.js";
 import { DiagnosticLinks } from "./components/DiagnosticLinks.js";
+import { DocsPanel } from "./components/DocsPanel.js";
 import { ImportsPanel } from "./components/ImportsPanel.js";
 import { ProjectTree } from "./components/ProjectTree.js";
 import { TextViewer } from "./components/TextViewer.js";
@@ -155,6 +156,10 @@ function EditorApp() {
   localCodesRef.current = localCodes;
   const pendingRuns = useRef(new Map());
   const completionSymbolsRef = useRef(/** @type {Promise<any> | null} */ (null));
+  const docsRequestRef = useRef(0);
+  const docsTimerRef = useRef(/** @type {number | null} */ (null));
+  const docsCursorRef = useRef("");
+  const [docsState, setDocsState] = useState(/** @type {any} */ (null));
   const layoutRef = useRef(layout);
   const layoutVersionRef = useRef(-1);
   const layoutLoadedRef = useRef(false);
@@ -336,6 +341,61 @@ function EditorApp() {
     }
     return completionSymbolsRef.current;
   }, [request]);
+
+  // Docs lookups are read-only, so they stay outside the save indicator.
+  const loadDocs = useCallback(async (query) => {
+    const text = String(query || "").trim();
+    if (!text) return;
+    const ticket = ++docsRequestRef.current;
+    setDocsState((prev) => ({
+      query: text,
+      title: prev?.query === text ? prev.title : "",
+      body: prev?.query === text ? prev.body : null,
+      suggestions: prev?.query === text ? prev.suggestions : [],
+      loading: true,
+      error: "",
+    }));
+    try {
+      const reply = await request("docs", { query: text });
+      if (docsRequestRef.current !== ticket) return;
+      setDocsState({
+        query: reply.query || text,
+        title: reply.title || "",
+        body: reply.body ?? null,
+        suggestions: reply.suggestions ?? [],
+        loading: false,
+        error: "",
+      });
+    } catch (err) {
+      if (docsRequestRef.current !== ticket) return;
+      setDocsState((prev) => ({
+        query: text,
+        title: prev?.title || "",
+        body: prev?.body ?? null,
+        suggestions: prev?.suggestions ?? [],
+        loading: false,
+        error: err?.message || "Could not look up docs.",
+      }));
+    }
+  }, [request]);
+
+  const docsVisible = useCallback(() => {
+    const found = findTool(layoutRef.current, "docs");
+    return Boolean(found && found.slot.visible);
+  }, []);
+
+  // A hidden pane ignores cursor moves. The last name is kept, so opening the
+  // pane later can still use it.
+  const handleCursorQuery = useCallback((query) => {
+    const text = String(query || "").trim();
+    if (!text || text === docsCursorRef.current) return;
+    docsCursorRef.current = text;
+    if (!docsVisible()) return;
+    clearTimeout(docsTimerRef.current);
+    docsTimerRef.current = setTimeout(() => loadDocs(text), 350);
+  }, [docsVisible, loadDocs]);
+
+  useEffect(() => () => clearTimeout(docsTimerRef.current), []);
 
   const refreshProjectTree = useCallback(async () => {
     setTreeLoading(true);
@@ -841,6 +901,15 @@ function EditorApp() {
     updateLayout((current) => toggleTool(current, toolId));
   }, [narrow, updateLayout]);
 
+  const handleDocsKey = useCallback((query) => {
+    const text = String(query || "").trim();
+    if (!text) return;
+    docsCursorRef.current = text;
+    showToolById("docs");
+    clearTimeout(docsTimerRef.current);
+    loadDocs(text);
+  }, [loadDocs, showToolById]);
+
   const setToolPlacement = useCallback((toolId, value) => {
     if (value === "hidden") {
       updateLayout((current) => hideTool(current, toolId));
@@ -1052,6 +1121,14 @@ function EditorApp() {
           saving=${importsSaving}
           onApply=${handleApplyImports}
           requestPackages=${() => request("list_packages")}
+        />
+      `;
+    }
+    if (toolId === "docs") {
+      return html`
+        <${DocsPanel}
+          docs=${docsState}
+          onSearch=${loadDocs}
         />
       `;
     }
@@ -1293,6 +1370,8 @@ function EditorApp() {
                             onRunAndAdd=${(id) => handleRunAndAdd(group.id, id)}
                             onComplete=${requestCompletion}
                             onCompleteSymbols=${requestCompletionSymbols}
+                            onCursorQuery=${handleCursorQuery}
+                            onDocsKey=${handleDocsKey}
                             onAddBefore=${(id) => handleAddRelative(group.id, sheet, id, -1)}
                             onAddAfter=${(id) => handleAddRelative(group.id, sheet, id, +1)}
                             onDelete=${handleDeleteCell}

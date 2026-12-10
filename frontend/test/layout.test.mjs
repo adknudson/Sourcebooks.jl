@@ -25,7 +25,7 @@ import {
   visibleSlots,
 } from "../common/Layout.js";
 
-test("the default layout places the three built-in tools", () => {
+test("the default layout places the four built-in tools", () => {
   const layout = defaultLayout();
   assert.deepEqual(layout.toolAreas.left[0].tools, ["explorer"]);
   assert.equal(layout.toolAreas.left[0].visible, true);
@@ -33,6 +33,8 @@ test("the default layout places the three built-in tools", () => {
   assert.equal(layout.toolAreas.left[1].visible, false);
   assert.deepEqual(layout.toolAreas.right[0].tools, ["variables"]);
   assert.equal(layout.toolAreas.right[0].visible, true);
+  assert.deepEqual(layout.toolAreas.right[1].tools, ["docs"]);
+  assert.equal(layout.toolAreas.right[1].visible, false);
   assert.deepEqual(layout.toolAreas.bottom, []);
 });
 

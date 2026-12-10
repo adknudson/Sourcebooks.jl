@@ -23,6 +23,7 @@ export const TOOL_DEFINITIONS = [
   { id: "explorer", title: "Explorer", icon: "▤", edge: "left", slot: 0, size: 280 },
   { id: "imports", title: "Imports", icon: "⇥", edge: "left", slot: 1, size: 220 },
   { id: "variables", title: "Variables", icon: "𝑥", edge: "right", slot: 0, size: 320 },
+  { id: "docs", title: "Docs", icon: "?", edge: "right", slot: 1, size: 260 },
 ];
 
 const TOOL_BY_ID = new Map(TOOL_DEFINITIONS.map((tool) => [tool.id, tool]));
@@ -57,7 +58,8 @@ function ensureSlot(layout, edge, index, size = 240) {
 
 /**
  * The default layout: Explorer left top, Imports left bottom (closed),
- * Variables right top. The right bottom slot is reserved for a later Docs tool.
+ * Variables right top, Docs right bottom (closed). A closed tool keeps its
+ * strip icon.
  */
 export function defaultLayout(firstSheet = null) {
   const editors = defaultEditors();
@@ -72,10 +74,9 @@ export function defaultLayout(firstSheet = null) {
     slot.active = tool.id;
     slot.visible = true;
   }
-  // A closed default slot keeps its strip icon. The empty right slot reserves
-  // the Docs position without showing anything yet.
+  // A closed default slot keeps its strip icon.
   layout.toolAreas.left[1].visible = false;
-  ensureSlot(layout, "right", 1, 240);
+  layout.toolAreas.right[1].visible = false;
   return layout;
 }
 

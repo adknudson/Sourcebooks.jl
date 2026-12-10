@@ -31,6 +31,8 @@ const html = htm.bind(h);
  *   onRunAndAdd: (cellId: string) => void,
  *   onComplete: (payload: { code: string, pos: number }) => Promise<any>,
  *   onCompleteSymbols: () => Promise<any>,
+ *   onCursorQuery: (query: string | null) => void,
+ *   onDocsKey: (query: string) => void,
  *   onAddBefore: (cellId: string) => void,
  *   onAddAfter: (cellId: string) => void,
  *   onDelete: (cellId: string) => void,
@@ -61,6 +63,8 @@ export function Cell({
   onRunAndAdd,
   onComplete,
   onCompleteSymbols,
+  onCursorQuery,
+  onDocsKey,
   onAddBefore,
   onAddAfter,
   onDelete,
@@ -358,6 +362,8 @@ export function Cell({
                   onDelete=${() => onDelete(cell.id)}
                   onComplete=${onComplete}
                   onCompleteSymbols=${onCompleteSymbols}
+                  onCursorQuery=${onCursorQuery}
+                  onDocsKey=${onDocsKey}
                   onFocusNeighbor=${(delta, atEnd) => onFocusNeighbor(cell.id, delta, atEnd)}
                   onMoveCell=${(delta) => onMoveDelta(cell.id, delta)}
                   onFold=${(nextFolded) => onToggleFold(cell.id, nextFolded)}

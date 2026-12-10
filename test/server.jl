@@ -1447,6 +1447,34 @@ end
                 @test symbols["emoji"]["\\:cat:"] == "🐱"
                 @test !haskey(symbols, "session")
 
+                documented_code = "\"\"\"\ndocumented(x)\n\nDouble the input.\n\"\"\"\ndocumented(x) = 2x"
+                documented = ws_send_action(ws, "add_cell", Dict(
+                    "sheet" => "calculations.jl", "code" => documented_code,
+                ))
+                documented_id = documented["cell_id"]
+
+                docs = ws_send_action(ws, "docs", Dict("query" => "documented"))
+                @test docs["type"] == "docs"
+                @test docs["title"] == "documented"
+                @test occursin("Double the input.", docs["body"])
+                # A doc lookup is read-only and must not push a snapshot.
+                @test !haskey(docs, "session")
+
+                keyword_docs = ws_send_action(ws, "docs", Dict("query" => "struct"))
+                @test keyword_docs["type"] == "docs"
+                @test occursin("struct", keyword_docs["body"])
+
+                missing_docs = ws_send_action(ws, "docs", Dict("query" => "documentd"))
+                @test missing_docs["body"] === nothing
+                @test "documented" in missing_docs["suggestions"]
+
+                empty_docs = ws_send_action(ws, "docs", Dict("query" => "  "))
+                @test empty_docs["type"] == "docs"
+                @test empty_docs["body"] === nothing
+                @test ws_send_action(ws, "docs", Dict("query" => 1))["code"] == "invalid_argument"
+
+                @test ws_send_action(ws, "delete_cell", Dict("cell_id" => documented_id))["type"] == "ack"
+
                 operators = ws_send_action(ws, "complete", Dict(
                     "code" => "Base.", "pos" => 5, "operators" => true,
                 ))
