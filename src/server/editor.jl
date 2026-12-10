@@ -7,6 +7,7 @@ const EDITOR_MESSAGE_TYPES = Set((
     "get_output_page",
     "complete",
     "complete_symbols",
+    "docs",
     "list_packages",
     "restart_project",
     "add_cell",
@@ -453,6 +454,17 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
             )
         end
         response = Dict{String,Any}("type" => "completions")
+        merge!(response, payload)
+        return with_request_id(response, request_id)
+    elseif kind == "docs"
+        # An empty query is a no-op, so the pane can clear without an error.
+        query = something(optional_string_field(data, "query"), "")
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        payload = lock(running.lock) do
+            Base.invokelatest(docs_payload, running.session.workspace, query)
+        end
+        response = Dict{String,Any}("type" => "docs")
         merge!(response, payload)
         return with_request_id(response, request_id)
     elseif kind == "complete_symbols"
