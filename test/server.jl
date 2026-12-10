@@ -1532,6 +1532,76 @@ end
     end
 end
 
+@testset "add_cell restores deleted cell state" begin
+    state, _ = start_test_server()
+    ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
+    try
+        root = copy_server_example()
+        id, _ = Sourcebooks.open_session!(state, root)
+        ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$id"
+        HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+            ws_receive_until(ws, msg -> msg["type"] == "session")
+
+            cell_id = string(uuid4())
+            added = ws_send_action(ws, "add_cell", Dict(
+                "cell_id" => cell_id,
+                "sheet" => "summary.jl",
+                "code" => "restored = 1",
+                "layer" => "summary",
+                "folded" => true,
+                "disabled" => true,
+                "metadata" => Dict("width" => "half", "title" => "Restored"),
+                "index" => 1,
+            ))
+            @test added["type"] == "ack"
+            cell = added["session"]["cells"][cell_id]
+            @test cell["disabled"] === true
+            @test cell["folded"] === true
+            @test cell["metadata"] == Dict("width" => "half", "title" => "Restored")
+            @test cell["status"] == "disabled"
+            sheet = only(filter(s -> s["name"] == "summary.jl", added["session"]["sheets"]))
+            @test first(sheet["display_order"]) == cell_id
+            @test added["session"]["stats"]["cells_evaluated"] == 0
+
+            bad = ws_send_action(ws, "add_cell", Dict(
+                "sheet" => "summary.jl",
+                "code" => "bad_width = 1",
+                "metadata" => Dict("width" => "wide"),
+            ))
+            @test bad["type"] == "error"
+            @test bad["code"] == "invalid_argument"
+
+            sheet_name = ws_send_action(ws, "add_sheet", Dict("name" => "undo_positions"))["sheet"]
+            cells = [ws_send_action(ws, "add_cell", Dict("sheet" => sheet_name))["cell_id"] for _ in 1:3]
+            for cell_id in cells[1:2]
+                ws_send_action(ws, "delete_cell", Dict("cell_id" => cell_id))
+            end
+
+            restore = Dict(
+                "sheet" => sheet_name,
+                "cell_id" => cells[2],
+                "restore_position" => Dict(
+                    "index" => 2,
+                    "previous_cell_id" => cells[1],
+                    "next_cell_id" => cells[3],
+                ),
+            )
+            restored = ws_send_action(ws, "add_cell", restore)
+            sheet = only(filter(s -> s["name"] == sheet_name, restored["session"]["sheets"]))
+            @test sheet["display_order"] == cells[2:3]
+
+            for cell_id in cells[2:3]
+                ws_send_action(ws, "delete_cell", Dict("cell_id" => cell_id))
+            end
+            restored = ws_send_action(ws, "add_cell", restore)
+            sheet = only(filter(s -> s["name"] == sheet_name, restored["session"]["sheets"]))
+            @test sheet["display_order"] == [cells[2]]
+        end
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
 @testset "protocol revision frames" begin
     state, _ = start_test_server()
     base = "http://127.0.0.1:$(state.port)"
