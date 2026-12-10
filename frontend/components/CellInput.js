@@ -26,6 +26,7 @@ import {
   julia,
   keymap,
   lineNumbers,
+  completionKeymap,
   merge,
   moveLineDown,
   moveLineUp,
@@ -36,6 +37,7 @@ import {
   syntaxHighlighting,
   tags,
 } from "../imports/CodemirrorPlutoSetup.js";
+import { juliaCompletionSource } from "../common/JuliaCompletion.js";
 import { isDarkTheme, subscribeTheme } from "../theme.js";
 
 const html = htm.bind(h);
@@ -91,6 +93,8 @@ const plutoJuliaHighlight = HighlightStyle.define(
  *   onSubmit: () => void,
  *   onRunAndAdd: () => void,
  *   onDelete: () => void,
+ *   onComplete: (payload: { code: string, pos: number }) => Promise<any>,
+ *   onCompleteSymbols: () => Promise<any>,
  *   onFocusNeighbor: (delta: number, atEnd?: boolean) => void,
  *   onMoveCell: (delta: number) => void,
  *   onFold: (folded: boolean) => void,
@@ -107,6 +111,8 @@ export function CellInput({
   onSubmit,
   onRunAndAdd,
   onDelete,
+  onComplete,
+  onCompleteSymbols,
   onFocusNeighbor,
   onMoveCell,
   onFold,
@@ -122,6 +128,8 @@ export function CellInput({
     onSubmit,
     onRunAndAdd,
     onDelete,
+    onComplete,
+    onCompleteSymbols,
     onFocusNeighbor,
     onMoveCell,
     onFold,
@@ -131,6 +139,8 @@ export function CellInput({
     onSubmit,
     onRunAndAdd,
     onDelete,
+    onComplete,
+    onCompleteSymbols,
     onFocusNeighbor,
     onMoveCell,
     onFold,
@@ -157,6 +167,8 @@ export function CellInput({
 
     const keyMapTab = (/** @type {EditorView} */ cm) => {
       if (cm.state.readOnly) return false;
+      // An open completion owns Tab. Without one, Tab keeps its indent role.
+      if (autocomplete.acceptCompletion(cm)) return true;
       const hasSelection = cm.state.selection.ranges.some((range) => !range.empty);
       if (hasSelection) {
         return indentMore(cm);
@@ -196,6 +208,7 @@ export function CellInput({
       { key: "Shift-Enter", run: keyMapSubmit },
       { key: "Mod-Enter", run: keyMapRunAndAdd },
       { key: "Ctrl-Enter", run: keyMapRunAndAdd },
+      { key: "Ctrl-Space", run: autocomplete.startCompletion },
       { key: "Tab", run: keyMapTab, shift: indentLess },
       { key: "Delete", run: (cm) => keyMapDeleteEmpty(cm, +1) },
       { key: "Backspace", run: (cm) => keyMapDeleteEmpty(cm, -1) },
@@ -235,12 +248,20 @@ export function CellInput({
       indentUnit.of("    "),
       closeBrackets(),
       bracketMatching(),
+      autocomplete.autocompletion({
+        override: [juliaCompletionSource(
+          (payload) => callbacksRef.current.onComplete(payload),
+          () => callbacksRef.current.onCompleteSymbols(),
+        )],
+        defaultKeymap: false,
+        maxRenderedOptions: 256,
+      }),
       highlightSelectionMatches({ minSelectionLength: 2, wholeWords: true }),
       rectangularSelection({
         eventFilter: (e) => e.altKey && e.shiftKey && e.button === 0,
       }),
       placeholder(placeholderText),
-      keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...foldKeymap]),
+      keymap.of([...completionKeymap, ...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...foldKeymap]),
       EditorView.updateListener.of((update) => {
         if (update.docChanged && !syncingRef.current) {
           callbacksRef.current.onChange(update.state.doc.toString());

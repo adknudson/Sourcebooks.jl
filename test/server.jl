@@ -108,6 +108,17 @@ end
     @test !Sourcebooks.suppresses_output("")
 end
 
+@testset "package inventory reads project files" begin
+    root = copy_server_example()
+    versions = Sourcebooks.project_dependency_versions(root)
+    @test haskey(versions, "TOML")
+    @test !isempty(versions["TOML"])
+
+    inventory = Sourcebooks.package_inventory(root)
+    @test any(entry -> entry["name"] == "TOML", inventory["installed"])
+    @test !("TOML" in inventory["available"])
+end
+
 struct ServerHTMLPreview end
 Base.show(io::IO, ::MIME"text/html", ::ServerHTMLPreview) = print(io, "<strong>rich</strong>")
 Base.show(io::IO, ::MIME"image/svg+xml", ::ServerHTMLPreview) = print(io, "<svg/>")
@@ -1413,6 +1424,36 @@ end
             ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$session_id"
             HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
                 ws_receive_until(ws, msg -> msg["type"] == "session")
+
+                completed = ws_send_action(ws, "complete", Dict("code" => "weig", "pos" => 4))
+                @test completed["type"] == "completions"
+                @test completed["start"] == 0
+                @test completed["stop"] == 4
+                @test any(item -> item["label"] == "weight", completed["items"])
+                # A completion request is read-only and must not push a snapshot.
+                @test !haskey(completed, "session")
+                @test ws_send_action(ws, "complete",
+                    Dict("code" => "x", "pos" => -1))["code"] == "invalid_argument"
+
+                packages = ws_send_action(ws, "list_packages")
+                @test packages["type"] == "packages"
+                @test any(entry -> entry["name"] == "TOML", packages["installed"])
+                @test !haskey(packages, "session")
+
+                symbols = ws_send_action(ws, "complete_symbols")
+                @test symbols["type"] == "symbols"
+                @test symbols["latex"]["\\alpha"] == "α"
+                @test symbols["latex"]["\\^2"] == "²"
+                @test symbols["emoji"]["\\:cat:"] == "🐱"
+                @test !haskey(symbols, "session")
+
+                operators = ws_send_action(ws, "complete", Dict(
+                    "code" => "Base.", "pos" => 5, "operators" => true,
+                ))
+                @test operators["type"] == "completions"
+                @test any(item -> item["label"] == "+", operators["items"])
+                @test !any(item -> item["label"] == "abs", operators["items"])
+
                 table = ws_send_action(ws, "add_cell", Dict(
                     "sheet" => "calculations.jl", "code" => "(entry = 1:25,)",
                 ))
@@ -2093,4 +2134,45 @@ end
     wait(client_task)
     @test isempty(state.clients)
     @test isempty(state.sessions)
+end
+
+@testset "restart project action" begin
+    state, _ = start_test_server()
+    base = "http://127.0.0.1:$(state.port)"
+    ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
+    try
+        root = copy_server_example()
+        id, running = Sourcebooks.open_session!(state, root)
+        session_id = string(id)
+        ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$session_id"
+        HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+            ws_receive_until(ws, msg -> msg["type"] == "session")
+            before = response_msgpack(server_get("$base/api/sessions/$session_id"))
+            reply = ws_send_action(ws, "restart_project")
+            @test reply["type"] == "ack"
+            @test reply["session"]["id"] == session_id
+            @test reply["session"]["last_saved"] == before["last_saved"]
+            @test reply["session"]["stats"]["cells_evaluated"] > 0
+            for cell in values(reply["session"]["cells"])
+                cell["status"] == "ok" && @test cell["runtime_ns"] !== nothing
+            end
+
+            held = Channel{Nothing}(1)
+            holder = @async lock(running.lock) do
+                put!(held, nothing)
+                sleep(0.6)
+            end
+            take!(held)
+            started = time_ns()
+            waited = ws_send_action(ws, "restart_project")
+            elapsed = (time_ns() - started) / 1e9
+            wait(holder)
+            @test waited["type"] == "ack"
+            @test haskey(waited, "wait_seconds")
+            @test waited["wait_seconds"] >= 0.4
+            @test elapsed >= 0.4
+        end
+    finally
+        Sourcebooks.stop_server!(state)
+    end
 end

@@ -66,6 +66,7 @@ The backend contract is implemented. The short version:
 | `Cell(code; id, sheet, layer, folded, disabled, metadata)` | Construct one reactive cell (`:calculation` or `:summary`). |
 | `open_project(root)` and `new_project(root; name, imports)` | Load or create a package and evaluate runnable cells once. A new project starts with one calculation sheet, `sheet1.jl`. `normalize_module_name(name)` builds a Julia module name from a project folder name. |
 | `save_project(s, root=s.root)` | Save `src/<Name>.jl` and sheet `.jl` files in topological execution order with display-order footers. |
+| `restart!(s)` | Replace the workspace and rerun every runnable cell. |
 | `add_sheet!`, `delete_sheet!`, `move_sheet!`, `set_imports!` | Manage sheet tabs and module-level `using`/`import` statements. |
 | `add_cell!`, `update_cell!`, `delete_cell!`, `move_cell!`, `set_disabled!`, `set_folded!` | Edit or reorder cells and recompute only affected dependents. |
 | `inspect(s)` and `inspect(s, target)` | Read project, sheet, cell, or symbol status, diagnostics, and stats. |

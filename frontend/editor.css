@@ -1372,22 +1372,58 @@ button.sb-explorer-target > .sb-trace-tag {
   flex: 1;
 }
 
-.sb-imports-textarea {
+.sb-imports-editor {
   width: 100%;
+  min-height: 12rem;
+  max-height: 30rem;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--sb-input-bg);
-  color: var(--ink);
-  font-family: var(--mono);
-  font-size: 0.86rem;
-  line-height: 1.5;
-  padding: 0.65rem 0.75rem;
-  resize: vertical;
+  overflow: auto;
+  box-sizing: border-box;
 }
 
-.sb-imports-textarea:focus {
+.sb-imports-editor .cm-scroller {
+  padding: 0.5rem 0.25rem;
+}
+
+.sb-imports-editor:focus-within {
   outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent);
   outline-offset: 1px;
+}
+
+/* Package status icons in the completion popup. */
+.cm-tooltip-autocomplete .cm-completionIcon[class*="package-"] {
+  width: 1em;
+  height: 1em;
+  padding-right: 0;
+  opacity: 1;
+}
+
+.cm-tooltip-autocomplete .cm-completionIcon[class*="package-"]::after {
+  content: "";
+  display: block;
+  width: 1em;
+  height: 1em;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
+}
+
+.cm-completionIcon-package-installed::after {
+  background-image: url("/assets/icons/package-installed.svg");
+}
+
+.cm-completionIcon-package-available::after {
+  background-image: url("/assets/icons/package-available.svg");
+}
+
+.cm-completionIcon-package-busy::after {
+  background-image: url("/assets/icons/package-busy.svg");
+}
+
+.cm-completionIcon-package-missing::after {
+  background-image: url("/assets/icons/package-missing.svg");
 }
 
 .sb-drawer-actions {

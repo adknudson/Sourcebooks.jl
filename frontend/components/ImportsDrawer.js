@@ -14,10 +14,11 @@ const html = htm.bind(h);
  *   importError: string | null,
  *   saving: boolean,
  *   onApply: (lines: string[]) => Promise<void>,
+ *   requestPackages: () => Promise<any>,
  *   onClose: () => void,
  * }} props
  */
-export function ImportsDrawer({ open, imports, importError, saving, onApply, onClose }) {
+export function ImportsDrawer({ open, imports, importError, saving, onApply, requestPackages, onClose }) {
   useEffect(() => {
     if (!open) return;
     const onKey = (/** @type {KeyboardEvent} */ event) => {
@@ -45,6 +46,7 @@ export function ImportsDrawer({ open, imports, importError, saving, onApply, onC
           importError=${importError}
           saving=${saving}
           onApply=${onApply}
+          requestPackages=${requestPackages}
           onClose=${onClose}
         />
       </aside>

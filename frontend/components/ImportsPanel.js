@@ -1,6 +1,7 @@
 import { h } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import htm from "htm";
+import { ImportsEditor } from "./ImportsEditor.js";
 
 const html = htm.bind(h);
 
@@ -12,10 +13,11 @@ const html = htm.bind(h);
  *   importError: string | null,
  *   saving: boolean,
  *   onApply: (lines: string[]) => Promise<void>,
+ *   requestPackages: () => Promise<any>,
  *   onClose?: (() => void) | null,
  * }} props
  */
-export function ImportsPanel({ imports, importError, saving, onApply, onClose = null }) {
+export function ImportsPanel({ imports, importError, saving, onApply, requestPackages, onClose = null }) {
   const importText = (imports || []).join("\n");
   const [draft, setDraft] = useState(importText);
   const [localError, setLocalError] = useState("");
@@ -76,16 +78,12 @@ export function ImportsPanel({ imports, importError, saving, onApply, onClose = 
         : null}
 
       <form class="sb-drawer-form" onSubmit=${submit}>
-        <label for="sb-imports-textarea">One <code>using</code> or <code>import</code> statement per line</label>
-        <textarea
-          id="sb-imports-textarea"
-          class="sb-imports-textarea"
-          rows="10"
-          spellCheck=${false}
-          placeholder="using TOML\nusing Dates"
+        <label id="sb-imports-label">One <code>using</code> or <code>import</code> statement per line</label>
+        <${ImportsEditor}
           value=${draft}
-          onInput=${(event) => setDraft(event.currentTarget.value)}
-        ></textarea>
+          onChange=${setDraft}
+          requestPackages=${requestPackages}
+        />
         <p class="hint">
           Applying imports rebuilds the workspace module, reruns all runnable cells, and saves the entry file.
         </p>

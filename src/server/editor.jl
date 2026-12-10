@@ -1,9 +1,14 @@
 const MAX_DIAGNOSTIC_CHARS = 8_000
 const MAX_CATALOG_PREVIEW_BYTES = 120
+const RESTART_WAIT_REPORT_SECONDS = 0.25
 
 const EDITOR_MESSAGE_TYPES = Set((
     "subscribe",
     "get_output_page",
+    "complete",
+    "complete_symbols",
+    "list_packages",
+    "restart_project",
     "add_cell",
     "update_cell",
     "run_multiple_cells",
@@ -426,6 +431,55 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
             "type" => "output_page",
             "output" => output,
         ), request_id)
+    elseif kind == "complete"
+        code = required_string(data, "code")
+        offset = required_int_field(data, "pos")
+        operators = something(optional_bool_field(data, "operators"), false)
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        payload = lock(running.lock) do
+            session = running.session
+            Base.invokelatest(
+                completions_payload, code, offset, session.workspace, session.root;
+                operators=operators,
+            )
+        end
+        response = Dict{String,Any}("type" => "completions")
+        merge!(response, payload)
+        return with_request_id(response, request_id)
+    elseif kind == "complete_symbols"
+        # These tables come from Julia itself, so the browser stays in step
+        # with the running version. The client asks once and caches the result.
+        return with_request_id(Dict{String,Any}(
+            "type" => "symbols",
+            "latex" => REPL.REPLCompletions.latex_symbols,
+            "emoji" => REPL.REPLCompletions.emoji_symbols,
+        ), request_id)
+    elseif kind == "restart_project"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        wait_started = time_ns()
+        frame, wait_seconds = lock(running.lock) do
+            before = session_fingerprint(running.session)
+            waited = (time_ns() - wait_started) / 1e9
+            Base.invokelatest(restart!, running.session)
+            after = session_fingerprint(running.session)
+            return begin_revision!(session_id, running, before, after), waited
+        end
+        broadcast_session!(state, session_id, frame; exclude_client=client.id)
+        extra = wait_seconds >= RESTART_WAIT_REPORT_SECONDS ?
+            Dict{String,Any}("wait_seconds" => round(wait_seconds; digits=2)) : nothing
+        return session_reply("ack", frame; request_id=request_id, extra=extra)
+    elseif kind == "list_packages"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        root = lock(running.lock) do
+            canonical_path(running.session.root)
+        end
+        inventory = Base.invokelatest(package_inventory, root)
+        response = Dict{String,Any}("type" => "packages")
+        merge!(response, inventory)
+        return with_request_id(response, request_id)
     elseif kind == "add_cell"
         sheet = required_string(data, "sheet")
         code = something(optional_string_field(data, "code"), "")
