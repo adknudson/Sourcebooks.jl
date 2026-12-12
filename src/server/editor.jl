@@ -9,6 +9,8 @@ const EDITOR_MESSAGE_TYPES = Set((
     "complete_symbols",
     "docs",
     "list_packages",
+    "import_status",
+    "apply_imports",
     "package_operation",
     "cancel_pkg",
     "get_pkg_state",
@@ -368,6 +370,23 @@ function with_request_id(payload::Dict{String,Any}, request_id)
     return payload
 end
 
+"""
+    import_lines_field(data)
+
+Read the `imports` field of one request as a list of strings.
+"""
+function import_lines_field(data::AbstractDict)
+    raw = get(data, "imports", nothing)
+    raw isa AbstractVector || throw(ArgumentError("The field \"imports\" must be a list."))
+    lines = String[]
+    for item in raw
+        item isa AbstractString || throw(ArgumentError("Each import line must be a string."))
+        trimmed = strip(String(item))
+        isempty(trimmed) || push!(lines, trimmed)
+    end
+    return lines
+end
+
 function editor_error_message(err, request_id)
     if err isa SheetCycleError
         return with_request_id(Dict{String,Any}(
@@ -545,15 +564,7 @@ function session_action!(session::Session, kind::AbstractString, data::AbstractD
         move_sheet!(session, name, index)
         return Dict{String,Any}()
     elseif kind == "set_imports"
-        raw_imports = get(data, "imports", nothing)
-        raw_imports isa AbstractVector || throw(ArgumentError("The field \"imports\" must be a list."))
-        lines = String[]
-        for item in raw_imports
-            item isa AbstractString || throw(ArgumentError("Each import line must be a string."))
-            trimmed = strip(String(item))
-            isempty(trimmed) || push!(lines, trimmed)
-        end
-        set_imports!(session, lines)
+        set_imports!(session, import_lines_field(data))
         return Dict{String,Any}()
     elseif kind == "restart_project"
         Base.invokelatest(restart!, session)
@@ -700,6 +711,28 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         response = Dict{String,Any}("type" => "packages")
         merge!(response, inventory)
         return with_request_id(response, request_id)
+    elseif kind == "import_status"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        entries = Base.invokelatest(import_status, running.root, import_lines_field(data))
+        return with_request_id(Dict{String,Any}(
+            "type" => "import_status",
+            "entries" => entries,
+        ), request_id)
+    elseif kind == "apply_imports"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        result = apply_imports(state, session_id, running, import_lines_field(data);
+            sender_id=client.id)
+        if result.frame === nothing
+            return with_request_id(Dict{String,Any}(
+                "type" => "pkg_started",
+                "label" => result.label,
+                "status" => "running",
+            ), request_id)
+        end
+        return session_reply("ack", result.frame; request_id=request_id,
+            extra=isempty(result.extra) ? nothing : result.extra)
     elseif kind == "package_operation"
         op = required_string(data, "op")
         names = String[]

@@ -2587,3 +2587,178 @@ end
         Sourcebooks.stop_server!(state)
     end
 end
+
+@testitem "server: import package names parse every form" tags=[:server, :slow] setup=[ServerSetup] begin
+    parse = Sourcebooks.import_package_names
+    @test parse(["using TOML"]) == ["TOML"]
+    @test parse(["using TOML, Dates"]) == ["TOML", "Dates"]
+    @test parse(["using TOML: parse, print"]) == ["TOML"]
+    @test parse(["import TOML.parse"]) == ["TOML"]
+    @test parse(["import TOML as T"]) == ["TOML"]
+    @test parse(["import TOML.parse as p"]) == ["TOML"]
+    @test parse(["using TOML.parse: parse"]) == ["TOML"]
+    @test parse(["import TOML, Dates"]) == ["TOML", "Dates"]
+    @test parse(["using TOML", "using TOML"]) == ["TOML"]
+    @test parse(["using .Relative", "using ..Parent"]) == String[]
+    @test parse(["# using Comment", "", "x = 1"]) == String[]
+    @test parse(["  using   TOML  "]) == ["TOML"]
+    @test parse(["using TOML\nusing Dates"]) == ["TOML", "Dates"]
+end
+
+@testitem "server: import status reports installed, missing, stdlib, and unknown" tags=[:server, :slow] setup=[ServerSetup] begin
+    root = copy_server_example()
+    available = Sourcebooks.registry_package_names()
+    missing_index = findfirst(name -> !haskey(Sourcebooks.project_dependency_versions(root), name),
+        available)
+    if missing_index === nothing
+        @test_skip "No registry package is available for the missing case."
+    else
+        missing_name = available[missing_index]
+        entries = Sourcebooks.import_status(root,
+            ["using TOML", "using Dates", "using $missing_name", "using NotARealPackageXyz"])
+        by_name = Dict(entry["name"] => entry for entry in entries)
+        @test by_name["TOML"]["status"] == "installed"
+        @test by_name["TOML"]["version"] != ""
+        @test by_name["Dates"]["status"] == "stdlib"
+        @test by_name[missing_name]["status"] == "missing"
+        @test occursin(r"^\d+\.\d+\.\d+", by_name[missing_name]["version"])
+        @test startswith(by_name[missing_name]["repo"], "http")
+        @test by_name["NotARealPackageXyz"]["status"] == "unknown"
+        @test by_name["NotARealPackageXyz"]["version"] == ""
+        @test by_name["NotARealPackageXyz"]["repo"] == ""
+    end
+end
+
+@testitem "server: unreferenced dependencies are removed" tags=[:server, :slow] setup=[ServerSetup] begin
+    root = mktempdir()
+    mkpath(joinpath(root, "src"))
+    mkpath(joinpath(root, "test"))
+    mkpath(joinpath(root, ".git"))
+    write(joinpath(root, "Project.toml"), """
+    name = "ScanProject"
+    uuid = "11111111-1111-4111-8111-111111111111"
+
+    [deps]
+    TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
+    UnusedDep = "22222222-2222-4222-8222-222222222222"
+    TestOnlyDep = "33333333-3333-4333-8333-333333333333"
+    CellDep = "44444444-4444-4444-8444-444444444444"
+    HiddenDep = "77777777-7777-4777-8777-777777777777"
+
+    [weakdeps]
+    WeakDep = "55555555-5555-4555-8555-555555555555"
+
+    [extras]
+    ExtraDep = "66666666-6666-4666-8666-666666666666"
+    Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+    """)
+    write(joinpath(root, "src", "ScanProject.jl"), "module ScanProject\nusing TOML\nend\n")
+    write(joinpath(root, "src", "sheet1.jl"), "using CellDep\nx = 1\n")
+    write(joinpath(root, "test", "runtests.jl"), "using TestOnlyDep\n")
+    write(joinpath(root, ".git", "ignored.jl"), "using HiddenDep\n")
+
+    removed = Sourcebooks.unreferenced_dependencies(root, ["using TOML"])
+    # HiddenDep is named only in `.git`, so the scan skips it and removal drops it.
+    @test removed == ["HiddenDep", "UnusedDep"]
+end
+
+@testitem "server: apply imports without missing packages updates the session" tags=[:server, :slow] setup=[ServerSetup] begin
+    state, _ = start_test_server()
+    try
+        root = copy_server_example()
+        id, running = Sourcebooks.open_session!(state, root)
+        result = Sourcebooks.apply_imports(state, id, running, ["using TOML", "using Dates"])
+        @test result.frame !== nothing
+        @test result.frame.session["imports"] == ["using TOML", "using Dates"]
+        @test result.frame.session["import_error"] === nothing
+        @test all(cell -> cell["status"] == "ok", values(result.frame.session["cells"]))
+        @test running.pkg_process === nothing
+        @test running.pending_imports === nothing
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
+@testitem "server: apply imports refuses unknown names" tags=[:server, :slow] setup=[ServerSetup] begin
+    state, _ = start_test_server()
+    try
+        root = copy_server_example()
+        id, running = Sourcebooks.open_session!(state, root)
+        @test_throws ArgumentError Sourcebooks.apply_imports(state, id, running,
+            ["using NotARealPackageXyz"])
+        @test running.pkg_process === nothing
+        @test running.pending_imports === nothing
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
+@testitem "server: import sync streams output and applies imports" tags=[:server, :slow] setup=[ServerSetup] begin
+    state, _ = start_test_server()
+    ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
+    try
+        root = copy_server_example()
+        open_resp = server_post("http://127.0.0.1:$(state.port)/api/open", SERVER_TOKEN,
+            Dict("path" => root))
+        session_id = String(response_msgpack(open_resp)["session"]["id"])
+        running = Sourcebooks.get_running_session(state, UUID(session_id))
+        available = Sourcebooks.registry_package_names()
+        missing_index = findfirst(name -> !haskey(Sourcebooks.project_dependency_versions(root), name),
+            available)
+        if missing_index === nothing
+            @test_skip "No registry package is available for the sync case."
+        else
+            name = available[missing_index]
+            lines = ["using TOML", "using $name"]
+            script = "println(\"adding $name\"); exit(0)"
+            cmd = `$(Base.julia_cmd()) --startup-file=no -e $script`
+            ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$session_id"
+            HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+                ws_receive_until(ws, msg -> msg["type"] == "session")
+                @test Sourcebooks.apply_imports(state, UUID(session_id), running, lines;
+                    command=cmd).frame === nothing
+                seen_output = false
+                applied = nothing
+                done = nothing
+                for _ in 1:100
+                    message = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+                    if message["type"] == "pkg_output"
+                        seen_output |= occursin(name, message["line"])
+                    elseif message["type"] == "session"
+                        applied = message["session"]
+                    elseif message["type"] == "pkg_done"
+                        done = message
+                        break
+                    end
+                end
+                @test seen_output
+                @test done !== nothing
+                @test done["status"] == "ok"
+                @test applied !== nothing
+                @test applied["imports"] == lines
+                @test applied["import_error"] !== nothing
+            end
+
+            # A failed sync keeps the imports that the project already saved.
+            before = response_msgpack(
+                server_get("http://127.0.0.1:$(state.port)/api/sessions/$session_id"))["imports"]
+            other = first(filter(candidate -> candidate != name &&
+                    !haskey(Sourcebooks.project_dependency_versions(root), candidate), available))
+            failed_lines = ["using TOML", "using $other"]
+            fail_cmd = `$(Base.julia_cmd()) --startup-file=no -e 'println("boom"); exit(1)'`
+            HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+                ws_receive_until(ws, msg -> msg["type"] == "session")
+                @test Sourcebooks.apply_imports(state, UUID(session_id), running, failed_lines;
+                    command=fail_cmd).frame === nothing
+                done = ws_receive_until(ws, msg -> msg["type"] == "pkg_done")
+                @test done["status"] == "error"
+            end
+            after = response_msgpack(
+                server_get("http://127.0.0.1:$(state.port)/api/sessions/$session_id"))
+            @test after["imports"] == before
+            @test running.pending_imports === nothing
+        end
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
