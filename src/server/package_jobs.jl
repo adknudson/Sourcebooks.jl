@@ -69,6 +69,7 @@ function record_package_line!(state::ServerState, session_id::UUID, running::Run
     label === nothing && return nothing
     return broadcast_package!(state, session_id, Dict(
         "type" => "pkg_output",
+        "job" => job,
         "label" => label,
         "line" => text,
         "done" => false,
@@ -110,7 +111,7 @@ function read_package_output!(state::ServerState, session_id::UUID, running::Run
 end
 
 """
-    finish_package_job!(state, session_id, running, job, process, io, restart)
+    finish_package_job!(state, session_id, running, job, process, io, restart, environment)
 
 Wait for a package operation and publish its final state. A job that a newer
 one replaced keeps no state, so a late reader cannot overwrite the pane. When
@@ -118,7 +119,7 @@ the job carries pending import lines, a successful run applies them through the
 worker mutation path.
 """
 function finish_package_job!(state::ServerState, session_id::UUID, running::RunningSession,
-    job::Int, process::Base.Process, io::IO, restart::Bool,
+    job::Int, process::Base.Process, io::IO, restart::Bool, environment,
 )
     read_package_output!(state, session_id, running, job, io)
     status = try
@@ -138,17 +139,31 @@ function finish_package_job!(state::ServerState, session_id::UUID, running::Runn
         running.pkg_job == job ? running.pending_imports : nothing
     end
 
-    if status === :ok && pending !== nothing
+    if status !== :ok
+        try
+            changes = filter(environment) do (path, contents)
+                current = isfile(path) ? read(path) : nothing
+                return current != contents
+            end
+            replace_files(changes)
+        catch err
+            err isa InterruptException && rethrow()
+            status = :error
+            record_package_line!(state, session_id, running, job,
+                "Could not restore the package environment: $(sprint(showerror, err))")
+        end
+    elseif pending !== nothing
         try
             worker_mutate!(state, session_id, running, "set_imports",
-                Dict{String,Any}("imports" => pending))
+                Dict{String,Any}("imports" => pending, "environment_changed" => true);
+                package_job=job)
         catch err
             err isa InterruptException && rethrow()
             status = :error
             record_package_line!(state, session_id, running, job,
                 "Could not apply the imports: $(sprint(showerror, err))")
         end
-    elseif restart && status === :ok
+    elseif restart
         try
             frame = restart_worker!(running, session_id)
             broadcast_session!(state, session_id, frame)
@@ -170,6 +185,7 @@ function finish_package_job!(state::ServerState, session_id::UUID, running::Runn
     label === nothing && return nothing
     broadcast_package!(state, session_id, Dict(
         "type" => "pkg_done",
+        "job" => job,
         "label" => label,
         "status" => string(status),
         "done" => true,
@@ -188,23 +204,30 @@ function start_package_job!(state::ServerState, session_id::UUID, running::Runni
     label::AbstractString, cmd::Cmd, restart::Bool=false,
     imports::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
 )
-    job, process, pipe = lock(running.lock) do
-        running.closed && throw(ArgumentError("The project is closed."))
-        running.pkg_process === nothing ||
-            throw(ArgumentError("A package operation is already running."))
-        running.pkg_job += 1
-        running.pkg_lines = String[]
-        running.pkg_status = :running
-        running.pkg_label = String(label)
-        running.pending_imports = imports === nothing ? nothing : String.(imports)
-        pipe = Pipe()
-        # `run` names the launcher in this module, so the process call is explicit.
-        process = Base.run(pipeline(cmd; stdout=pipe, stderr=pipe); wait=false)
-        close(pipe.in)
-        running.pkg_process = process
-        return running.pkg_job, process, pipe
+    job, process, pipe, environment = lock(running.worker_lock) do
+        lock(running.lock) do
+            running.closed && throw(ArgumentError("The project is closed."))
+            check_import_job(running, nothing)
+            environment = if imports === nothing
+                ()
+            else
+                env = Pkg.Types.EnvCache(joinpath(running.root, "Project.toml"))
+                paths = (env.project_file, env.manifest_file)
+                map(path -> path => (isfile(path) ? read(path) : nothing), paths)
+            end
+            pipe = Pipe()
+            process = Base.run(pipeline(cmd; stdout=pipe, stderr=pipe); wait=false)
+            close(pipe.in)
+            running.pkg_job += 1
+            running.pkg_lines = String[]
+            running.pkg_status = :running
+            running.pkg_label = String(label)
+            running.pending_imports = imports === nothing ? nothing : String.(imports)
+            running.pkg_process = process
+            return running.pkg_job, process, pipe, environment
+        end
     end
-    @async finish_package_job!(state, session_id, running, job, process, pipe.out, restart)
+    @async finish_package_job!(state, session_id, running, job, process, pipe.out, restart, environment)
     return job
 end
 
@@ -231,8 +254,8 @@ function start_import_sync!(state::ServerState, session_id::UUID, running::Runni
     additions, removals, cmd::Cmd,
 )
     label = import_sync_label(additions, removals)
-    start_package_job!(state, session_id, running; label, cmd, imports=lines)
-    return label
+    job = start_package_job!(state, session_id, running; label, cmd, imports=lines)
+    return job, label
 end
 
 """
@@ -247,23 +270,35 @@ function apply_imports(state::ServerState, session_id::UUID, running::RunningSes
     command::Union{Nothing,Cmd}=nothing,
     sender_id::Union{Nothing,UUID}=nothing,
 )
-    clean = normalize_import_lines(lines)
-    statuses = import_status(running.root, clean)
-    unknown = [entry["name"] for entry in statuses if entry["status"] == "unknown"]
-    if !isempty(unknown)
-        throw(ArgumentError("No registry lists the package $(join(repr.(unknown), ", "))."))
+    return lock(running.worker_lock) do
+        check_import_job(running, nothing)
+        clean = normalize_import_lines(lines)
+        statuses = import_status(running.root, clean)
+        unknown = [entry["name"] for entry in statuses if entry["status"] == "unknown"]
+        if !isempty(unknown)
+            throw(ArgumentError("No registry lists the package $(join(repr.(unknown), ", "))."))
+        end
+        additions = [entry["name"] for entry in statuses if entry["status"] == "missing"]
+        removals = unreferenced_dependencies(running.root, clean)
+        if isempty(additions) && isempty(removals)
+            frame, extra = worker_mutate!(state, session_id, running, "set_imports",
+                Dict{String,Any}("imports" => clean); sender_id=sender_id)
+            return (frame=frame, extra=extra, label="", job=nothing)
+        end
+        cmd = command === nothing ? import_sync_command(running.root, additions, removals) : command
+        job, label = start_import_sync!(state, session_id, running, clean;
+            additions=additions, removals=removals, cmd=cmd)
+        return (frame=nothing, extra=Dict{String,Any}(), label=label, job=job)
     end
-    additions = [entry["name"] for entry in statuses if entry["status"] == "missing"]
-    removals = unreferenced_dependencies(running.root, clean)
-    if isempty(additions) && isempty(removals)
-        frame, extra = worker_mutate!(state, session_id, running, "set_imports",
-            Dict{String,Any}("imports" => clean); sender_id=sender_id)
-        return (frame=frame, extra=extra, label="")
+end
+
+function check_import_job(running::RunningSession, job)
+    lock(running.lock) do
+        if running.pkg_process !== nothing && running.pkg_job != job
+            throw(ArgumentError("A package operation is already running."))
+        end
     end
-    cmd = command === nothing ? import_sync_command(running.root, additions, removals) : command
-    label = start_import_sync!(state, session_id, running, clean;
-        additions=additions, removals=removals, cmd=cmd)
-    return (frame=nothing, extra=Dict{String,Any}(), label=label)
+    return nothing
 end
 
 """
@@ -290,10 +325,12 @@ end
 
 function package_state_payload(running::RunningSession)
     return lock(running.lock) do
+        status = running.pkg_process === nothing ? running.pkg_status : :running
         Dict{String,Any}(
             "type" => "pkg_state",
+            "job" => running.pkg_job,
             "label" => running.pkg_label,
-            "status" => string(running.pkg_status),
+            "status" => string(status),
             "lines" => copy(running.pkg_lines),
         )
     end

@@ -142,8 +142,10 @@ function buildImportMarks(view) {
   const statuses = view.state.field(importStatusField);
   const ranges = [];
   for (const range of importNameRanges(view.state.doc.toString())) {
+    const entry = statuses.get(range.name);
+    if (!entry) continue;
     ranges.push(Decoration.widget({
-      widget: new ImportMarkWidget(range.name, statuses.get(range.name)),
+      widget: new ImportMarkWidget(range.name, entry),
       side: 1,
     }).range(range.to));
   }
@@ -177,10 +179,11 @@ const importMarkPlugin = ViewPlugin.fromClass(
  *   onChange: (text: string) => void,
  *   requestPackages: () => Promise<any>,
  *   requestStatus?: (text: string) => Promise<any>,
+ *   statusRevision?: string,
  *   onSave?: () => void,
  * }} props
  */
-export function ImportsEditor({ value, onChange, requestPackages, requestStatus, onSave }) {
+export function ImportsEditor({ value, onChange, requestPackages, requestStatus, statusRevision, onSave }) {
   const hostRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const viewRef = useRef(/** @type {EditorView | null} */ (null));
   const themeCompartmentRef = useRef(new Compartment());
@@ -190,6 +193,7 @@ export function ImportsEditor({ value, onChange, requestPackages, requestStatus,
   const requestStatusRef = useRef(requestStatus);
   const onSaveRef = useRef(onSave);
   const statusTimerRef = useRef(0);
+  const statusRequestRef = useRef(0);
   const menuRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const [popup, setPopup] = useState(/** @type {any} */ (null));
   onChangeRef.current = onChange;
@@ -198,6 +202,7 @@ export function ImportsEditor({ value, onChange, requestPackages, requestStatus,
   onSaveRef.current = onSave;
 
   const scheduleStatus = useCallback(() => {
+    const ticket = ++statusRequestRef.current;
     clearTimeout(statusTimerRef.current);
     if (!requestStatusRef.current) return;
     statusTimerRef.current = setTimeout(() => {
@@ -207,7 +212,8 @@ export function ImportsEditor({ value, onChange, requestPackages, requestStatus,
       Promise.resolve()
         .then(() => requestStatusRef.current?.(text))
         .then((entries) => {
-          if (!viewRef.current) return;
+          if (viewRef.current !== view || ticket !== statusRequestRef.current) return;
+          setPopup(null);
           view.dispatch({ effects: setImportStatus.of(importStatusMap(entries)) });
         })
         .catch(() => {});
@@ -271,7 +277,6 @@ export function ImportsEditor({ value, onChange, requestPackages, requestStatus,
 
     const view = new EditorView({ state, parent: host });
     viewRef.current = view;
-    scheduleStatus();
     const onMark = (event) => {
       const { name, anchor } = event.detail || {};
       const entry = view.state.field(importStatusField).get(name);
@@ -309,12 +314,28 @@ export function ImportsEditor({ value, onChange, requestPackages, requestStatus,
     } finally {
       syncingRef.current = false;
     }
+    setPopup(null);
     scheduleStatus();
   }, [value, scheduleStatus]);
 
+  useEffect(() => {
+    scheduleStatus();
+  }, [scheduleStatus, statusRevision]);
+
   useLayoutEffect(() => {
     if (!popup || !menuRef.current) return;
-    positionPopover(popup.anchor, menuRef.current, "start");
+    const menu = menuRef.current;
+    const update = () => {
+      if (popup.anchor.isConnected) positionPopover(popup.anchor, menu, "start");
+      else setPopup(null);
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
   }, [popup]);
 
   useEffect(() => {
@@ -349,7 +370,8 @@ export function ImportsEditor({ value, onChange, requestPackages, requestStatus,
             ${popup.entry.status === "missing"
               ? html`
                   <p>
-                    Version ${popup.entry.version || "latest"} will be installed when you apply.
+                    Apply installs a compatible version.
+                    ${popup.entry.version ? ` Latest registered version: ${popup.entry.version}.` : ""}
                   </p>
                   ${popup.entry.repo
                     ? html`

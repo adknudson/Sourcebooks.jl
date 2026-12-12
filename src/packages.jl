@@ -73,8 +73,24 @@ function registry_package_names()
     end
 end
 
-const IMPORT_NAME_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
-const IMPORT_LINE_PATTERN = r"^\s*(?:using|import)\s+(.*)$"
+function collect_import_package_names!(names, expr)
+    expr isa Expr || return nothing
+    if expr.head in (:using, :import)
+        for item in expr.args
+            path = Meta.isexpr(item, (:(:), :as)) ? first(item.args) : item
+            Meta.isexpr(path, :.) && !isempty(path.args) || continue
+            root = first(path.args)
+            root isa Symbol || continue
+            name = String(root)
+            Base.isidentifier(name) && push!(names, name)
+        end
+    elseif expr.head !== :quote
+        for arg in expr.args
+            collect_import_package_names!(names, arg)
+        end
+    end
+    return nothing
+end
 
 """
     import_package_names(lines)
@@ -84,28 +100,13 @@ each, in the order they appear. The parser accepts `using A`, `using A, B`,
 `using A: x, y`, `import A.B`, and `import A as B`. A relative import names no
 package.
 """
-function import_package_names(lines)
-    text = lines isa AbstractString ? lines : join(lines, "\n")
+import_package_names(lines) = import_package_names(join(lines, "\n"))
+import_package_names(text::AbstractString) = import_package_names(Meta.parseall(text))
+
+function import_package_names(expr::Expr)
     names = String[]
-    seen = Set{String}()
-    for line in split(text, '\n')
-        line_match = Base.match(IMPORT_LINE_PATTERN, line)
-        line_match === nothing && continue
-        rest = line_match.captures[1]
-        # `using A: x, y` names A only, so drop the member list.
-        head = first(split(rest, ':'; limit=2))
-        for part in split(head, ',')
-            item = strip(part)
-            isempty(item) && continue
-            base = strip(first(split(item, r"\s+as\s+")))
-            root = strip(first(split(base, '.')))
-            occursin(IMPORT_NAME_PATTERN, root) || continue
-            root in seen && continue
-            push!(seen, root)
-            push!(names, root)
-        end
-    end
-    return names
+    collect_import_package_names!(names, expr)
+    return unique!(names)
 end
 
 const STDLIB_NAMES = Ref{Union{Nothing,Set{String}}}(nothing)
@@ -114,7 +115,8 @@ const STDLIB_NAMES_LOCK = ReentrantLock()
 function stdlib_package_names()
     return lock(STDLIB_NAMES_LOCK) do
         if STDLIB_NAMES[] === nothing
-            STDLIB_NAMES[] = Set(String(name) for (_, (name, _)) in Pkg.Types.stdlibs())
+            names = Set(String(name) for (_, (name, _)) in Pkg.Types.stdlibs())
+            STDLIB_NAMES[] = union!(names, ("Base", "Core"))
         end
         return STDLIB_NAMES[]
     end
@@ -143,8 +145,8 @@ function registry_package_info(name::AbstractString)
 end
 
 function latest_registry_version(info)
-    isempty(info.version_info) && return ""
-    return string(maximum(keys(info.version_info)))
+    versions = [v for (v, entry) in info.version_info if !entry.yanked]
+    return isempty(versions) ? "" : string(maximum(versions))
 end
 
 """
@@ -153,8 +155,8 @@ end
 Describe every package that the import lines name. `status` is `installed` for
 a direct dependency, `stdlib` for a standard library, `missing` for a registry
 package that the project does not list, and `unknown` for a name that no
-registry lists. A missing entry carries the version that an install would pick
-and the repository URL.
+registry lists. A missing entry carries the latest registered release and the
+repository URL. Pkg picks a compatible release on Apply.
 """
 function import_status(root::AbstractString, lines)
     dependencies = project_dependency_versions(root)
@@ -214,19 +216,22 @@ import lines that this Apply is about to replace.
 function project_import_references(root::AbstractString, lines)
     names = Set(import_package_names(lines))
     entry_file = project_entry_file(root)
-    for (directory, dirs, files) in walkdir(root)
+    for (directory, dirs, files) in walkdir(root; onerror=throw)
         filter!(dir -> !(dir in PROJECT_SCAN_SKIP), dirs)
         for file in files
             endswith(file, ".jl") || continue
             path = normpath(joinpath(directory, file))
             path == entry_file && continue
-            text = try
-                read(path, String)
-            catch
-                continue
-            end
-            for name in import_package_names(text)
-                push!(names, name)
+            text = read(path, String)
+            if startswith(text, SHEET_HEADER)
+                sheet = parse_sheet(text; name=relpath(path, root), filename=path)
+                for cell in sheet.cells
+                    union!(names, import_package_names(cell.code))
+                end
+            else
+                expr = Meta.parseall(text; filename=path)
+                find_parse_error(expr) === nothing || return nothing
+                union!(names, import_package_names(expr))
             end
         end
     end
@@ -261,8 +266,10 @@ dependency target can need it without a sheet using it.
 """
 function unreferenced_dependencies(root::AbstractString, lines)
     dependencies = project_dependency_versions(root)
+    isempty(dependencies) && return String[]
     protected = project_protected_dependencies(root)
     referenced = project_import_references(root, lines)
+    referenced === nothing && return String[]
     return sort!([name for name in keys(dependencies)
         if !(name in protected) && !(name in referenced)])
 end
@@ -284,14 +291,15 @@ function import_sync_command(root::AbstractString, additions, removals)
         push!(steps, """
             deps = Pkg.dependencies()
             for name in $add
-                Pkg.compat(name, "~" * string(deps[Pkg.project().dependencies[name]].version))
+                version = deps[Pkg.project().dependencies[name]].version
+                Pkg.compat(name, "~" * string(Base.thispatch(version)))
             end
             """)
     end
     push!(steps, "Pkg.resolve()")
     push!(steps, "Pkg.instantiate()")
     expression = "using Pkg\n" * join(steps, "\n")
-    return `$(Base.julia_cmd()) --startup-file=no --color=yes --project=$(String(root)) -e $expression`
+    return `$(Base.julia_cmd()) --startup-file=no --color=yes --project=$(joinpath(root, "Project.toml")) -e $expression`
 end
 
 """

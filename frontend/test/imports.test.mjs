@@ -9,11 +9,21 @@ import {
 
 test("a plain using line names one package", () => {
   assert.deepEqual(importPackageNames("using TOML"), ["TOML"]);
+  assert.deepEqual(importPackageNames("using ΔWorkbook"), ["ΔWorkbook"]);
 });
 
 test("a comma list names every package", () => {
   assert.deepEqual(importPackageNames("using TOML, Dates"), ["TOML", "Dates"]);
   assert.deepEqual(importPackageNames("import TOML, Dates"), ["TOML", "Dates"]);
+});
+
+test("comments and semicolons preserve package names and ranges", () => {
+  const text = "using TOML; import Dates # using Ignored";
+  assert.deepEqual(importNameRanges(text), [
+    { name: "TOML", from: 6, to: 10 },
+    { name: "Dates", from: 19, to: 24 },
+  ]);
+  assert.deepEqual(importPackageNames("using TOML, Dates # helpers"), ["TOML", "Dates"]);
 });
 
 test("a using list keeps only the module name", () => {

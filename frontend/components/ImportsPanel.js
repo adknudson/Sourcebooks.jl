@@ -1,5 +1,4 @@
 import { h } from "preact";
-import { useCallback, useEffect, useState } from "preact/hooks";
 import htm from "htm";
 import { ImportsEditor } from "./ImportsEditor.js";
 
@@ -10,46 +9,33 @@ const html = htm.bind(h);
  * Apply installs missing packages, removes unused ones, and reruns the cells.
  *
  * @param {{
- *   imports: string[],
+ *   draft: string,
+ *   onChange: (text: string) => void,
+ *   applyError: string,
  *   importError: string | null,
  *   saving: boolean,
- *   onApply: (lines: string[]) => Promise<void>,
+ *   onApply: () => Promise<void>,
  *   requestPackages: () => Promise<any>,
  *   requestStatus?: (text: string) => Promise<any>,
+ *   statusRevision?: string,
  *   onClose?: (() => void) | null,
  * }} props
  */
 export function ImportsPanel({
-  imports,
+  draft,
+  onChange,
+  applyError,
   importError,
   saving,
   onApply,
   requestPackages,
   requestStatus,
+  statusRevision,
   onClose = null,
 }) {
-  const importText = (imports || []).join("\n");
-  const [draft, setDraft] = useState(importText);
-  const [localError, setLocalError] = useState("");
-
-  useEffect(() => {
-    setDraft(importText);
-    setLocalError("");
-  }, [importText]);
-
-  const lines = draft
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-
-  const apply = useCallback(async () => {
-    setLocalError("");
-    try {
-      await onApply(lines);
-    } catch (err) {
-      setLocalError(err?.message || "Failed to update imports.");
-    }
-  }, [onApply, lines]);
+  function apply() {
+    if (!saving) onApply();
+  }
 
   function submit(event) {
     event.preventDefault();
@@ -80,11 +66,11 @@ export function ImportsPanel({
           `
         : null}
 
-      ${localError
+      ${applyError
         ? html`
             <div class="sb-drawer-error">
-              <strong>Validation error</strong>
-              <pre>${localError}</pre>
+              <strong>Apply failed</strong>
+              <pre>${applyError}</pre>
             </div>
           `
         : null}
@@ -93,9 +79,10 @@ export function ImportsPanel({
         <label id="sb-imports-label">One <code>using</code> or <code>import</code> statement per line</label>
         <${ImportsEditor}
           value=${draft}
-          onChange=${setDraft}
+          onChange=${onChange}
           requestPackages=${requestPackages}
           requestStatus=${requestStatus}
+          statusRevision=${statusRevision}
           onSave=${apply}
         />
         <p class="hint">

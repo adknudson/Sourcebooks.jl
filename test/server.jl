@@ -2603,6 +2603,11 @@ end
     @test parse(["# using Comment", "", "x = 1"]) == String[]
     @test parse(["  using   TOML  "]) == ["TOML"]
     @test parse(["using TOML\nusing Dates"]) == ["TOML", "Dates"]
+    @test parse("using TOML # config files") == ["TOML"]
+    @test parse("using TOML; import Dates as D") == ["TOML", "Dates"]
+    @test parse("using TOML,\n    Dates") == ["TOML", "Dates"]
+    @test parse("using ΔWorkbook") == ["ΔWorkbook"]
+    @test parse("\"\"\"\nusing NotAnImport\n\"\"\"") == String[]
 end
 
 @testitem "server: import status reports installed, missing, stdlib, and unknown" tags=[:server, :slow] setup=[ServerSetup] begin
@@ -2644,6 +2649,7 @@ end
     TestOnlyDep = "33333333-3333-4333-8333-333333333333"
     CellDep = "44444444-4444-4444-8444-444444444444"
     HiddenDep = "77777777-7777-4777-8777-777777777777"
+    DisabledDep = "88888888-8888-4888-8888-888888888888"
 
     [weakdeps]
     WeakDep = "55555555-5555-4555-8555-555555555555"
@@ -2655,9 +2661,12 @@ end
     # The entry file keeps the old module imports until the next save, so the
     # scan must ignore it. A cell import still counts.
     write(joinpath(root, "src", "ScanProject.jl"),
-        "module ScanProject\nusing TOML\nusing UnusedDep\nend\n")
-    write(joinpath(root, "src", "sheet1.jl"), "using CellDep\nx = 1\n")
-    write(joinpath(root, "test", "runtests.jl"), "using TestOnlyDep\n")
+        "module ScanProject\nusing TOML\nusing UnusedDep\ninclude(\"sheet1.jl\")\nend\n")
+    cells = [Sourcebooks.Cell("begin; using CellDep; x = 1; end"),
+        Sourcebooks.Cell("using DisabledDep"; disabled=true)]
+    sheet = Sourcebooks.SheetFile("sheet1.jl"; cells)
+    Sourcebooks.write_sheet_file(joinpath(root, "src", "sheet1.jl"), sheet)
+    write(joinpath(root, "test", "runtests.jl"), "using TestOnlyDep # test helpers\n")
     write(joinpath(root, ".git", "ignored.jl"), "using HiddenDep\n")
 
     removed = Sourcebooks.unreferenced_dependencies(root, ["using TOML"])
@@ -2670,9 +2679,10 @@ end
     try
         root = copy_server_example()
         id, running = Sourcebooks.open_session!(state, root)
-        result = Sourcebooks.apply_imports(state, id, running, ["using TOML", "using Dates"])
+        lines = ["using TOML # config files", "using Dates; import Base: show"]
+        result = Sourcebooks.apply_imports(state, id, running, lines)
         @test result.frame !== nothing
-        @test result.frame.session["imports"] == ["using TOML", "using Dates"]
+        @test result.frame.session["imports"] == lines
         @test result.frame.session["import_error"] === nothing
         @test all(cell -> cell["status"] == "ok", values(result.frame.session["cells"]))
         @test running.pkg_process === nothing
@@ -2713,13 +2723,17 @@ end
         else
             name = available[missing_index]
             lines = ["using TOML", "using $name"]
-            script = "println(\"adding $name\"); exit(0)"
+            gate = joinpath(root, "apply-gate")
+            script = "println(\"adding $name\"); while !isfile($(repr(gate))); sleep(0.05); end"
             cmd = `$(Base.julia_cmd()) --startup-file=no -e $script`
             ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$session_id"
             HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
                 ws_receive_until(ws, msg -> msg["type"] == "session")
-                @test Sourcebooks.apply_imports(state, UUID(session_id), running, lines;
-                    command=cmd).frame === nothing
+                job = Sourcebooks.apply_imports(state, UUID(session_id), running, lines; command=cmd)
+                @test job.frame === nothing
+                @test_throws ArgumentError Sourcebooks.apply_imports(state, UUID(session_id), running,
+                    ["using TOML", "using Dates"])
+                write(gate, "")
                 seen_output = false
                 applied = nothing
                 done = nothing
@@ -2736,6 +2750,7 @@ end
                 end
                 @test seen_output
                 @test done !== nothing
+                @test done["job"] == job.job
                 @test done["status"] == "ok"
                 @test applied !== nothing
                 @test applied["imports"] == lines
@@ -2748,7 +2763,14 @@ end
             other = first(filter(candidate -> candidate != name &&
                     !haskey(Sourcebooks.project_dependency_versions(root), candidate), available))
             failed_lines = ["using TOML", "using $other"]
-            fail_cmd = `$(Base.julia_cmd()) --startup-file=no -e 'println("boom"); exit(1)'`
+            project_path = joinpath(root, "Project.toml")
+            manifest_path = joinpath(root, "Manifest-v$(VERSION.major).$(VERSION.minor).toml")
+            cp(joinpath(root, "Manifest.toml"), manifest_path)
+            original_project = read(project_path, String)
+            original_manifest = read(manifest_path, String)
+            fail_script = "write($(repr(project_path)), \"[deps]\\n\"); " *
+                "write($(repr(manifest_path)), \"\"); exit(1)"
+            fail_cmd = `$(Base.julia_cmd()) --startup-file=no -e $fail_script`
             HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
                 ws_receive_until(ws, msg -> msg["type"] == "session")
                 @test Sourcebooks.apply_imports(state, UUID(session_id), running, failed_lines;
@@ -2759,6 +2781,8 @@ end
             after = response_msgpack(
                 server_get("http://127.0.0.1:$(state.port)/api/sessions/$session_id"))
             @test after["imports"] == before
+            @test read(project_path, String) == original_project
+            @test read(manifest_path, String) == original_manifest
             @test running.pending_imports === nothing
         end
     finally

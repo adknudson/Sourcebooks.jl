@@ -1,10 +1,10 @@
 /**
- * Package names in the shared import lines. The server has the same parser in
- * `src/packages.jl`, so the editor and Apply agree on what a line names.
+ * Locate package names in the shared import lines. The server uses Julia's
+ * parser to decide which packages to install or remove.
  */
 
 const IMPORT_LINE = /^\s*(using|import)\s+(.*)$/;
-const PACKAGE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const PACKAGE_NAME = /^[_\p{ID_Start}][\p{ID_Continue}!]*$/u;
 
 /**
  * Every package name in one import line, with its document range. The range
@@ -19,9 +19,14 @@ export function importNameRanges(text) {
   const lines = String(text ?? "").split("\n");
   let offset = 0;
   for (const line of lines) {
-    const match = IMPORT_LINE.exec(line);
-    if (match) {
-      const prefix = line.length - match[2].length;
+    const code = line.split("#", 1)[0];
+    let statementStart = offset;
+    for (const statement of code.split(";")) {
+      const start = statementStart;
+      statementStart += statement.length + 1;
+      const match = IMPORT_LINE.exec(statement);
+      if (!match) continue;
+      const prefix = statement.length - match[2].length;
       const rest = match[2];
       // `using A: x, y` names A only, so drop the member list.
       const colon = rest.indexOf(":");
@@ -33,8 +38,8 @@ export function importNameRanges(text) {
           const alias = item.split(/\s+as\s+/)[0].trim();
           const root = alias.split(".")[0].trim();
           if (PACKAGE_NAME.test(root)) {
-            const start = offset + prefix + cursor + (part.length - part.trimStart().length);
-            ranges.push({ name: root, from: start, to: start + root.length });
+            const from = start + prefix + cursor + (part.length - part.trimStart().length);
+            ranges.push({ name: root, from, to: from + root.length });
           }
         }
         cursor += part.length + 1;
