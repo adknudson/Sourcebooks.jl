@@ -1492,6 +1492,51 @@ button.sb-explorer-target > .sb-trace-tag {
   outline-offset: 1px;
 }
 
+/* Package status marks in the imports editor. */
+.sb-import-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.1em;
+  height: 1.1em;
+  margin-left: 0.35em;
+  border-radius: 999px;
+  font-size: 0.85em;
+  line-height: 1;
+  vertical-align: middle;
+  user-select: none;
+}
+
+.sb-import-mark.installed,
+.sb-import-mark.stdlib {
+  color: var(--sb-ok);
+}
+
+.sb-import-mark.missing {
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.sb-import-mark.unknown {
+  color: var(--sb-err);
+  cursor: pointer;
+}
+
+.sb-import-popover {
+  max-width: 20rem;
+  gap: 0.35rem;
+  padding: 0.6rem 0.7rem;
+}
+
+.sb-import-popover p {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.sb-import-popover a {
+  font-size: 0.85rem;
+}
+
 /* Package status icons in the completion popup. */
 .cm-tooltip-autocomplete .cm-completionIcon[class*="package-"] {
   width: 1em;
@@ -2508,38 +2553,6 @@ button.sb-explorer-target > .sb-trace-tag {
 .sb-pkg-dialog-header h2 {
   margin: 0;
   font-size: 0.95rem;
-}
-
-.sb-package-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  border-top: 1px solid var(--line);
-  padding-top: 0.7rem;
-}
-
-.sb-package-actions h3 {
-  margin: 0;
-  font-size: 0.82rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-}
-
-.sb-package-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-}
-
-.sb-package-add {
-  display: flex;
-  gap: 0.35rem;
-}
-
-.sb-package-add input {
-  flex: 1;
-  min-width: 0;
 }
 
 .sb-tool-drawer .sb-tool-body {

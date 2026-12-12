@@ -1,11 +1,16 @@
 import { h } from "preact";
-import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import {
   Compartment,
+  Decoration,
   EditorState,
   EditorView,
+  StateEffect,
+  StateField,
   Transaction,
+  ViewPlugin,
+  WidgetType,
   autocomplete,
   completionKeymap,
   defaultKeymap,
@@ -18,11 +23,15 @@ import {
   lineNumbers,
   placeholder,
 } from "../imports/CodemirrorPlutoSetup.js";
+import { importNameRanges, importStatusMap, markFor } from "../common/Imports.js";
+import { positionPopover } from "../common/Popover.js";
 import { isDarkTheme, subscribeTheme } from "../theme.js";
 
 const html = htm.bind(h);
 
 const IMPORT_STATEMENT = /(?:^|\s)(?:using|import)\s+[^;\n]*$/;
+const STATUS_DEBOUNCE_MS = 250;
+const GLYPHS = { check: "✓", cloud: "☁", error: "⚠" };
 
 /**
  * Complete package names from the project environment and the registry. The
@@ -80,24 +89,130 @@ function packageCompletionSource(loadPackages) {
   };
 }
 
+const setImportStatus = StateEffect.define();
+
+const importStatusField = StateField.define({
+  create: () => new Map(),
+  update(statuses, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(setImportStatus)) return effect.value;
+    }
+    return statuses;
+  },
+});
+
+class ImportMarkWidget extends WidgetType {
+  constructor(name, entry) {
+    super();
+    this.name = name;
+    this.entry = entry;
+  }
+
+  eq(other) {
+    return other.name === this.name && other.entry?.status === this.entry?.status;
+  }
+
+  toDOM(view) {
+    const mark = markFor(this.entry?.status);
+    const span = document.createElement("span");
+    span.className = `sb-import-mark ${mark.tone}`;
+    span.dataset.package = this.name;
+    span.setAttribute("role", "img");
+    span.setAttribute("aria-label", `${this.name}: ${mark.label}`);
+    span.title = mark.label;
+    span.textContent = GLYPHS[mark.icon] || GLYPHS.error;
+    span.addEventListener("mousedown", (event) => event.preventDefault());
+    span.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      view.dom.dispatchEvent(new CustomEvent("sb-import-mark", {
+        detail: { name: this.name, anchor: span },
+        bubbles: true,
+      }));
+    });
+    return span;
+  }
+
+  ignoreEvent() {
+    return true;
+  }
+}
+
+function buildImportMarks(view) {
+  const statuses = view.state.field(importStatusField);
+  const ranges = [];
+  for (const range of importNameRanges(view.state.doc.toString())) {
+    ranges.push(Decoration.widget({
+      widget: new ImportMarkWidget(range.name, statuses.get(range.name)),
+      side: 1,
+    }).range(range.to));
+  }
+  return Decoration.set(ranges, true);
+}
+
+const importMarkPlugin = ViewPlugin.fromClass(
+  class {
+    constructor(view) {
+      this.decorations = buildImportMarks(view);
+    }
+
+    update(update) {
+      const statusChanged =
+        update.state.field(importStatusField) !== update.startState.field(importStatusField);
+      if (update.docChanged || statusChanged) {
+        this.decorations = buildImportMarks(update.view);
+      }
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+);
+
 /**
- * CodeMirror editor for the shared module imports.
+ * CodeMirror editor for the shared module imports. A status mark follows each
+ * package name, and the mark opens a popup for a package that Apply will
+ * install or that no registry lists.
  *
  * @param {{
  *   value: string,
  *   onChange: (text: string) => void,
  *   requestPackages: () => Promise<any>,
+ *   requestStatus?: (text: string) => Promise<any>,
+ *   onSave?: () => void,
  * }} props
  */
-export function ImportsEditor({ value, onChange, requestPackages }) {
+export function ImportsEditor({ value, onChange, requestPackages, requestStatus, onSave }) {
   const hostRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const viewRef = useRef(/** @type {EditorView | null} */ (null));
   const themeCompartmentRef = useRef(new Compartment());
   const syncingRef = useRef(false);
   const onChangeRef = useRef(onChange);
   const requestPackagesRef = useRef(requestPackages);
+  const requestStatusRef = useRef(requestStatus);
+  const onSaveRef = useRef(onSave);
+  const statusTimerRef = useRef(0);
+  const menuRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const [popup, setPopup] = useState(/** @type {any} */ (null));
   onChangeRef.current = onChange;
   requestPackagesRef.current = requestPackages;
+  requestStatusRef.current = requestStatus;
+  onSaveRef.current = onSave;
+
+  const scheduleStatus = useCallback(() => {
+    clearTimeout(statusTimerRef.current);
+    if (!requestStatusRef.current) return;
+    statusTimerRef.current = setTimeout(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      const text = view.state.doc.toString();
+      Promise.resolve()
+        .then(() => requestStatusRef.current?.(text))
+        .then((entries) => {
+          if (!viewRef.current) return;
+          view.dispatch({ effects: setImportStatus.of(importStatusMap(entries)) });
+        })
+        .catch(() => {});
+    }, STATUS_DEBOUNCE_MS);
+  }, []);
 
   useLayoutEffect(() => {
     const host = hostRef.current;
@@ -129,10 +244,26 @@ export function ImportsEditor({ value, onChange, requestPackages }) {
           defaultKeymap: false,
           maxRenderedOptions: 200,
         }),
-        keymap.of([...completionKeymap, ...defaultKeymap, ...historyKeymap]),
+        keymap.of([
+          {
+            key: "Mod-s",
+            preventDefault: true,
+            run: () => {
+              onSaveRef.current?.();
+              return true;
+            },
+          },
+          ...completionKeymap,
+          ...defaultKeymap,
+          ...historyKeymap,
+        ]),
+        importStatusField,
+        importMarkPlugin,
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !syncingRef.current) {
+            setPopup(null);
             onChangeRef.current(update.state.doc.toString());
+            scheduleStatus();
           }
         }),
       ],
@@ -140,6 +271,15 @@ export function ImportsEditor({ value, onChange, requestPackages }) {
 
     const view = new EditorView({ state, parent: host });
     viewRef.current = view;
+    scheduleStatus();
+    const onMark = (event) => {
+      const { name, anchor } = event.detail || {};
+      const entry = view.state.field(importStatusField).get(name);
+      if (entry && (entry.status === "missing" || entry.status === "unknown")) {
+        setPopup({ name, entry, anchor });
+      }
+    };
+    host.addEventListener("sb-import-mark", onMark);
     const unsubscribeTheme = subscribeTheme(() => {
       view.dispatch({
         effects: themeCompartment.reconfigure(EditorView.theme({}, { dark: isDarkTheme() })),
@@ -147,6 +287,8 @@ export function ImportsEditor({ value, onChange, requestPackages }) {
     });
 
     return () => {
+      clearTimeout(statusTimerRef.current);
+      host.removeEventListener("sb-import-mark", onMark);
       unsubscribeTheme();
       view.destroy();
       viewRef.current = null;
@@ -167,7 +309,61 @@ export function ImportsEditor({ value, onChange, requestPackages }) {
     } finally {
       syncingRef.current = false;
     }
-  }, [value]);
+    scheduleStatus();
+  }, [value, scheduleStatus]);
 
-  return html`<div class="sb-cm-host sb-imports-editor" ref=${hostRef}></div>`;
+  useLayoutEffect(() => {
+    if (!popup || !menuRef.current) return;
+    positionPopover(popup.anchor, menuRef.current, "start");
+  }, [popup]);
+
+  useEffect(() => {
+    if (!popup) return;
+    const close = (event) => {
+      if (menuRef.current?.contains(event.target)) return;
+      if (event.target instanceof Element && event.target.closest(".sb-import-mark")) return;
+      setPopup(null);
+    };
+    const onKey = (event) => {
+      if (event.key === "Escape") setPopup(null);
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [popup]);
+
+  return html`
+    <div class="sb-cm-host sb-imports-editor" ref=${hostRef}></div>
+    ${popup
+      ? html`
+          <div
+            class="sb-popover-menu sb-import-popover"
+            ref=${menuRef}
+            role="dialog"
+            aria-label=${`Package ${popup.name}`}
+          >
+            <strong class="sb-import-popover-name">${popup.name}</strong>
+            ${popup.entry.status === "missing"
+              ? html`
+                  <p>
+                    Version ${popup.entry.version || "latest"} will be installed when you apply.
+                  </p>
+                  ${popup.entry.repo
+                    ? html`
+                        <a href=${popup.entry.repo} target="_blank" rel="noreferrer">
+                          Open repository
+                        </a>
+                      `
+                    : null}
+                `
+              : html`
+                  <p>No registry lists this package. Check the spelling.</p>
+                `}
+          </div>
+        `
+      : null}
+  `;
 }

@@ -895,18 +895,6 @@ function EditorApp() {
     [sendAction],
   );
 
-  const handleApplyImports = useCallback(
-    async (lines) => {
-      setImportsSaving(true);
-      try {
-        await sendAction("set_imports", { imports: lines });
-      } finally {
-        setImportsSaving(false);
-      }
-    },
-    [sendAction],
-  );
-
   const selectSheet = useCallback((name) => {
     setFocusCell(null);
     setNarrowTool(null);
@@ -969,6 +957,30 @@ function EditorApp() {
     updateLayout((current) => toggleTool(current, toolId));
   }, [narrow, updateLayout]);
 
+  const handleApplyImports = useCallback(
+    async (lines) => {
+      setImportsSaving(true);
+      try {
+        const reply = await sendAction("apply_imports", { imports: lines });
+        if (reply?.type === "pkg_started") {
+          pkgBufferRef.current = [];
+          setPkg({ label: reply.label || "apply imports", status: "running", lines: [] });
+          showToolById("process");
+        }
+      } finally {
+        setImportsSaving(false);
+      }
+    },
+    [sendAction, showToolById],
+  );
+
+  const requestImportStatus = useCallback(async (text) => {
+    const reply = await request("import_status", {
+      imports: String(text ?? "").split("\n"),
+    });
+    return reply?.entries || [];
+  }, [request]);
+
   const handleDocsKey = useCallback((query) => {
     const text = String(query || "").trim();
     if (!text) return;
@@ -977,18 +989,6 @@ function EditorApp() {
     clearTimeout(docsTimerRef.current);
     loadDocs(text);
   }, [loadDocs, showToolById]);
-
-  const startPackage = useCallback((op, names = []) => {
-    pkgBufferRef.current = [];
-    setPkg({ label: op, status: "running", lines: [] });
-    showToolById("process");
-    request("package_operation", { op, names }).then((reply) => {
-      setPkg((prev) => ({ ...prev, label: reply.label || prev.label }));
-    }).catch((err) => {
-      setPkg((prev) => ({ ...prev, status: "error" }));
-      setBanner(formatActionError(err));
-    });
-  }, [request, showToolById]);
 
   const cancelPackage = useCallback(() => {
     request("cancel_pkg").catch((err) => setBanner(formatActionError(err)));
@@ -1205,10 +1205,7 @@ function EditorApp() {
           saving=${importsSaving}
           onApply=${handleApplyImports}
           requestPackages=${() => request("list_packages")}
-          onPackage=${startPackage}
-          onShowProcess=${() => showToolById("process")}
-          packageStatus=${pkg.status}
-          packageLabel=${pkg.label}
+          requestStatus=${requestImportStatus}
         />
       `;
     }
