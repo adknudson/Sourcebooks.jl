@@ -39,6 +39,7 @@ import {
 } from "../imports/CodemirrorPlutoSetup.js";
 import { juliaCompletionSource } from "../common/JuliaCompletion.js";
 import { nameAtCursor } from "../common/JuliaNames.js";
+import { leavesCell } from "../common/CellNavigation.js";
 import { isDarkTheme, subscribeTheme } from "../theme.js";
 
 const html = htm.bind(h);
@@ -202,6 +203,16 @@ export function CellInput({
       return false;
     };
 
+    const keyMapLeaveCell = (/** @type {EditorView} */ cm, direction) => {
+      if (cm.state.readOnly) return false;
+      // An open completion owns the arrow keys, so the list can scroll.
+      if (autocomplete.completionStatus(cm.state)?.open) return false;
+      const selection = cm.state.selection.main;
+      if (!leavesCell(selection, cm.state.doc, direction)) return false;
+      callbacksRef.current.onFocusNeighbor(direction, direction < 0);
+      return true;
+    };
+
     const queryAtCursor = (/** @type {EditorView} */ cm) => {
       const head = cm.state.selection.main.head;
       return nameAtCursor(cm.state.doc.toString(), head);
@@ -234,6 +245,8 @@ export function CellInput({
       { key: "Tab", run: keyMapTab, shift: indentLess },
       { key: "Delete", run: (cm) => keyMapDeleteEmpty(cm, +1) },
       { key: "Backspace", run: (cm) => keyMapDeleteEmpty(cm, -1) },
+      { key: "ArrowUp", run: (cm) => keyMapLeaveCell(cm, -1) },
+      { key: "ArrowDown", run: (cm) => keyMapLeaveCell(cm, +1) },
       { key: "Alt-ArrowUp", run: (cm) => keyMapMoveLineOrCell(cm, -1) },
       { key: "Alt-ArrowDown", run: (cm) => keyMapMoveLineOrCell(cm, +1) },
       {
@@ -310,18 +323,6 @@ export function CellInput({
       view.dispatch({ effects: StateEffect.reconfigure.of(extensions) });
     }
 
-    if (focusAfterCreation) {
-      requestAnimationFrame(() => {
-        if (!viewRef.current) return;
-        viewRef.current.focus();
-        const end = viewRef.current.state.doc.length;
-        viewRef.current.dispatch({
-          selection: EditorSelection.cursor(end),
-          scrollIntoView: true,
-        });
-      });
-    }
-
     const unsubscribeTheme = subscribeTheme(() => {
       view.dispatch({
         effects: themeCompartment.reconfigure(
@@ -340,6 +341,24 @@ export function CellInput({
       viewRef.current = null;
     };
   }, [cellId, group]);
+
+  // A new cell can mount before the add reply sets focusAfterCreation, so watch
+  // the prop instead of reading it once at mount.
+  useEffect(() => {
+    if (!focusAfterCreation) return;
+    const view = viewRef.current;
+    if (!view) return;
+    const frame = requestAnimationFrame(() => {
+      if (!viewRef.current) return;
+      viewRef.current.focus();
+      const end = viewRef.current.state.doc.length;
+      viewRef.current.dispatch({
+        selection: EditorSelection.cursor(end),
+        scrollIntoView: true,
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusAfterCreation, cellId, group]);
 
   useEffect(() => {
     const view = viewRef.current;
