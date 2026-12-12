@@ -9,6 +9,8 @@ const EDITOR_MESSAGE_TYPES = Set((
     "complete_symbols",
     "docs",
     "list_packages",
+    "import_status",
+    "apply_imports",
     "package_operation",
     "cancel_pkg",
     "get_pkg_state",
@@ -368,6 +370,23 @@ function with_request_id(payload::Dict{String,Any}, request_id)
     return payload
 end
 
+"""
+    import_lines_field(data)
+
+Read the `imports` field of one request as a list of strings.
+"""
+function import_lines_field(data::AbstractDict)
+    raw = get(data, "imports", nothing)
+    raw isa AbstractVector || throw(ArgumentError("The field \"imports\" must be a list."))
+    lines = String[]
+    for item in raw
+        item isa AbstractString || throw(ArgumentError("Each import line must be a string."))
+        trimmed = strip(String(item))
+        isempty(trimmed) || push!(lines, trimmed)
+    end
+    return lines
+end
+
 function editor_error_message(err, request_id)
     if err isa SheetCycleError
         return with_request_id(Dict{String,Any}(
@@ -545,15 +564,13 @@ function session_action!(session::Session, kind::AbstractString, data::AbstractD
         move_sheet!(session, name, index)
         return Dict{String,Any}()
     elseif kind == "set_imports"
-        raw_imports = get(data, "imports", nothing)
-        raw_imports isa AbstractVector || throw(ArgumentError("The field \"imports\" must be a list."))
-        lines = String[]
-        for item in raw_imports
-            item isa AbstractString || throw(ArgumentError("Each import line must be a string."))
-            trimmed = strip(String(item))
-            isempty(trimmed) || push!(lines, trimmed)
+        lines = import_lines_field(data)
+        environment_changed = something(optional_bool_field(data, "environment_changed"), false)
+        if lines == session.project.imports && (environment_changed || session.import_error !== nothing)
+            Base.invokelatest(restart!, session)
+        else
+            set_imports!(session, lines)
         end
-        set_imports!(session, lines)
         return Dict{String,Any}()
     elseif kind == "restart_project"
         Base.invokelatest(restart!, session)
@@ -627,10 +644,12 @@ end
 
 function worker_mutate!(state::ServerState, session_id::UUID, running::RunningSession,
     kind::AbstractString, data::AbstractDict; sender_id::Union{Nothing,UUID}=nothing,
+    package_job::Union{Nothing,Int}=nothing,
 )
     started = time_ns()
     frame, extra, error = lock(running.worker_lock) do
         waited = (time_ns() - started) / 1e9
+        kind == "set_imports" && check_import_job(running, package_job)
         if kind == "restart_project" && !worker_alive(current_worker(running))
             return restart_worker!(running, session_id), Dict{String,Any}(), nothing
         end
@@ -700,6 +719,29 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         response = Dict{String,Any}("type" => "packages")
         merge!(response, inventory)
         return with_request_id(response, request_id)
+    elseif kind == "import_status"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        entries = Base.invokelatest(import_status, running.root, import_lines_field(data))
+        return with_request_id(Dict{String,Any}(
+            "type" => "import_status",
+            "entries" => entries,
+        ), request_id)
+    elseif kind == "apply_imports"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        result = apply_imports(state, session_id, running, import_lines_field(data);
+            sender_id=client.id)
+        if result.frame === nothing
+            return with_request_id(Dict{String,Any}(
+                "type" => "pkg_started",
+                "job" => result.job,
+                "label" => result.label,
+                "status" => "running",
+            ), request_id)
+        end
+        return session_reply("ack", result.frame; request_id=request_id,
+            extra=isempty(result.extra) ? nothing : result.extra)
     elseif kind == "package_operation"
         op = required_string(data, "op")
         names = String[]
@@ -715,9 +757,10 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         running === nothing && throw(KeyError(session_id))
         label = package_job_label(op, names)
         cmd = package_operation_command(running.root, op, names)
-        start_package_job!(state, session_id, running; label, cmd, restart=true)
+        job = start_package_job!(state, session_id, running; label, cmd, restart=true)
         return with_request_id(Dict{String,Any}(
             "type" => "pkg_started",
+            "job" => job,
             "label" => label,
             "status" => "running",
         ), request_id)

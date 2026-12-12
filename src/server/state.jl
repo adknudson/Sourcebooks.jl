@@ -26,13 +26,14 @@ mutable struct RunningSession
     pkg_label::String
     pkg_process::Union{Nothing,Base.Process}
     pkg_job::Int
+    pending_imports::Union{Nothing,Vector{String}}
 end
 
 function RunningSession(root::String, layout::Union{Nothing,String})
     opened = timestamp()
     return RunningSession(root, opened, opened, 0, 0, layout, 0, Dict{String,Any}(),
         nothing, nothing, false, nothing, ReentrantLock(), ReentrantLock(),
-        String[], :idle, "", nothing, 0)
+        String[], :idle, "", nothing, 0, nothing)
 end
 
 """

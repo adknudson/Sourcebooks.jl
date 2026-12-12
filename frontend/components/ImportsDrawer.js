@@ -10,15 +10,19 @@ const html = htm.bind(h);
  *
  * @param {{
  *   open: boolean,
- *   imports: string[],
+ *   draft: string,
+ *   onChange: (text: string) => void,
+ *   applyError: string,
  *   importError: string | null,
  *   saving: boolean,
- *   onApply: (lines: string[]) => Promise<void>,
+ *   onApply: () => Promise<void>,
  *   requestPackages: () => Promise<any>,
+ *   requestStatus?: (text: string) => Promise<any>,
+ *   statusRevision?: string,
  *   onClose: () => void,
  * }} props
  */
-export function ImportsDrawer({ open, imports, importError, saving, onApply, requestPackages, onClose }) {
+export function ImportsDrawer({ open, onClose, ...panelProps }) {
   useEffect(() => {
     if (!open) return;
     const onKey = (/** @type {KeyboardEvent} */ event) => {
@@ -41,14 +45,7 @@ export function ImportsDrawer({ open, imports, importError, saving, onApply, req
         <div class="sb-drawer-header">
           <h2>Module imports</h2>
         </div>
-        <${ImportsPanel}
-          imports=${imports}
-          importError=${importError}
-          saving=${saving}
-          onApply=${onApply}
-          requestPackages=${requestPackages}
-          onClose=${onClose}
-        />
+        <${ImportsPanel} ...${panelProps} onClose=${onClose} />
       </aside>
     </div>
   `;

@@ -117,6 +117,9 @@ function EditorApp() {
   const [undoNotice, setUndoNotice] = useState(/** @type {{ cell: any, restoring: boolean, error: string } | null} */ (null));
   const undoDelete = useMemo(() => createUndoDeleteNotice(setUndoNotice, (err) => formatActionError(err).message), []);
   const [importsSaving, setImportsSaving] = useState(false);
+  const [importsDraft, setImportsDraft] = useState(null);
+  const [importsError, setImportsError] = useState("");
+  const importsApplyRef = useRef(null);
   const [restarting, setRestarting] = useState(false);
   const [focusCell, setFocusCell] = useState(/** @type {{ groupId: string, cellId: string } | null} */ (null));
   const [jumpTarget, setJumpTarget] = useState(/** @type {{ groupId: string, cellId: string } | null} */ (null));
@@ -165,6 +168,7 @@ function EditorApp() {
   const [docsState, setDocsState] = useState(/** @type {any} */ (null));
   const pkgBufferRef = useRef(/** @type {string[]} */ ([]));
   const pkgFlushRef = useRef(0);
+  const pkgJobRef = useRef(0);
   const [pkg, setPkg] = useState(/** @type {{ label: string, status: string, lines: string[] }} */ (
     { label: "", status: "idle", lines: [] }
   ));
@@ -259,8 +263,24 @@ function EditorApp() {
     });
   }, []);
 
+  const finishImports = useCallback((error = "") => {
+    const applying = importsApplyRef.current;
+    if (!applying) return;
+    importsApplyRef.current = null;
+    setImportsSaving(false);
+    setSaveState(error ? "error" : "saved");
+    setImportsError(error);
+    if (!error) setImportsDraft((draft) => draft === applying.draft ? null : draft);
+    setBanner(error ? formatActionError(new Error(error)) : null);
+  }, []);
+
   const handlePackageMessage = useCallback((message) => {
-    if (!message) return;
+    if (message.job < pkgJobRef.current) return;
+    if (message.job > pkgJobRef.current || message.type === "pkg_state") {
+      pkgJobRef.current = message.job;
+      pkgBufferRef.current = [];
+      setPkg({ label: message.label, status: message.status || "running", lines: message.lines || [] });
+    }
     if (message.type === "pkg_output") {
       pkgBufferRef.current.push(message.line ?? "");
       if (!pkgFlushRef.current) {
@@ -274,7 +294,13 @@ function EditorApp() {
         status: message.status || "ok",
       }));
     }
-  }, [flushPackageLines]);
+    const applying = importsApplyRef.current;
+    if (applying?.job === message.job && message.status && message.status !== "running") {
+      finishImports(message.status === "ok" ? "" : "Could not apply imports. See the Process pane for details.");
+    } else if (applying?.job != null && applying.job < message.job) {
+      finishImports("Could not confirm the import result. Check the saved imports before applying again.");
+    }
+  }, [finishImports, flushPackageLines]);
 
   useEffect(() => () => {
     if (pkgFlushRef.current) cancelAnimationFrame(pkgFlushRef.current);
@@ -442,28 +468,10 @@ function EditorApp() {
 
   useEffect(() => () => clearTimeout(docsTimerRef.current), []);
 
-  // Opening the Process tool reads the server buffer, which covers a reconnect
-  // that lost the streamed lines.
-  const processVisible = Boolean(findTool(layout, "process")?.slot?.visible);
+  // Load the server buffer after reconnect so the editor can finish a pending Apply.
   useEffect(() => {
-    if (!processVisible) return;
-    let active = true;
-    request("get_pkg_state").then((reply) => {
-      if (!active) return;
-      setPkg((prev) => {
-        const incoming = reply.lines || [];
-        if (prev.status === "running" && incoming.length <= prev.lines.length) return prev;
-        return {
-          label: reply.label || "",
-          status: reply.status || "idle",
-          lines: incoming,
-        };
-      });
-    }).catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [processVisible, request]);
+    if (connected) request("get_pkg_state").then(handlePackageMessage).catch(() => {});
+  }, [connected, handlePackageMessage, request]);
 
   const refreshProjectTree = useCallback(async () => {
     setTreeLoading(true);
@@ -895,18 +903,6 @@ function EditorApp() {
     [sendAction],
   );
 
-  const handleApplyImports = useCallback(
-    async (lines) => {
-      setImportsSaving(true);
-      try {
-        await sendAction("set_imports", { imports: lines });
-      } finally {
-        setImportsSaving(false);
-      }
-    },
-    [sendAction],
-  );
-
   const selectSheet = useCallback((name) => {
     setFocusCell(null);
     setNarrowTool(null);
@@ -969,6 +965,36 @@ function EditorApp() {
     updateLayout((current) => toggleTool(current, toolId));
   }, [narrow, updateLayout]);
 
+  const handleApplyImports = useCallback(
+    async () => {
+      if (importsApplyRef.current) return;
+      const draft = importsDraft ?? (sessionRef.current?.imports || []).join("\n");
+      const lines = draft.split("\n").map((line) => line.trim()).filter(Boolean);
+      const applying = { draft: importsDraft, job: null };
+      importsApplyRef.current = applying;
+      setImportsError("");
+      setImportsSaving(true);
+      try {
+        const reply = await request("apply_imports", { imports: lines });
+        if (reply.type !== "pkg_started") return finishImports();
+        applying.job = reply.job;
+        handlePackageMessage(reply);
+        showToolById("process");
+        request("get_pkg_state").then(handlePackageMessage).catch(() => {});
+      } catch (err) {
+        finishImports(err?.message || "Failed to update imports.");
+      }
+    },
+    [finishImports, handlePackageMessage, importsDraft, request, showToolById],
+  );
+
+  const requestImportStatus = useCallback(async (text) => {
+    const reply = await request("import_status", {
+      imports: String(text ?? "").split("\n"),
+    });
+    return reply?.entries || [];
+  }, [request]);
+
   const handleDocsKey = useCallback((query) => {
     const text = String(query || "").trim();
     if (!text) return;
@@ -977,18 +1003,6 @@ function EditorApp() {
     clearTimeout(docsTimerRef.current);
     loadDocs(text);
   }, [loadDocs, showToolById]);
-
-  const startPackage = useCallback((op, names = []) => {
-    pkgBufferRef.current = [];
-    setPkg({ label: op, status: "running", lines: [] });
-    showToolById("process");
-    request("package_operation", { op, names }).then((reply) => {
-      setPkg((prev) => ({ ...prev, label: reply.label || prev.label }));
-    }).catch((err) => {
-      setPkg((prev) => ({ ...prev, status: "error" }));
-      setBanner(formatActionError(err));
-    });
-  }, [request, showToolById]);
 
   const cancelPackage = useCallback(() => {
     request("cancel_pkg").catch((err) => setBanner(formatActionError(err)));
@@ -1200,15 +1214,15 @@ function EditorApp() {
     if (toolId === "imports") {
       return html`
         <${ImportsPanel}
-          imports=${session.imports || []}
+          draft=${importsDraft ?? (session.imports || []).join("\n")}
+          onChange=${setImportsDraft}
+          applyError=${importsError}
           importError=${session.import_error}
-          saving=${importsSaving}
+          saving=${importsSaving || pkg.status === "running"}
           onApply=${handleApplyImports}
           requestPackages=${() => request("list_packages")}
-          onPackage=${startPackage}
-          onShowProcess=${() => showToolById("process")}
-          packageStatus=${pkg.status}
-          packageLabel=${pkg.label}
+          requestStatus=${requestImportStatus}
+          statusRevision=${`${connected}:${pkgJobRef.current}:${pkg.status}`}
         />
       `;
     }
@@ -1774,8 +1788,8 @@ function EditorApp() {
 
             <${ThemePicker} buttonClass="secondary sb-topbar-btn" align="start" />
 
-            <span class="sb-save-indicator ${saveState}" title=${`Last saved ${session.last_saved || ""}`}>
-              ${saveState === "saving" ? "Saving…" : saveState === "error" ? "Save failed" : "Saved"}
+            <span class="sb-save-indicator ${importsSaving ? "saving" : saveState}" title=${`Last saved ${session.last_saved || ""}`}>
+              ${importsSaving || saveState === "saving" ? "Saving…" : saveState === "error" ? "Save failed" : "Saved"}
             </span>
 
             <span
