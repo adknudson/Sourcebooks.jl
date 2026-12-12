@@ -185,20 +185,43 @@ end
 const PROJECT_SCAN_SKIP = Set((".git", ".svn", ".hg", "node_modules"))
 
 """
+    project_entry_file(root)
+
+The module entry file that the engine writes, `src/<Name>.jl`, or `nothing`
+when `Project.toml` has no name.
+"""
+function project_entry_file(root::AbstractString)
+    project_path = joinpath(root, "Project.toml")
+    isfile(project_path) || return nothing
+    project = try
+        TOML.parsefile(project_path)
+    catch
+        return nothing
+    end
+    name = get(project, "name", nothing)
+    name isa AbstractString || return nothing
+    return normpath(joinpath(root, "src", name * ".jl"))
+end
+
+"""
     project_import_references(root, lines)
 
 Every package name that the import lines or any `.jl` file in the project
 mentions. The scan covers files that the engine does not manage, such as
-`test/` and helper code.
+`test/` and helper code. The module entry file is skipped, because it holds the
+import lines that this Apply is about to replace.
 """
 function project_import_references(root::AbstractString, lines)
     names = Set(import_package_names(lines))
+    entry_file = project_entry_file(root)
     for (directory, dirs, files) in walkdir(root)
         filter!(dir -> !(dir in PROJECT_SCAN_SKIP), dirs)
         for file in files
             endswith(file, ".jl") || continue
+            path = normpath(joinpath(directory, file))
+            path == entry_file && continue
             text = try
-                read(joinpath(directory, file), String)
+                read(path, String)
             catch
                 continue
             end

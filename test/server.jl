@@ -2652,7 +2652,10 @@ end
     ExtraDep = "66666666-6666-4666-8666-666666666666"
     Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
     """)
-    write(joinpath(root, "src", "ScanProject.jl"), "module ScanProject\nusing TOML\nend\n")
+    # The entry file keeps the old module imports until the next save, so the
+    # scan must ignore it. A cell import still counts.
+    write(joinpath(root, "src", "ScanProject.jl"),
+        "module ScanProject\nusing TOML\nusing UnusedDep\nend\n")
     write(joinpath(root, "src", "sheet1.jl"), "using CellDep\nx = 1\n")
     write(joinpath(root, "test", "runtests.jl"), "using TestOnlyDep\n")
     write(joinpath(root, ".git", "ignored.jl"), "using HiddenDep\n")
