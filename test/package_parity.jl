@@ -197,7 +197,7 @@ end
 end
 
 @testitem "package_parity: edits that move a function read to load time reorder saved sheets" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
-    helper = Cell("read_input() = input\nsnapshot = 0")
+    helper = Cell("read_input() = input; snapshot = 0")
     sheets = [
         Sourcebooks.SheetFile("calculations.jl"; cells=[helper]),
         Sourcebooks.SheetFile("inputs.jl"; cells=[Cell("input = 7")]),
@@ -207,7 +207,7 @@ end
     entry = joinpath(root, "src", "ParityLoadTime.jl")
     @test Sourcebooks.read_project_file(entry).includes == ["calculations.jl", "inputs.jl"]
 
-    update_cell!(s, helper.id, "read_input() = 0\nsnapshot = input")
+    update_cell!(s, helper.id, "read_input() = 0; snapshot = input")
     @test value(s, :snapshot) == 7
 
     save_project(s)

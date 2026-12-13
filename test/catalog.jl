@@ -109,14 +109,14 @@ end
 @testitem "catalog: successful cells list only bound names" tags=[:catalog, :fast] setup=[CatalogSetup] begin
     mktempdir() do root
         s = new_project(root; name="ConditionalCatalog")
-        cell = Cell("if true; optional_value = 1; pi = 3; end\nempty_value = nothing")
+        cell = Cell("if true; optional_value = 1; pi = 3; end; empty_value = nothing")
         add_cell!(s, cell)
         add_cell!(s, Cell("if false; sqrt = 1; end"))
         @test catalog_by_name(s)[:optional_value].value_type === Int
         @test catalog_by_name(s)[:pi].value_type === Int
         @test !haskey(catalog_by_name(s), :sqrt)
 
-        update_cell!(s, cell.id, "if false; optional_value = 1; pi = 3; end\nempty_value = nothing")
+        update_cell!(s, cell.id, "if false; optional_value = 1; pi = 3; end; empty_value = nothing")
 
         @test inspect(s, cell.id).status === :ok
         index = catalog_by_name(s)
@@ -131,9 +131,11 @@ end
         s = new_project(root; name="ImportedCatalog", imports=[
             "import Main.CatalogFixtures: Editable, editable_label as label",
         ])
-        imported = Cell("using TOML: parsefile\nif false; sqrt = 1; end")
+        imported = Cell("using TOML: parsefile")
+        unused = Cell("if false; sqrt = 1; end")
         extension = Cell("label(x::Editable) = string(x.value)")
         add_cell!(s, imported)
+        add_cell!(s, unused)
         add_cell!(s, extension)
 
         index = catalog_by_name(s)

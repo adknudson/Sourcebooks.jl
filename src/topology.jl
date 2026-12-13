@@ -68,6 +68,16 @@ struct CellParseError <: Exception
     message::String
 end
 
+"""
+    MultipleExpressionsError
+
+The cell holds more than one top-level expression. A cell is one unit of
+re-evaluation, so it must hold one expression. `cell` is the offending cell.
+"""
+struct MultipleExpressionsError <: Exception
+    cell::Cell
+end
+
 describe_cell(cell::Cell) = "cell $(cell.id) in sheet $(something(cell.sheet, "<none>"))"
 
 function Base.showerror(io::IO, err::CyclicReferenceError)
@@ -100,6 +110,12 @@ function Base.showerror(io::IO, err::CellParseError)
     print(io, "Syntax error. $(describe_cell(err.cell)): $(err.message)")
 end
 
+function Base.showerror(io::IO, err::MultipleExpressionsError)
+    print(io, "A cell holds one expression. $(describe_cell(err.cell)) has more. ")
+    print(io, "Split the statements into separate cells, join them with semicolons ")
+    print(io, "on one line, or wrap them in begin ... end.")
+end
+
 """
     sorted_cells(cells)
 
@@ -128,6 +144,17 @@ function find_parse_error(value::Expr)
     return nothing
 end
 find_parse_error(::Any) = nothing
+
+"""
+    top_level_expression_count(expr)
+
+The number of top-level expressions that `Meta.parseall` returned. Comments and
+blank lines add `LineNumberNode` arguments and do not count.
+"""
+function top_level_expression_count(expr)
+    expr isa Expr && expr.head === :toplevel || return 1
+    return count(arg -> !(arg isa LineNumberNode), expr.args)
+end
 
 cell_filename(cell::Cell) = something(cell.sheet, "<cell>")
 
@@ -526,11 +553,14 @@ function schedule_cells!(topology, active, layer_errors, statuses, diagnostics)
     order_topology = PlutoDependencyExplorer.exclude_roots(topology, layer_errors)
     order = PlutoDependencyExplorer.topological_order(order_topology)
 
-    # Turn Pluto's per-cell reactivity errors into reported diagnostics.
+    # Turn Pluto's per-cell reactivity errors into reported diagnostics. A cell
+    # with a parse diagnostic keeps that diagnostic.
     for (cell, err) in order.errable
+        haskey(diagnostics, cell.id) && continue
         statuses[cell.id] = :error
     end
     for (cell, err) in order.errable
+        haskey(diagnostics, cell.id) && continue
         if err isa PlutoDependencyExplorer.CyclicReferenceError
             group = Cell[
                 other for (other, other_err) in order.errable
@@ -590,17 +620,23 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
     hint = something(include_hint, sheets)
     known_sheets = Set(sheets)
 
-    # Parse every cell. Broken and disabled cells stay out of the dependency
-    # graph: they define nothing, so dependents see plain-Julia `UndefVarError`
-    # instead of a static link.
+    # Parse every cell. Syntax-error and disabled cells stay out of the
+    # dependency graph: they define nothing, so dependents see plain-Julia
+    # `UndefVarError` instead of a static link. A multi-expression cell parses,
+    # so keep its definitions in the graph and block its dependents.
     parsed = Dict{Cell,Expr}()
-    parse_messages = Dict{Cell,String}()
+    parse_errors = Dict{Cell,Exception}()
     for cell in cells
         cell.disabled && continue
         expr = Meta.parseall(cell.code; filename=cell_filename(cell))
         broken = find_parse_error(expr)
         if broken !== nothing
-            parse_messages[cell] = sprint(showerror, broken)
+            parse_errors[cell] = CellParseError(cell, sprint(showerror, broken))
+        elseif top_level_expression_count(expr) > 1
+            # The cell parses, so its definitions still block dependents. Keep it
+            # in the graph but out of the run.
+            parse_errors[cell] = MultipleExpressionsError(cell)
+            parsed[cell] = expr
         else
             parsed[cell] = expr
         end
@@ -611,9 +647,9 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
     for cell in cells
         if cell.disabled
             statuses[cell.id] = :disabled
-        elseif haskey(parse_messages, cell)
+        elseif haskey(parse_errors, cell)
             statuses[cell.id] = :error
-            diagnostics[cell.id] = CellParseError(cell, parse_messages[cell])
+            diagnostics[cell.id] = parse_errors[cell]
         else
             statuses[cell.id] = :ok
         end

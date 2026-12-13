@@ -399,14 +399,14 @@ end
 
 @testitem "reactivity: edits that move a function read to load time reject sheet cycles" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
     seed = Cell("seed = 7")
-    helper = Cell("read_input() = input\nsnapshot = 0")
+    helper = Cell("read_input() = input; snapshot = 0")
     sheets = [
         Sourcebooks.SheetFile("calculations.jl"; cells=[seed, helper]),
         Sourcebooks.SheetFile("inputs.jl"; cells=[Cell("input = seed")]),
     ]
     s = open_project(write_reactivity_project(sheets; name="EditSheetCycle"))
 
-    @test_throws SheetCycleError update_cell!(s, helper.id, "read_input() = 0\nsnapshot = input")
+    @test_throws SheetCycleError update_cell!(s, helper.id, "read_input() = 0; snapshot = input")
     @test inspect(s, helper.id).code == helper.code
     @test value(s, :snapshot) == 0
 end
