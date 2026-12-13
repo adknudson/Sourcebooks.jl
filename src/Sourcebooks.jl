@@ -37,7 +37,7 @@ include("server/server.jl")
 
 export Cell
 export ProjectTopology, analyze
-export CyclicReferenceError, MultipleDefinitionsError, LayerError, SheetLayerError, SheetCycleError, CellParseError
+export CyclicReferenceError, MultipleDefinitionsError, LayerError, SheetLayerError, SheetCycleError, CellParseError, MultipleExpressionsError
 export Session, SessionStats, open_project, new_project, normalize_module_name, save_project, inspect, value
 export restart!
 export add_cell!, update_cell!, delete_cell!, move_cell!, set_disabled!, set_folded!

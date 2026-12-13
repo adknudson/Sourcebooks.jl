@@ -174,6 +174,11 @@ from what is on disk, and no results are cached between sessions.
 
 This is the Pluto.jl model, applied to a package instead of a script.
 
+A cell holds one top-level expression, as in Pluto. Two statements on separate
+lines report a `MultipleExpressionsError`. Join them with semicolons on one
+line, or wrap them in `begin ... end`. A cell is the unit of re-evaluation, so
+one expression per cell keeps a change from rerunning a long block of code.
+
 ### Values with editors, not cells with formulas
 
 Every input is a named, typed value. The editor for a value comes from its type.

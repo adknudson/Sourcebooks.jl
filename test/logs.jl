@@ -55,10 +55,12 @@ end
 
     # Only the newest 200 records stay in the buffer.
     many_root = write_log_project("""
-    for i in 1:205
-        @info "line \$i"
+    begin
+        for i in 1:205
+            @info "line \$i"
+        end
+        many = 1
     end
-    many = 1
     """; name="LogMany")
     many = redirect_stdio(stderr=devnull) do
         open_project(many_root)
@@ -70,10 +72,12 @@ end
 
     # A task started by the cell does not own the cell buffer.
     task_root = write_log_project("""
-    @sync begin
-        @async @info "child"
+    begin
+        @sync begin
+            @async @info "child"
+        end
+        parent = 1
     end
-    parent = 1
     """; name="LogTask")
     task_session = redirect_stdio(stderr=devnull) do
         open_project(task_root)
@@ -82,9 +86,11 @@ end
 
     # stdout and stderr are captured beside log records.
     stdio_root = write_log_project("""
-    println("printed line")
-    println(stderr, "stderr line")
-    stdio = 1
+    begin
+        println("printed line")
+        println(stderr, "stderr line")
+        stdio = 1
+    end
     """; name="LogStdio")
     stdio_session = redirect_stdio(stdout=devnull, stderr=devnull) do
         open_project(stdio_root)

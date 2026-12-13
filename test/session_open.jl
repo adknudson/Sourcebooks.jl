@@ -485,3 +485,29 @@ end
     ]
     @test_throws ArgumentError open_project(write_temp_project(sheets))
 end
+
+@testitem "session_open: a multi-statement cell reports one diagnostic and saves commented" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+    root = mktempdir()
+    s = new_project(root; name="OneExpression")
+    bad = Cell("bad_a = 1\nbad_b = 2")
+    dependent = Cell("bad_sum = bad_a + bad_b")
+    add_cell!(s, "sheet1.jl", bad)
+    add_cell!(s, "sheet1.jl", dependent)
+
+    @test inspect(s, bad.id).status === :error
+    @test inspect(s, bad.id).error isa MultipleExpressionsError
+    @test inspect(s, dependent.id).status === :blocked
+    @test_throws ValueUnavailableError value(s, :bad_a)
+
+    save_project(s)
+    entry = joinpath(root, "src", "OneExpression.jl")
+    plain = Base.include(Module(:PlainOneExpression), entry)
+    @test !isdefined(plain, :bad_a)
+    @test !isdefined(plain, :bad_b)
+    @test !isdefined(plain, :bad_sum)
+
+    reopened = open_project(root)
+    @test inspect(reopened, bad.id).status === :error
+    @test inspect(reopened, bad.id).error isa MultipleExpressionsError
+    @test inspect(reopened, bad.id).code == "bad_a = 1\nbad_b = 2"
+end

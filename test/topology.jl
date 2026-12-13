@@ -264,8 +264,8 @@ end
 end
 
 @testitem "topology: overlapping multiple definitions report all conflicting cells" tags=[:topology, :fast] setup=[TopologySetup] begin
-    both_a = Cell("dup_a = 1\ndup_b = 2"; id=UUID("63400000-0000-4000-8000-000000000001"), sheet="s.jl")
-    both_b = Cell("dup_a = 3\ndup_b = 4"; id=UUID("63400000-0000-4000-8000-000000000002"), sheet="s.jl")
+    both_a = Cell("dup_a = 1; dup_b = 2"; id=UUID("63400000-0000-4000-8000-000000000001"), sheet="s.jl")
+    both_b = Cell("dup_a = 3; dup_b = 4"; id=UUID("63400000-0000-4000-8000-000000000002"), sheet="s.jl")
     only_a = Cell("dup_a = 5"; id=UUID("63400000-0000-4000-8000-000000000003"), sheet="s.jl")
 
     topo = analyze([both_a, both_b, only_a])
@@ -275,7 +275,7 @@ end
     @test [c.id for c in topo.diagnostics[only_a.id].cells] == all_ids
     @test topo.diagnostics[only_a.id].symbols == [:dup_a]
 
-    split_both = Cell("split_a = 1\nsplit_b = 2"; id=UUID("63400000-0000-4000-8000-000000000004"), sheet="s.jl")
+    split_both = Cell("split_a = 1; split_b = 2"; id=UUID("63400000-0000-4000-8000-000000000004"), sheet="s.jl")
     split_a = Cell("split_a = 3"; id=UUID("63400000-0000-4000-8000-000000000005"), sheet="s.jl")
     split_b = Cell("split_b = 4"; id=UUID("63400000-0000-4000-8000-000000000006"), sheet="s.jl")
 
@@ -425,4 +425,44 @@ end
     @test topo.statuses[good_calc.id] === :ok
     @test topo.statuses[good_summary.id] === :ok
     @test Set(cell.id for cell in topo.execution_order) == Set([good_calc.id, good_summary.id])
+end
+
+@testitem "topology: a cell holds one expression" tags=[:topology, :fast] setup=[TopologySetup] begin
+    two = Cell("a_value = 1\nb_value = 2"; id=UUID("67000000-0000-4000-8000-000000000001"), sheet="one.jl")
+    dependent = Cell("sum_value = a_value + b_value"; id=UUID("67000000-0000-4000-8000-000000000002"), sheet="one.jl")
+
+    topo = analyze([two, dependent])
+
+    @test topo.statuses[two.id] == :error
+    @test topo.diagnostics[two.id] isa MultipleExpressionsError
+    @test topo.diagnostics[two.id].cell == two
+    @test occursin("one expression", sprint(showerror, topo.diagnostics[two.id]))
+    @test topo.statuses[dependent.id] == :blocked
+    @test isempty(topo.execution_order)
+end
+
+@testitem "topology: one-expression forms stay runnable" tags=[:topology, :fast] setup=[TopologySetup] begin
+    semicolons = Cell("semi_a = 1; semi_b = 2"; id=UUID("67100000-0000-4000-8000-000000000001"), sheet="one.jl")
+    block = Cell("begin\n block_a = 1\n block_b = 2\nend"; id=UUID("67100000-0000-4000-8000-000000000002"), sheet="one.jl")
+    letblock = Cell("let\n local_a = 1\n local_b = 2\nend"; id=UUID("67100000-0000-4000-8000-000000000003"), sheet="one.jl")
+    doc = Cell("\"doc\"\nfunction doc_fn(x)\n x\nend"; id=UUID("67100000-0000-4000-8000-000000000004"), sheet="one.jl")
+
+    topo = analyze([semicolons, block, letblock, doc])
+
+    @test all(==(:ok), values(topo.statuses))
+    @test isempty(topo.diagnostics)
+    @test length(topo.execution_order) == 4
+    @test :semi_a in topo.topology.nodes[semicolons].definitions
+    @test :semi_b in topo.topology.nodes[semicolons].definitions
+    @test :block_a in topo.topology.nodes[block].definitions
+    @test :block_b in topo.topology.nodes[block].definitions
+end
+
+@testitem "topology: disabled multi-statement cells stay exempt" tags=[:topology, :fast] setup=[TopologySetup] begin
+    disabled = Cell("off_a = 1\noff_b = 2"; id=UUID("67200000-0000-4000-8000-000000000001"), sheet="one.jl", disabled=true)
+
+    topo = analyze([disabled])
+
+    @test topo.statuses[disabled.id] == :disabled
+    @test isempty(topo.diagnostics)
 end
