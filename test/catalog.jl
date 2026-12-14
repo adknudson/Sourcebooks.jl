@@ -68,7 +68,7 @@ end
     ]
     @test all(entry -> entry.status === :ok, entries)
     @test all(entry -> !entry.has_visual_editor, entries)
-    @test inspect(s).stats.cells_evaluated == 10
+    @test inspect(s).stats.cells_evaluated == 11
 
     index = catalog_by_name(s)
     @test index[:left].sheet == "inputs.jl"

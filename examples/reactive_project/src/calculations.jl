@@ -15,11 +15,16 @@ total = left_sum + right_sum
 
 # ╔═╡ 20000000-0000-4000-8000-000000000005
 @testitem "workbook values" begin
-    @test ReactiveProject.left_sum == 5
-    @test ReactiveProject.right_sum == 12
-    @test ReactiveProject.total == 17
-    @test ReactiveProject.weighted_sum([1, 2, 3], 2) == 12
-    @test ReactiveProject.headline == "Total across branches: 17"
+    @test left_sum == 5
+    @test right_sum == 12
+    @test total == 17
+    @test weighted_sum([1, 2, 3], 2) == 12
+    @test headline == "Total across branches: 17"
+end
+
+# ╔═╡ 79b3ba9d-6aa3-44f4-8f25-53d51bbda5a1
+@testitem "some other test" begin
+    @test (true || false) == true
 end
 
 # ╔═╡ Cell order:
@@ -28,3 +33,4 @@ end
 # ╠═20000000-0000-4000-8000-000000000003
 # ╟─20000000-0000-4000-8000-000000000001
 # ╠═20000000-0000-4000-8000-000000000005
+# ╠═79b3ba9d-6aa3-44f4-8f25-53d51bbda5a1

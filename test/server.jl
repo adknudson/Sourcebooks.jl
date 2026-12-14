@@ -1125,7 +1125,7 @@ end
             @test snap["sheet_order"] == ["summary.jl", "inputs.jl", "calculations.jl"]
             @test [s["kind"] for s in snap["sheets"]] == ["summary", "calculation", "calculation"]
             @test all(s -> s["status"] == "ok", snap["sheets"])
-            @test length(snap["cells"]) == 10
+            @test length(snap["cells"]) == 11
 
             weight_cell = snap["cells"]["10000000-0000-4000-8000-000000000003"]
             @test weight_cell["code"] == "weight = 1"
@@ -2402,7 +2402,7 @@ end
             @test recovered["type"] == "ack"
             @test recovered["kind"] == "structural"
             @test recovered["session"]["status"] == "ready"
-            @test length(recovered["session"]["cells"]) == 10
+            @test length(recovered["session"]["cells"]) == 11
             @test running1.worker !== nothing
             @test Sourcebooks.worker_alive(running1.worker)
         end
@@ -2796,9 +2796,9 @@ end
         root = copy_server_example()
         id, running = Sourcebooks.open_session!(state, root)
         items = Sourcebooks.test_items(running)
-        @test length(items) == 1
-        @test items[1]["name"] == "workbook values"
-        @test items[1]["sheet"] == "calculations.jl"
+        @test length(items) == 2
+        item = only(filter(entry -> entry["name"] == "workbook values", items))
+        @test item["sheet"] == "calculations.jl"
 
         Sourcebooks.start_test_run!(state, id, running)
         deadline = time() + 120
@@ -2807,7 +2807,7 @@ end
         end
         payload = Sourcebooks.test_state_payload(running)
         @test payload["status"] == "ok"
-        result = payload["results"][items[1]["cell_id"]]
+        result = payload["results"][item["cell_id"]]
         @test result["status"] == "pass"
     finally
         Sourcebooks.stop_server!(state)

@@ -156,6 +156,25 @@ function top_level_expression_count(expr)
     return count(arg -> !(arg isa LineNumberNode), expr.args)
 end
 
+"""
+    is_test_item_expression(expr)
+
+Whether the cell code is one top-level `@testitem` call. The live graph treats
+a test cell as a leaf: the macro expands to `nothing`, and the test body runs in
+the test process, so its names do not belong to the workbook graph.
+"""
+function is_test_item_expression(expr)
+    expr isa Expr && expr.head === :toplevel || return false
+    args = [arg for arg in expr.args if !(arg isa LineNumberNode)]
+    length(args) == 1 || return false
+    call = only(args)
+    call isa Expr && call.head === :macrocall || return false
+    isempty(call.args) && return false
+    return call.args[1] === Symbol("@testitem")
+end
+
+const TEST_ITEM_PLACEHOLDER = Meta.parseall("begin end")
+
 cell_filename(cell::Cell) = something(cell.sheet, "<cell>")
 
 """
@@ -638,7 +657,7 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
             parse_errors[cell] = MultipleExpressionsError(cell)
             parsed[cell] = expr
         else
-            parsed[cell] = expr
+            parsed[cell] = is_test_item_expression(expr) ? TEST_ITEM_PLACEHOLDER : expr
         end
     end
 

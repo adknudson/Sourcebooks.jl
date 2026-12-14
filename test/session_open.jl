@@ -43,7 +43,7 @@ end
     @test s isa Session
     @test report.status == :ready
     @test all(==(:ok), values(s.statuses))
-    @test length(report.cells) == 10
+    @test length(report.cells) == 11
     @test isempty(report.diagnostics)
 
     @test value(s, :left_sum) == 5
@@ -56,8 +56,8 @@ end
     @test value(s, :left) == [2, 3]
     @test isdefined(s.workspace, :TOML)
 
-    @test report.stats.cells_analyzed == 10
-    @test report.stats.cells_evaluated == 10
+    @test report.stats.cells_analyzed == 11
+    @test report.stats.cells_evaluated == 11
     @test report.stats.topology_time >= 0
     @test report.stats.evaluation_time >= 0
     @test all(runtime -> runtime >= 0, values(s.runtimes))

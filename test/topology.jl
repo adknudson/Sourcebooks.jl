@@ -23,7 +23,7 @@ end
     @test topo.statuses[CALC_HELPER_ID] == :ok
     @test topo.statuses[CALC_TOTAL_ID] == :ok
     @test topo.statuses[SUMMARY_HEADLINE_ID] == :ok
-    @test length(topo.statuses) == 10
+    @test length(topo.statuses) == 11
     @test all(==(:ok), values(topo.statuses))
     @test isempty(topo.diagnostics)
 
@@ -31,13 +31,13 @@ end
     @test topo.sheet_order == source.project.sheet_order
 
     positions = Dict{UUID,Int}(cell.id => i for (i, cell) in enumerate(topo.execution_order))
-    @test length(positions) == 10
+    @test length(positions) == 11
     @test positions[CALC_HELPER_ID] < positions[CALC_TOTAL_ID]
     @test positions[INPUT_LEFT_ID] < positions[CALC_TOTAL_ID]
     @test positions[CALC_TOTAL_ID] < positions[SUMMARY_HEADLINE_ID]
 
     @test topo.topology isa PlutoDependencyExplorer.NotebookTopology
-    @test length(topo.topology.cell_order) == 10
+    @test length(topo.topology.cell_order) == 11
 end
 
 @testitem "topology: out-of-order tabs and cells sort into valid orders" tags=[:topology, :fast] setup=[TopologySetup] begin
@@ -391,7 +391,7 @@ end
 
     topo = analyze(shuffled)
 
-    @test length(topo.execution_order) == 10
+    @test length(topo.execution_order) == 11
     @test topo.include_order == ["inputs.jl", "calculations.jl", "summary.jl"]
     @test isempty(topo.diagnostics)
 end

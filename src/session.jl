@@ -560,6 +560,16 @@ static_comment_ids(topology::ProjectTopology) =
     Set(id for (id, status) in topology.statuses if status in (:error, :blocked))
 
 """
+    workbook_exports(names)
+
+The public names of a workbook: every top-level binding except names that start
+with an underscore. The entry file re-exports them so test items and downstream
+code can use bare names.
+"""
+workbook_exports(names) =
+    sort!([String(name) for name in names if !startswith(String(name), "_")])
+
+"""
     normalize_module_name(name)
 
 Build a Julia module name from a project folder name. Trim the name, split on
@@ -678,7 +688,10 @@ function new_project(root::AbstractString; name::AbstractString, imports=nothing
     topology = analyze(source)
     topology_time = (time_ns() - topology_started) / 1e9
     saved_source = topological_project_source(source, topology)
-    files = project_file_contents(saved_source, root; commented=static_comment_ids(topology))
+    definitions = collect_definitions(saved_source.sheets, topology)
+    links = symbol_links_for(saved_source.sheets, definitions, topology.statuses)
+    files = project_file_contents(saved_source, root;
+        commented=static_comment_ids(topology), exports=workbook_exports(keys(links)))
 
     if has_metadata
         get(TOML.parsefile(project_toml), "name", nothing) == project_name || throw(ArgumentError(
@@ -752,9 +765,11 @@ function copy_cell(cell::Cell;
 end
 
 function project_with(project::ProjectFile; imports=project.imports,
-    includes=project.includes, sheet_order=project.sheet_order)
+    includes=project.includes, sheet_order=project.sheet_order,
+    exports=project.exports,
+)
     return ProjectFile(project.name; version=project.version, imports=imports,
-        includes=includes, sheet_order=sheet_order)
+        includes=includes, sheet_order=sheet_order, exports=exports)
 end
 
 """
@@ -1097,10 +1112,11 @@ function save_project(s::Session, root::AbstractString=s.root)
     target = dirname(joinpath(abspath(root), "src"))
     source = ProjectSource(target, s.project, s.sheets)
     ordered = topological_project_source(source, s.topology)
+    exports = workbook_exports(keys(s.symbol_links))
     saving_in_place = target == dirname(joinpath(abspath(s.root), "src"))
     lock(PROJECT_WRITE_LOCK) do
         removed = saving_in_place ? setdiff(s.saved_sheets, ordered.project.includes) : ()
-        write_project_files(ordered; commented=static_comment_ids(s.topology), removed)
+        write_project_files(ordered; commented=static_comment_ids(s.topology), removed, exports)
         if saving_in_place
             s.saved_sheets = Set(ordered.project.includes)
         end

@@ -114,6 +114,10 @@ end
     @test project.name == "ReactiveProject"
     @test project.version == "0.1.0"
     @test project.imports == ["using TOML", "using TestItems"]
+    @test project.exports == [
+        "headline", "left", "left_sum", "right", "right_sum",
+        "summary_table", "total", "weight", "weighted_sum",
+    ]
     @test project.includes == ["inputs.jl", "calculations.jl", "summary.jl"]
     @test project.sheet_order == ["summary.jl", "inputs.jl", "calculations.jl"]
 end
@@ -150,22 +154,27 @@ end
         "total = left_sum + right_sum",
         """
         @testitem "workbook values" begin
-            @test ReactiveProject.left_sum == 5
-            @test ReactiveProject.right_sum == 12
-            @test ReactiveProject.total == 17
-            @test ReactiveProject.weighted_sum([1, 2, 3], 2) == 12
-            @test ReactiveProject.headline == "Total across branches: 17"
+            @test left_sum == 5
+            @test right_sum == 12
+            @test total == 17
+            @test weighted_sum([1, 2, 3], 2) == 12
+            @test headline == "Total across branches: 17"
+        end""",
+        """
+        @testitem "some other test" begin
+            @test (true || false) == true
         end""",
     ]
     @test all(cell -> cell.layer === :calculation, calculations.cells)
     @test [cell.folded for cell in calculations.cells] ==
-          [true, false, false, false, false]
+          [true, false, false, false, false, false]
     @test calculations.display_order == [
         UUID("20000000-0000-4000-8000-000000000004"),
         UUID("20000000-0000-4000-8000-000000000002"),
         UUID("20000000-0000-4000-8000-000000000003"),
         UUID("20000000-0000-4000-8000-000000000001"),
         UUID("20000000-0000-4000-8000-000000000005"),
+        UUID("79b3ba9d-6aa3-44f4-8f25-53d51bbda5a1"),
     ]
 
     summary = source.sheets[3]

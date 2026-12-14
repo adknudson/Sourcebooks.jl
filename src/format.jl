@@ -11,6 +11,7 @@ struct ProjectFile
     imports::Vector{String}
     includes::Vector{String}
     sheet_order::Vector{String}
+    exports::Vector{String}
 end
 
 function ProjectFile(name::AbstractString;
@@ -18,6 +19,7 @@ function ProjectFile(name::AbstractString;
     imports=String[],
     includes=String[],
     sheet_order=includes,
+    exports=String[],
 )
     return ProjectFile(
         String(name),
@@ -25,6 +27,7 @@ function ProjectFile(name::AbstractString;
         String[String(line) for line in imports],
         String[String(file) for file in includes],
         String[String(file) for file in sheet_order],
+        String[String(name) for name in exports],
     )
 end
 
@@ -187,6 +190,7 @@ function parse_project(text::AbstractString; filename::AbstractString="<project>
 
     imports = String[]
     includes = String[]
+    exports = String[]
     for line in lines[(module_index + 1):(module_end - 1)]
         stripped = strip(line)
         isempty(stripped) && continue
@@ -196,6 +200,11 @@ function parse_project(text::AbstractString; filename::AbstractString="<project>
             push!(includes, String(included.captures[1]))
         elseif startswith(stripped, "using ") || startswith(stripped, "import ")
             push!(imports, stripped)
+        elseif startswith(stripped, "export ")
+            for name in split(stripped[8:end], ',')
+                text = strip(name)
+                isempty(text) || push!(exports, String(text))
+            end
         end
     end
 
@@ -221,7 +230,7 @@ function parse_project(text::AbstractString; filename::AbstractString="<project>
     end
 
     project = ProjectFile(name; version=version, imports=imports, includes=includes,
-        sheet_order=sheet_order)
+        sheet_order=sheet_order, exports=exports)
     return validate_project_order(project, filename)
 end
 
@@ -230,7 +239,7 @@ end
 
 Write a `ProjectFile` as canonical entry file text.
 """
-function format_project(project::ProjectFile)
+function format_project(project::ProjectFile; exports=project.exports)
     validate_project_order(project, "<project>")
     lines = String[
         "### A Sourcebooks.jl project ###",
@@ -242,6 +251,8 @@ function format_project(project::ProjectFile)
 
     append!(lines, project.imports)
     isempty(project.imports) || push!(lines, "")
+
+    isempty(exports) || (push!(lines, "export " * join(exports, ", ")); push!(lines, ""))
 
     for included in project.includes
         push!(lines, "include(\"$included\")")
@@ -600,11 +611,13 @@ function validate_sheet_path(name::String)
     end
 end
 
-function project_file_contents(source::ProjectSource, root::AbstractString; commented=())
+function project_file_contents(source::ProjectSource, root::AbstractString;
+    commented=(), exports=source.project.exports,
+)
     src = joinpath(root, "src")
     entry = source.project.name * ".jl"
     validate_sheet_path(entry)
-    files = Pair{String,String}[joinpath(src, entry) => format_project(source.project)]
+    files = Pair{String,String}[joinpath(src, entry) => format_project(source.project; exports=exports)]
     for sheet in source.sheets
         validate_sheet_path(sheet.name)
         push!(files, joinpath(src, sheet.name) => format_sheet(sheet; commented))
@@ -692,9 +705,10 @@ Write the entry file and every parsed sheet under `root/src`. Wrap cell IDs in
 Prepare every change before publishing any of them.
 """
 function write_project_files(source::ProjectSource, root::AbstractString=source.root;
-    commented=(), removed=())
+    commented=(), removed=(), exports=source.project.exports,
+)
     target = dirname(joinpath(abspath(root), "src"))
-    files = project_file_contents(source, target; commented)
+    files = project_file_contents(source, target; commented, exports)
     lock(PROJECT_WRITE_LOCK) do
         # The entry file must name existing sheets throughout the save.
         changes = Pair{String,Union{String,Nothing}}[file for file in Iterators.reverse(files)]

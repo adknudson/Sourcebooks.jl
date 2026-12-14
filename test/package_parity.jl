@@ -86,6 +86,7 @@ end
     @test calculations.display_order == [
         PARITY_LEFT_SUM_ID, PARITY_TOTAL_ID, PARITY_RIGHT_SUM_ID, PARITY_HELPER_ID,
         UUID("20000000-0000-4000-8000-000000000005"),
+        UUID("79b3ba9d-6aa3-44f4-8f25-53d51bbda5a1"),
     ]
 
     summary = Sourcebooks.read_sheet_file(joinpath(root, "src", "summary.jl"))
@@ -346,10 +347,10 @@ end
 @testitem "package_parity: inline test items live in calculation cells" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
     s = open_project(PARITY_EXAMPLE_ROOT)
     test_cells = [cell for cell in Sourcebooks.ordered_cells(s) if occursin("@testitem", cell.code)]
-    @test length(test_cells) == 1
-    cell = only(test_cells)
+    @test length(test_cells) == 2
+    cell = only(filter(entry -> occursin("workbook values", entry.code), test_cells))
     @test cell.layer === :calculation
     @test inspect(s, cell.id).status === :ok
     @test value(s, cell.id) === nothing
-    @test :headline ∉ s.topology.topology.nodes[cell].references
+    @test isempty(s.topology.topology.nodes[cell].references)
 end
