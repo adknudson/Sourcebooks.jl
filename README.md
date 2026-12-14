@@ -115,6 +115,10 @@ sheets and one summary sheet. It runs as a standard Julia package:
 julia --startup-file=no --project=examples/reactive_project -e 'using Pkg; Pkg.test()'
 ```
 
+The example keeps its assertions in a calculation cell as an `@testitem` block.
+The `test/runtests.jl` entry point only loads `TestItemRunner` and runs the
+items it finds in the package. A new project gets the same entry point.
+
 ## Development
 
 Run the package tests from the repository root:

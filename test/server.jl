@@ -1120,12 +1120,12 @@ end
             @test snap["id"] == session_id
             @test snap["name"] == "ReactiveProject"
             @test snap["status"] == "ready"
-            @test snap["imports"] == ["using TOML"]
+            @test snap["imports"] == ["using TOML", "using TestItems"]
             @test snap["import_error"] === nothing
             @test snap["sheet_order"] == ["summary.jl", "inputs.jl", "calculations.jl"]
             @test [s["kind"] for s in snap["sheets"]] == ["summary", "calculation", "calculation"]
             @test all(s -> s["status"] == "ok", snap["sheets"])
-            @test length(snap["cells"]) == 9
+            @test length(snap["cells"]) == 10
 
             weight_cell = snap["cells"]["10000000-0000-4000-8000-000000000003"]
             @test weight_cell["code"] == "weight = 1"
@@ -1455,9 +1455,9 @@ end
                 @test bad_imp["type"] == "error"
                 @test bad_imp["code"] == "invalid_argument"
 
-                good_imp = ws_send_action(ws, "set_imports", Dict("imports" => ["using TOML", "using UUIDs"]))
+                good_imp = ws_send_action(ws, "set_imports", Dict("imports" => ["using TOML", "using UUIDs", "using TestItems"]))
                 @test good_imp["type"] == "ack"
-                @test good_imp["session"]["imports"] == ["using TOML", "using UUIDs"]
+                @test good_imp["session"]["imports"] == ["using TOML", "using UUIDs", "using TestItems"]
                 @test good_imp["session"]["import_error"] === nothing
                 @test occursin("using UUIDs", read(joinpath(root, "src", "ReactiveProject.jl"), String))
 
@@ -1466,7 +1466,7 @@ end
                 @test broken_imp["session"]["status"] == "invalid"
                 @test broken_imp["session"]["import_error"] isa String
 
-                fixed_imp = ws_send_action(ws, "set_imports", Dict("imports" => ["using TOML"]))
+                fixed_imp = ws_send_action(ws, "set_imports", Dict("imports" => ["using TOML", "using TestItems"]))
                 @test fixed_imp["type"] == "ack"
                 @test fixed_imp["session"]["status"] == "ready"
                 @test fixed_imp["session"]["import_error"] === nothing
@@ -2402,7 +2402,7 @@ end
             @test recovered["type"] == "ack"
             @test recovered["kind"] == "structural"
             @test recovered["session"]["status"] == "ready"
-            @test length(recovered["session"]["cells"]) == 9
+            @test length(recovered["session"]["cells"]) == 10
             @test running1.worker !== nothing
             @test Sourcebooks.worker_alive(running1.worker)
         end
@@ -2679,7 +2679,7 @@ end
     try
         root = copy_server_example()
         id, running = Sourcebooks.open_session!(state, root)
-        lines = ["using TOML # config files", "using Dates; import Base: show"]
+        lines = ["using TOML # config files", "using Dates; import Base: show", "using TestItems"]
         result = Sourcebooks.apply_imports(state, id, running, lines)
         @test result.frame !== nothing
         @test result.frame.session["imports"] == lines
@@ -2722,7 +2722,7 @@ end
             @test_skip "No registry package is available for the sync case."
         else
             name = available[missing_index]
-            lines = ["using TOML", "using $name"]
+            lines = ["using TOML", "using TestItems", "using $name"]
             gate = joinpath(root, "apply-gate")
             script = "println(\"adding $name\"); while !isfile($(repr(gate))); sleep(0.05); end"
             cmd = `$(Base.julia_cmd()) --startup-file=no -e $script`
@@ -2762,7 +2762,7 @@ end
                 server_get("http://127.0.0.1:$(state.port)/api/sessions/$session_id"))["imports"]
             other = first(filter(candidate -> candidate != name &&
                     !haskey(Sourcebooks.project_dependency_versions(root), candidate), available))
-            failed_lines = ["using TOML", "using $other"]
+            failed_lines = ["using TOML", "using TestItems", "using $other"]
             project_path = joinpath(root, "Project.toml")
             manifest_path = joinpath(root, "Manifest-v$(VERSION.major).$(VERSION.minor).toml")
             cp(joinpath(root, "Manifest.toml"), manifest_path)

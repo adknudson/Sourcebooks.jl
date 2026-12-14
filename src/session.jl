@@ -613,6 +613,16 @@ JuliaLocalPreferences.toml
 # workbook reproduces the same values on every machine.
 """
 
+const DEFAULT_TEST_RUNNER = """
+# Test items live in the workbook cells under src/. This entry point finds them.
+using TestItemRunner
+
+@run_package_tests
+"""
+
+const TEST_EXTRA_UUID = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+const TESTITEMRUNNER_EXTRA_UUID = "f8b46487-2199-4994-9208-9a1283c18c0a"
+
 """
     new_project(root; name, imports=nothing)
 
@@ -681,7 +691,17 @@ function new_project(root::AbstractString; name::AbstractString, imports=nothing
             "version" => "0.1.0",
         )
         isempty(dependencies) || (data["deps"] = dependencies)
+        data["extras"] = Dict(
+            "Test" => TEST_EXTRA_UUID,
+            "TestItemRunner" => TESTITEMRUNNER_EXTRA_UUID,
+        )
+        data["targets"] = Dict("test" => ["Test", "TestItemRunner"])
         push!(files, project_toml => sprint(io -> TOML.print(io, data; sorted=true)))
+
+        runner = joinpath(root, "test", "runtests.jl")
+        if !ispath(runner) && !islink(runner)
+            push!(files, runner => DEFAULT_TEST_RUNNER)
+        end
     end
 
     gitignore = joinpath(root, ".gitignore")

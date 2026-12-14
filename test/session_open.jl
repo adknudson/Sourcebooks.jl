@@ -43,7 +43,7 @@ end
     @test s isa Session
     @test report.status == :ready
     @test all(==(:ok), values(s.statuses))
-    @test length(report.cells) == 9
+    @test length(report.cells) == 10
     @test isempty(report.diagnostics)
 
     @test value(s, :left_sum) == 5
@@ -56,8 +56,8 @@ end
     @test value(s, :left) == [2, 3]
     @test isdefined(s.workspace, :TOML)
 
-    @test report.stats.cells_analyzed == 9
-    @test report.stats.cells_evaluated == 9
+    @test report.stats.cells_analyzed == 10
+    @test report.stats.cells_evaluated == 10
     @test report.stats.topology_time >= 0
     @test report.stats.evaluation_time >= 0
     @test all(runtime -> runtime >= 0, values(s.runtimes))
@@ -510,4 +510,46 @@ end
     @test inspect(reopened, bad.id).status === :error
     @test inspect(reopened, bad.id).error isa MultipleExpressionsError
     @test inspect(reopened, bad.id).code == "bad_a = 1\nbad_b = 2"
+end
+
+@testitem "session_open: new_project scaffolds a test item runner" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+    root = mktempdir()
+    new_project(root; name="TestScaffold")
+
+    runner = joinpath(root, "test", "runtests.jl")
+    @test isfile(runner)
+    text = read(runner, String)
+    @test occursin("using TestItemRunner", text)
+    @test occursin("@run_package_tests", text)
+
+    project = TOML.parsefile(joinpath(root, "Project.toml"))
+    @test haskey(project["extras"], "Test")
+    @test haskey(project["extras"], "TestItemRunner")
+    @test project["targets"]["test"] == ["Test", "TestItemRunner"]
+end
+
+@testitem "session_open: new_project keeps an existing test runner" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+    root = mktempdir()
+    mkpath(joinpath(root, "test"))
+    write(joinpath(root, "test", "runtests.jl"), "custom runner\n")
+
+    new_project(root; name="TestKeep")
+    @test read(joinpath(root, "test", "runtests.jl"), String) == "custom runner\n"
+end
+
+@testitem "session_open: an inline test item runs without binding values" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+    root = mktempdir()
+    s = new_project(root; name="InlineItems", imports=["using TestItems"])
+    add_cell!(s, "sheet1.jl", "inline_value = 7")
+    test_cell = Cell("""
+    @testitem "inline value" begin
+        @test InlineItems.inline_value == 7
+    end
+    """)
+    add_cell!(s, "sheet1.jl", test_cell)
+
+    @test inspect(s, test_cell.id).status === :ok
+    @test value(s, test_cell.id) === nothing
+    node = s.topology.topology.nodes[test_cell]
+    @test :inline_value ∉ node.references
 end

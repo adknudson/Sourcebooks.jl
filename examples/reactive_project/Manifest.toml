@@ -2,7 +2,7 @@
 
 julia_version = "1.13.4"
 manifest_format = "2.1"
-project_hash = "2f40c59820ea0d9d0d112ac6579d755d40e9dd0c"
+project_hash = "88de42ef7c998e0c35a8703434028ee6a4500dce"
 
 [[deps.Dates]]
 deps = ["Printf"]
@@ -15,7 +15,7 @@ uuid = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 version = "1.11.0"
 
 [[deps.ReactiveProject]]
-deps = ["TOML"]
+deps = ["TOML", "TestItems"]
 path = "."
 uuid = "d4e81f20-9a3b-4f1c-8b52-61e0c4f8a901"
 version = "0.1.0"
@@ -25,6 +25,16 @@ deps = ["Dates"]
 uuid = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 version = "1.0.3"
 
+[[deps.TestItems]]
+git-tree-sha1 = "a6dd904babc04670c784f81b67957a3545271610"
+registries = "General"
+uuid = "1c621080-faea-4a02-84b6-bbd5e436b8fe"
+version = "1.1.0"
+
 [[deps.Unicode]]
 uuid = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
 version = "1.11.0"
+
+[registries.General]
+url = "https://github.com/JuliaRegistries/General.git"
+uuid = "23338594-aafe-5451-b93e-139f81909106"

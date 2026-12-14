@@ -46,8 +46,8 @@ end
     stats = inspect(s).stats
 
     @test stats isa SessionStats
-    @test stats.cells_analyzed == 9
-    @test stats.cells_evaluated == 9
+    @test stats.cells_analyzed == 10
+    @test stats.cells_evaluated == 10
     @test stats.topology_time >= 0
     @test stats.evaluation_time >= 0
     @test inspect(s).status === :ready
@@ -79,7 +79,7 @@ end
     update_cell!(s, weight.id, "weight = 1")
 
     stats = inspect(s).stats
-    @test stats.cells_analyzed == 9
+    @test stats.cells_analyzed == 10
     @test stats.cells_evaluated == 0
     @test value(s, :total) == 17
 end
@@ -90,12 +90,12 @@ end
     helper = statistics_cell(s, "weighted_sum(xs, w) = w * sum(xs)")
 
     update_cell!(s, weight.id, "weight = 2")
-    @test inspect(s).stats.cells_analyzed == 9
+    @test inspect(s).stats.cells_analyzed == 10
     @test inspect(s).stats.cells_evaluated == 5
     @test value(s, :total) == 22
 
     update_cell!(s, helper.id, "weighted_sum(xs, w) = 3 * w * sum(xs)")
-    @test inspect(s).stats.cells_analyzed == 9
+    @test inspect(s).stats.cells_analyzed == 10
     @test inspect(s).stats.cells_evaluated == 5
     @test value(s, :total) == 42
 end
@@ -128,16 +128,16 @@ end
     weight = statistics_cell(s, "weight = 1")
 
     set_disabled!(s, weight.id)
-    @test inspect(s).stats.cells_analyzed == 9
+    @test inspect(s).stats.cells_analyzed == 10
     @test inspect(s).stats.cells_evaluated == 1
     @test inspect(s, weight.id).status === :disabled
 
     update_cell!(s, weight.id, "weight = 3")
-    @test inspect(s).stats.cells_analyzed == 9
+    @test inspect(s).stats.cells_analyzed == 10
     @test inspect(s).stats.cells_evaluated == 0
     @test inspect(s, weight.id).status === :disabled
 
     delete_cell!(s, weight.id)
-    @test inspect(s).stats.cells_analyzed == 8
+    @test inspect(s).stats.cells_analyzed == 9
     @test inspect(s).stats.cells_evaluated == 0
 end

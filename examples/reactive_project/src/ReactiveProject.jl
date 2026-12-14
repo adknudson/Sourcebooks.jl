@@ -4,6 +4,7 @@
 module ReactiveProject
 
 using TOML
+using TestItems
 
 include("inputs.jl")
 include("calculations.jl")

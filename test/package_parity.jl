@@ -85,6 +85,7 @@ end
     @test ranks[PARITY_RIGHT_SUM_ID] < ranks[PARITY_TOTAL_ID]
     @test calculations.display_order == [
         PARITY_LEFT_SUM_ID, PARITY_TOTAL_ID, PARITY_RIGHT_SUM_ID, PARITY_HELPER_ID,
+        UUID("20000000-0000-4000-8000-000000000005"),
     ]
 
     summary = Sourcebooks.read_sheet_file(joinpath(root, "src", "summary.jl"))
@@ -340,4 +341,15 @@ end
         )
         @test value(reopened, :banner) == "value=9"
     end
+end
+
+@testitem "package_parity: inline test items live in calculation cells" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
+    s = open_project(PARITY_EXAMPLE_ROOT)
+    test_cells = [cell for cell in Sourcebooks.ordered_cells(s) if occursin("@testitem", cell.code)]
+    @test length(test_cells) == 1
+    cell = only(test_cells)
+    @test cell.layer === :calculation
+    @test inspect(s, cell.id).status === :ok
+    @test value(s, cell.id) === nothing
+    @test :headline ∉ s.topology.topology.nodes[cell].references
 end
