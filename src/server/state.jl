@@ -27,13 +27,23 @@ mutable struct RunningSession
     pkg_process::Union{Nothing,Base.Process}
     pkg_job::Int
     pending_imports::Union{Nothing,Vector{String}}
+    test_lines::Vector{String}
+    test_status::Symbol
+    test_label::String
+    test_process::Union{Nothing,Base.Process}
+    test_job::Int
+    test_results::Dict{UUID,Dict{String,Any}}
+    test_ranges::Vector{Dict{String,Any}}
+    test_hashes::Dict{String,UInt}
 end
 
 function RunningSession(root::String, layout::Union{Nothing,String})
     opened = timestamp()
     return RunningSession(root, opened, opened, 0, 0, layout, 0, Dict{String,Any}(),
         nothing, nothing, false, nothing, ReentrantLock(), ReentrantLock(),
-        String[], :idle, "", nothing, 0, nothing)
+        String[], :idle, "", nothing, 0, nothing,
+        String[], :idle, "", nothing, 0, Dict{UUID,Dict{String,Any}}(),
+        Dict{String,Any}[], Dict{String,UInt}())
 end
 
 """

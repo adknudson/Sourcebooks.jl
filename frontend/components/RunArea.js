@@ -1,6 +1,7 @@
 import { h } from "preact";
 import htm from "htm";
 import { prettytime } from "../common/TimeFormat.js";
+import { testStatusMeta } from "../common/Tests.js";
 
 const html = htm.bind(h);
 
@@ -12,11 +13,22 @@ const html = htm.bind(h);
  *   running: boolean,
  *   disabled: boolean,
  *   codeDiffers: boolean,
+ *   testResult?: { status: string } | null,
+ *   onShowTests?: (() => void) | null,
  *   onRun: () => void,
  * }} props
  */
-export function RunArea({ runtimeNs, running, disabled, codeDiffers, onRun }) {
+export function RunArea({
+  runtimeNs,
+  running,
+  disabled,
+  codeDiffers,
+  testResult = null,
+  onShowTests = null,
+  onRun,
+}) {
   const mode = running ? "running" : disabled ? "save" : "run";
+  const testMeta = testResult ? testStatusMeta(testResult.status) : null;
   const label = running
     ? "Running cell…"
     : disabled
@@ -27,6 +39,17 @@ export function RunArea({ runtimeNs, running, disabled, codeDiffers, onRun }) {
 
   return html`
     <div class="sb-runarea ${mode} ${codeDiffers ? "dirty" : ""}">
+      ${testMeta
+        ? html`
+            <button
+              type="button"
+              class="sb-test-badge ${testMeta.tone}"
+              title=${`Test ${testMeta.label.toLowerCase()}`}
+              aria-label=${`Test ${testMeta.label.toLowerCase()}`}
+              onClick=${onShowTests}
+            >${testMeta.mark}</button>
+          `
+        : null}
       <button
         type="button"
         class="sb-runcell"

@@ -14,6 +14,10 @@ const EDITOR_MESSAGE_TYPES = Set((
     "package_operation",
     "cancel_pkg",
     "get_pkg_state",
+    "list_tests",
+    "run_tests",
+    "cancel_tests",
+    "get_test_state",
     "restart_project",
     "add_cell",
     "update_cell",
@@ -776,6 +780,34 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         running = get_running_session(state, session_id)
         running === nothing && throw(KeyError(session_id))
         return with_request_id(package_state_payload(running), request_id)
+    elseif kind == "list_tests"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        return with_request_id(test_items_payload(running), request_id)
+    elseif kind == "run_tests"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        sheet = something(optional_string_field(data, "sheet"), "")
+        name = something(optional_string_field(data, "name"), "")
+        job = start_test_run!(state, session_id, running; sheet=sheet, name=name)
+        return with_request_id(Dict{String,Any}(
+            "type" => "test_started",
+            "job" => job,
+            "label" => isempty(name) ? "all test items" : name,
+            "status" => "running",
+        ), request_id)
+    elseif kind == "cancel_tests"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        cancelled = stop_test_run!(running)
+        return with_request_id(Dict{String,Any}(
+            "type" => "ack",
+            "cancelled" => cancelled,
+        ), request_id)
+    elseif kind == "get_test_state"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        return with_request_id(test_state_payload(running), request_id)
     elseif kind == "list_project_files"
         running = get_running_session(state, session_id)
         running === nothing && throw(KeyError(session_id))

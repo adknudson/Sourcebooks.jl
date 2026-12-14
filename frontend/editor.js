@@ -11,6 +11,7 @@ import { mergeSession } from "./common/Session.js";
 import { dependencyGraph, dependencyMarks } from "./common/Dependencies.js";
 import { prettytime } from "./common/TimeFormat.js";
 import { summaryWidth } from "./common/Summary.js";
+import { testCells } from "./common/Tests.js";
 import { usePopoverPosition } from "./common/Popover.js";
 import {
   EDGES,
@@ -57,6 +58,7 @@ import { SheetTabs } from "./components/SheetTabs.js";
 import { Cell } from "./components/Cell.js";
 import { DiagnosticLinks } from "./components/DiagnosticLinks.js";
 import { DocsPanel } from "./components/DocsPanel.js";
+import { TestsPanel } from "./components/TestsPanel.js";
 import { ImportsPanel } from "./components/ImportsPanel.js";
 import { ProcessPanel } from "./components/ProcessPanel.js";
 import { ProjectTree } from "./components/ProjectTree.js";
@@ -169,10 +171,16 @@ function EditorApp() {
   const pkgBufferRef = useRef(/** @type {string[]} */ ([]));
   const pkgFlushRef = useRef(0);
   const pkgJobRef = useRef(0);
+  const testJobRef = useRef(0);
   const [pkg, setPkg] = useState(/** @type {{ label: string, status: string, lines: string[] }} */ (
     { label: "", status: "idle", lines: [] }
   ));
   const [pkgExpanded, setPkgExpanded] = useState(false);
+  const [testState, setTestState] = useState(
+    /** @type {{ status: string, label: string, items: any[], results: Record<string, any>, lines: string[] }} */ (
+      { status: "idle", label: "", items: [], results: {}, lines: [] }
+    ),
+  );
   const layoutRef = useRef(layout);
   const layoutVersionRef = useRef(-1);
   const layoutLoadedRef = useRef(false);
@@ -216,6 +224,14 @@ function EditorApp() {
     setFatalError("");
     setClosed(false);
     pruneDrafts(merged);
+
+    setTestState((prev) => {
+      const items = testCells(merged.cells);
+      const same = items.length === prev.items.length &&
+        items.every((item, index) => item.cellId === prev.items[index].cellId &&
+          item.name === prev.items[index].name && item.sheet === prev.items[index].sheet);
+      return same ? prev : { ...prev, items };
+    });
 
     // A value or status frame leaves the layout, title, and sheet order alone.
     if (!structural) return;
@@ -302,6 +318,47 @@ function EditorApp() {
     }
   }, [finishImports, flushPackageLines]);
 
+  const handleTestMessage = useCallback((message) => {
+    if (!message) return;
+    if (message.job != null && message.job < testJobRef.current) return;
+    if (message.job != null && message.job > testJobRef.current) {
+      testJobRef.current = message.job;
+      setTestState((prev) => ({
+        ...prev,
+        status: "running",
+        label: message.label || prev.label,
+        results: {},
+        lines: [],
+      }));
+    }
+    if (message.type === "test_event") {
+      setTestState((prev) => ({
+        ...prev,
+        results: { ...prev.results, [message.cell_id]: message.result },
+      }));
+    } else if (message.type === "test_output") {
+      setTestState((prev) => ({
+        ...prev,
+        lines: [...prev.lines, message.line ?? ""].slice(-2000),
+      }));
+    } else if (message.type === "test_done") {
+      setTestState((prev) => ({
+        ...prev,
+        status: message.status || "ok",
+        label: message.label || prev.label,
+      }));
+    } else if (message.type === "tests" || message.type === "test_state") {
+      setTestState((prev) => ({
+        ...prev,
+        status: message.status || prev.status,
+        label: message.label || prev.label,
+        items: message.items || prev.items,
+        results: message.results || prev.results,
+        lines: message.lines || prev.lines,
+      }));
+    }
+  }, []);
+
   useEffect(() => () => {
     if (pkgFlushRef.current) cancelAnimationFrame(pkgFlushRef.current);
   }, []);
@@ -317,6 +374,7 @@ function EditorApp() {
       onSession: applySessionFrame,
       onLayout: applyRemoteLayout,
       onPackage: handlePackageMessage,
+      onTest: handleTestMessage,
       onSessionClosed: () => {
         setClosed(true);
       },
@@ -334,7 +392,7 @@ function EditorApp() {
       conn.close();
       connectionRef.current = null;
     };
-  }, [applySessionFrame, applyRemoteLayout, handlePackageMessage]);
+  }, [applySessionFrame, applyRemoteLayout, handlePackageMessage, handleTestMessage]);
 
   const sendAction = useCallback(async (type, payload = {}, { quiet = false } = {}) => {
     const conn = connectionRef.current;
@@ -617,6 +675,13 @@ function EditorApp() {
         return next;
       }
       return { ...prev, [cellId]: code };
+    });
+    // An edited cell invalidates the test result from the previous source.
+    setTestState((prev) => {
+      if (!(cellId in prev.results)) return prev;
+      const results = { ...prev.results };
+      delete results[cellId];
+      return { ...prev, results };
     });
   }, []);
 
@@ -995,6 +1060,39 @@ function EditorApp() {
     return reply?.entries || [];
   }, [request]);
 
+  const runTests = useCallback((sheet = "", name = "") => {
+    testJobRef.current += 1;
+    setTestState((prev) => ({
+      ...prev,
+      status: "running",
+      label: name || "all test items",
+      results: {},
+      lines: [],
+    }));
+    showToolById("tests");
+    request("run_tests", { sheet, name }).catch((err) => {
+      setTestState((prev) => ({ ...prev, status: "error" }));
+      setBanner(formatActionError(err));
+    });
+  }, [request, showToolById]);
+
+  const cancelTests = useCallback(() => {
+    request("cancel_tests").catch((err) => setBanner(formatActionError(err)));
+  }, [request]);
+
+  const refreshTests = useCallback(() => {
+    request("list_tests").then((reply) => {
+      setTestState((prev) => ({
+        ...prev,
+        status: reply?.status || prev.status,
+        label: reply?.label || prev.label,
+        items: reply?.items || prev.items,
+        results: reply?.results || prev.results,
+        lines: reply?.lines || prev.lines,
+      }));
+    }).catch((err) => setBanner(formatActionError(err)));
+  }, [request]);
+
   const handleDocsKey = useCallback((query) => {
     const text = String(query || "").trim();
     if (!text) return;
@@ -1232,6 +1330,18 @@ function EditorApp() {
           pkg=${pkg}
           onCancel=${cancelPackage}
           onExpand=${() => setPkgExpanded(true)}
+        />
+      `;
+    }
+    if (toolId === "tests") {
+      return html`
+        <${TestsPanel}
+          tests=${testState}
+          onRunAll=${() => runTests("", "")}
+          onRunItem=${(item) => runTests(item.sheet, item.name)}
+          onCancel=${cancelTests}
+          onJump=${handleJumpToCell}
+          onRefresh=${refreshTests}
         />
       `;
     }
@@ -1476,6 +1586,8 @@ function EditorApp() {
                             focusAfterCreation=${focusCell?.groupId === group.id && focusCell?.cellId === cell.id}
                             isFirst=${index === 0}
                             dependency=${marks.get(cell.id)}
+                            testResult=${testState.results[cell.id]}
+                            onShowTests=${() => showToolById("tests")}
                             onChangeCode=${handleChangeCode}
                             onRunCell=${handleRunCell}
                             onRunAndAdd=${(id) => handleRunAndAdd(group.id, id)}

@@ -26,6 +26,8 @@ const html = htm.bind(h);
  *   focusAfterCreation: boolean,
  *   isFirst: boolean,
  *   dependency?: import("../common/Dependencies.js").DependencyRole,
+ *   testResult?: { status: string } | null,
+ *   onShowTests?: (() => void) | null,
  *   onChangeCode: (cellId: string, code: string) => void,
  *   onRunCell: (cellId: string) => void,
  *   onRunAndAdd: (cellId: string) => void,
@@ -58,6 +60,8 @@ export function Cell({
   focusAfterCreation,
   isFirst,
   dependency,
+  testResult = null,
+  onShowTests = null,
   onChangeCode,
   onRunCell,
   onRunAndAdd,
@@ -269,6 +273,8 @@ export function Cell({
             running=${running}
             disabled=${cell.disabled}
             codeDiffers=${codeDiffers}
+            testResult=${testResult}
+            onShowTests=${onShowTests}
             onRun=${() => onRunCell(cell.id)}
           />
         </div>

@@ -2789,3 +2789,57 @@ end
         Sourcebooks.stop_server!(state)
     end
 end
+
+@testitem "server: test items list and run" tags=[:server, :slow] setup=[ServerSetup] begin
+    state, _ = start_test_server()
+    try
+        root = copy_server_example()
+        id, running = Sourcebooks.open_session!(state, root)
+        items = Sourcebooks.test_items(running)
+        @test length(items) == 1
+        @test items[1]["name"] == "workbook values"
+        @test items[1]["sheet"] == "calculations.jl"
+
+        Sourcebooks.start_test_run!(state, id, running)
+        deadline = time() + 120
+        while time() < deadline && Sourcebooks.test_state_payload(running)["status"] == "running"
+            sleep(0.1)
+        end
+        payload = Sourcebooks.test_state_payload(running)
+        @test payload["status"] == "ok"
+        result = payload["results"][items[1]["cell_id"]]
+        @test result["status"] == "pass"
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
+@testitem "server: a failing test item reports a failure" tags=[:server, :slow] setup=[ServerSetup] begin
+    state, _ = start_test_server()
+    try
+        root = mktempdir()
+        s = new_project(root; name="TestFailures", imports=["using TestItems"])
+        add_cell!(s, "sheet1.jl", "test_value = 7")
+        test_cell = Cell("""
+        @testitem "wrong value" begin
+            @test TestFailures.test_value == 8
+        end
+        """)
+        add_cell!(s, "sheet1.jl", test_cell)
+        save_project(s)
+
+        id, running = Sourcebooks.open_session!(state, root)
+        Sourcebooks.start_test_run!(state, id, running)
+        deadline = time() + 120
+        while time() < deadline && Sourcebooks.test_state_payload(running)["status"] == "running"
+            sleep(0.1)
+        end
+        payload = Sourcebooks.test_state_payload(running)
+        @test payload["status"] == "ok"
+        result = payload["results"][string(test_cell.id)]
+        @test result["status"] == "fail"
+        @test occursin("==", result["expression"])
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
