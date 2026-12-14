@@ -99,7 +99,10 @@ test environment, so the command needs no `--project` flag.
 """
 function test_run_command(root::AbstractString, sheet::AbstractString="", name::AbstractString="")
     runner = joinpath(@__DIR__, "test_runner.jl")
-    return `$(Base.julia_cmd()) $(String(runner)) $(String(root)) $(String(sheet)) $(String(name))`
+    cmd = `$(Base.julia_cmd()) $(String(runner)) $(String(root)) $(String(sheet)) $(String(name))`
+    # Pkg.test narrows JULIA_LOAD_PATH for the test process. The child needs the
+    # default path to find Pkg, TOML, and SHA before it activates its own env.
+    return addenv(cmd, "JULIA_LOAD_PATH" => nothing)
 end
 
 function broadcast_test!(state::ServerState, session_id::UUID, message)

@@ -7,11 +7,13 @@
 
 using Pkg
 using TOML
+using SHA
 
 const ROOT = ARGS[1]
 const SHEET = length(ARGS) >= 2 ? ARGS[2] : ""
 const NAME = length(ARGS) >= 3 ? ARGS[3] : ""
 const PREFIX = "SOURCEBOOKS_TEST\t"
+const RUNNER_VERSION = "1"
 
 function emit(payload)
     print(stdout, PREFIX, JSON.json(payload), "\n")
@@ -38,10 +40,36 @@ function test_dependencies(root)
     return names
 end
 
-env = mktempdir()
+function project_key(root)
+    parts = String[RUNNER_VERSION, abspath(root)]
+    for name in ("Project.toml", "Manifest.toml")
+        path = joinpath(root, name)
+        push!(parts, isfile(path) ? bytes2hex(sha1(read(path))) : "")
+    end
+    return bytes2hex(sha1(join(parts, "\n")))
+end
+
+function test_environment(root)
+    key = project_key(root)
+    cache = joinpath(first(DEPOT_PATH), "sourcebooks", "test-env", key)
+    stamp = joinpath(cache, "stamp")
+    if !isfile(stamp) || read(stamp, String) != key
+        temp = mktempdir()
+        env = joinpath(temp, "env")
+        Pkg.activate(env; io=devnull)
+        Pkg.develop(path=root; io=devnull)
+        Pkg.add(test_dependencies(root); io=devnull)
+        rm(cache; force=true, recursive=true)
+        mkpath(dirname(cache))
+        cp(env, cache)
+        write(stamp, key)
+        rm(temp; force=true, recursive=true)
+    end
+    return cache
+end
+
+env = test_environment(ROOT)
 Pkg.activate(env; io=devnull)
-Pkg.develop(path=ROOT; io=devnull)
-Pkg.add(test_dependencies(ROOT); io=devnull)
 
 using TestItemRunner
 using Test
