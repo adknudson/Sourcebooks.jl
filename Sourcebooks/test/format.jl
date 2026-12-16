@@ -354,6 +354,36 @@ end
     @test Sourcebooks.parse_sheet(Sourcebooks.format_sheet(sheet); name="spaced.jl") == sheet
 end
 
+@testitem "format: project files hide the automatic Markdown import" tags=[:format, :fast] setup=[FormatSetup] begin
+    project = Sourcebooks.ProjectFile("ImportProject";
+        imports=["using TOML"],
+        includes=["sheet1.jl"],
+    )
+    text = Sourcebooks.format_project(project)
+    @test occursin("\nusing Markdown\n", text)
+    @test Sourcebooks.parse_project(text) == project
+
+    legacy = """
+    module LegacyProject
+    using Markdown
+    using TOML
+    include("sheet1.jl")
+    end
+
+    # ╔═╡ Sheet order:
+    # ╠═sheet1.jl
+    """
+    parsed = Sourcebooks.parse_project(legacy)
+    @test parsed.imports == ["using TOML"]
+    @test Sourcebooks.format_project(parsed) == replace(text, "ImportProject" => "LegacyProject")
+
+    named = Sourcebooks.ProjectFile("Markdown"; includes=["sheet1.jl"])
+    named_text = Sourcebooks.format_project(named)
+    @test occursin("using ._SourcebooksMarkdown: @md_str", named_text)
+    @test !occursin("\nusing Markdown\n", named_text)
+    @test Sourcebooks.parse_project(named_text) == named
+end
+
 @testitem "format: project files round-trip sheet names with spaces" tags=[:format, :fast] setup=[FormatSetup] begin
     project = Sourcebooks.ProjectFile("SpacedProject";
         includes=["my inputs.jl", "nested/cash flow.jl"],

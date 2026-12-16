@@ -160,12 +160,39 @@ function source_version(lines, stop::Int)
     return nothing
 end
 
+const MARKDOWN_STDLIB_UUID = "d6f4376e-aef5-505a-96c1-9c027394607a"
+const MARKDOWN_RUNTIME_IMPORT = "using Markdown"
+const MARKDOWN_SCOPED_IMPORT = "using ._SourcebooksMarkdown: @md_str"
+
+"""
+    automatic_project_preamble(name)
+
+Return the entry-file lines that make Markdown available to the workbook in
+plain Julia. A module named `Markdown` cannot import the standard library under
+its own name, so it loads the standard library module into a private alias.
+The parser and formatter treat these lines as runtime plumbing, not user
+imports.
+"""
+function automatic_project_preamble(name::AbstractString)
+    if name == "Markdown"
+        return String[
+            "const _SourcebooksMarkdown = Base.require(Base.PkgId(Base.UUID(\"$MARKDOWN_STDLIB_UUID\"), \"Markdown\"))",
+            MARKDOWN_SCOPED_IMPORT,
+        ]
+    end
+    return String[MARKDOWN_RUNTIME_IMPORT]
+end
+
+is_automatic_markdown_import(line::AbstractString) =
+    strip(line) in (MARKDOWN_RUNTIME_IMPORT, MARKDOWN_SCOPED_IMPORT)
+
 """
     parse_project(text; filename="<project>")
 
 Parse the text of a `src/<Name>.jl` entry file. The parser reads the module
 name, version, imports, sheet includes, and UI sheet order. It does not run the
-module or any cell.
+module or any cell. Automatic Markdown runtime lines stay out of the parsed
+imports.
 """
 function parse_project(text::AbstractString; filename::AbstractString="<project>")
     lines = source_lines(text)
@@ -194,7 +221,8 @@ function parse_project(text::AbstractString; filename::AbstractString="<project>
         included = match(INCLUDED_SHEET_RE, line)
         if included !== nothing
             push!(includes, String(included.captures[1]))
-        elseif startswith(stripped, "using ") || startswith(stripped, "import ")
+        elseif (startswith(stripped, "using ") || startswith(stripped, "import ")) &&
+               !is_automatic_markdown_import(stripped)
             push!(imports, stripped)
         end
     end
@@ -240,8 +268,12 @@ function format_project(project::ProjectFile)
         "",
     ]
 
-    append!(lines, project.imports)
-    isempty(project.imports) || push!(lines, "")
+    append!(lines, automatic_project_preamble(project.name))
+    push!(lines, "")
+
+    imports = String[line for line in project.imports if !is_automatic_markdown_import(line)]
+    append!(lines, imports)
+    isempty(imports) || push!(lines, "")
 
     for included in project.includes
         push!(lines, "include(\"$included\")")

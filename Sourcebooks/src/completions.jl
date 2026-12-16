@@ -2,7 +2,7 @@ const MAX_COMPLETION_RESULTS = 500
 
 # Include and eval are workspace plumbing, not values that a workbook author
 # should complete. Generated names leak the evaluator internals.
-const HIDDEN_COMPLETION_NAMES = ("include", "eval")
+const HIDDEN_COMPLETION_NAMES = ("include", "eval", "_SourcebooksMarkdown")
 
 """
     completion_symbol(name)

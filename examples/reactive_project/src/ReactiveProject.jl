@@ -3,6 +3,8 @@
 
 module ReactiveProject
 
+using Markdown
+
 using TOML
 
 include("inputs.jl")

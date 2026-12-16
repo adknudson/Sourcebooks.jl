@@ -956,7 +956,7 @@ end
 
             id = String(session["id"])
             snap = response_msgpack(server_get(base * "/api/sessions/$id"))
-            @test snap["imports"] == ["using Markdown"]
+            @test isempty(snap["imports"])
             @test server_post(base * "/api/sessions/$id/close", SERVER_TOKEN).status == 200
         end
 

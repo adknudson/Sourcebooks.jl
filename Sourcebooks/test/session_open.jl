@@ -360,14 +360,19 @@ end
 @testitem "session_open: new workbooks can use Markdown literals" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
     mktempdir() do root
         s = new_project(root; name="WorkbookNotes")
-        @test s.project.imports == ["using Markdown"]
+        @test isempty(s.project.imports)
         metadata = TOML.parsefile(joinpath(root, "Project.toml"))
         @test get(metadata, "deps", Dict()) == Dict("Markdown" => string(Base.identify_package("Markdown").uuid))
 
         note = Cell("note = md\"**Ready to go**\"")
         add_cell!(s, "sheet1.jl", note)
         @test inspect(s, note.id).status === :ok
+        @test value(s, :note) isa Sourcebooks.Markdown.MD
         save_project(s)
+        entry = read(joinpath(root, "src", "WorkbookNotes.jl"), String)
+        @test occursin("using Markdown", entry)
+        @test isempty(Sourcebooks.read_project_file(
+            joinpath(root, "src", "WorkbookNotes.jl")).imports)
         @test inspect(open_project(root), note.id).status === :ok
 
         script = "using WorkbookNotes; @assert WorkbookNotes.note isa WorkbookNotes.Markdown.MD"
@@ -375,11 +380,82 @@ end
         load_path = Sys.iswindows() ? "@;@stdlib" : "@:@stdlib"
         @test success(addenv(cmd, "JULIA_LOAD_PATH" => load_path))
     end
+end
 
+@testitem "session_open: existing projects gain Markdown without an import" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+    note = Cell("note = md\"**Existing project**\"")
+    sheet = Sourcebooks.SheetFile("main.jl"; cells=[note])
+    root = write_temp_project([sheet])
+    entry = joinpath(root, "src", "TempProject.jl")
+    legacy = replace(read(entry, String), "using Markdown\n\n" => "")
+    write(entry, legacy)
+    @test !occursin("using Markdown", read(entry, String))
+
+    s = open_project(root)
+    @test inspect(s, note.id).status === :ok
+    @test value(s, :note) isa Sourcebooks.Markdown.MD
+
+    save_project(s)
+    @test occursin("using Markdown", read(entry, String))
+    @test isempty(Sourcebooks.read_project_file(entry).imports)
+    metadata = TOML.parsefile(joinpath(root, "Project.toml"))
+    @test get(metadata, "deps", Dict())["Markdown"] ==
+          string(Base.identify_package("Markdown").uuid)
+    @test inspect(open_project(root), note.id).status === :ok
+
+    script = "using TempProject; @assert TempProject.note isa TempProject.Markdown.MD"
+    cmd = `$(Base.julia_cmd()) --startup-file=no --project=$root -e $script`
+    load_path = Sys.iswindows() ? "@;@stdlib" : "@:@stdlib"
+    @test success(addenv(cmd, "JULIA_LOAD_PATH" => load_path))
+end
+
+@testitem "session_open: editing imports keeps Markdown available" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+    mktempdir() do root
+        s = new_project(root; name="ImportEdits", imports=["using TOML"])
+        note = Cell("note = md\"**Still available**\"")
+        add_cell!(s, "sheet1.jl", note)
+        @test inspect(s, note.id).status === :ok
+
+        set_imports!(s, ["using Dates"])
+        @test s.project.imports == ["using Dates"]
+        @test inspect(s, note.id).status === :ok
+        @test value(s, :note) isa Sourcebooks.Markdown.MD
+
+        set_imports!(s, String[])
+        @test isempty(s.project.imports)
+        @test inspect(s, note.id).status === :ok
+        @test value(s, :note) isa Sourcebooks.Markdown.MD
+
+        save_project(s)
+        reopened = open_project(root)
+        @test isempty(reopened.project.imports)
+        @test inspect(reopened, note.id).status === :ok
+        @test value(reopened, :note) isa Sourcebooks.Markdown.MD
+    end
+end
+
+@testitem "session_open: a workbook named Markdown can use Markdown literals" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
     mktempdir() do root
         s = new_project(root; name="Markdown")
         @test isempty(s.project.imports)
         @test !haskey(TOML.parsefile(joinpath(root, "Project.toml")), "deps")
+
+        note = Cell("note = md\"**Named module**\"")
+        add_cell!(s, "sheet1.jl", note)
+        @test inspect(s, note.id).status === :ok
+        @test value(s, :note) isa Sourcebooks.Markdown.MD
+
+        save_project(s)
+        entry = joinpath(root, "src", "Markdown.jl")
+        @test Sourcebooks.read_project_file(entry).imports == String[]
+        reopened = open_project(root)
+        @test inspect(reopened, note.id).status === :ok
+        @test value(reopened, :note) isa Sourcebooks.Markdown.MD
+
+        script = "using Markdown; @assert nameof(typeof(Markdown.note)) == :MD"
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$root -e $script`
+        load_path = Sys.iswindows() ? "@;@stdlib" : "@:@stdlib"
+        @test success(addenv(cmd, "JULIA_LOAD_PATH" => load_path))
     end
 end
 
@@ -484,7 +560,12 @@ end
     s = new_project(root; name="OldName")
     @test inspect(s).status === :ready
     @test isempty(s.project.imports)
-    @test read(metadata, String) == original
+    updated = read(metadata, String)
+    @test startswith(updated, original)
+    parsed = TOML.parsefile(metadata)
+    @test parsed["name"] == "OldName"
+    @test parsed["version"] == "1.2.3"
+    @test parsed["deps"]["Markdown"] == string(Base.identify_package("Markdown").uuid)
 end
 
 @testitem "session_open: session cell UUIDs are unique across sheets" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin

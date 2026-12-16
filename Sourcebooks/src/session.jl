@@ -243,6 +243,19 @@ function record_definitions!(s::Session)
     return s
 end
 
+function install_workspace_markdown!(workspace::Module, name::String)
+    # Bind the standard library module directly so the workbook environment
+    # never needs Markdown as a dependency while cells run.
+    if name == "Markdown"
+        Core.eval(workspace, Expr(:const, Expr(:(=), :_SourcebooksMarkdown, Markdown)))
+        Core.eval(workspace, :(using ._SourcebooksMarkdown: @md_str))
+    else
+        Core.eval(workspace, Expr(:const, Expr(:(=), :Markdown, Markdown)))
+        Core.eval(workspace, :(using .Markdown))
+    end
+    return workspace
+end
+
 function new_workspace(name::String)
     workspace = Module(Symbol(name))
     Core.eval(workspace, quote
@@ -250,6 +263,7 @@ function new_workspace(name::String)
         include(path) = Base.include($workspace, path)
         include(mapexpr::Function, path) = Base.include(mapexpr, $workspace, path)
     end)
+    install_workspace_markdown!(workspace, name)
     return workspace
 end
 
@@ -621,14 +635,18 @@ JuliaLocalPreferences.toml
 Create a Sourcebooks package at `root` and return its live `Session`. The
 project starts with one calculation sheet, `sheet1.jl`.
 
-New packages import `Markdown` by default, so cells can use `md"..."`. Pass
-`imports` to choose the module's `using` and `import` lines. New metadata lists
-dependencies for imports that Julia can find in the caller's environment.
+Every workbook can use `md"..."` without an import line. Markdown stays out of
+the user imports. The saved package source includes the import, and
+`Project.toml` lists Markdown as a dependency so plain Julia can load the
+package. A package named `Markdown` uses a scoped import and needs no extra
+dependency. Pass `imports` to choose the module's other `using` and `import`
+lines. New metadata lists dependencies for imports that Julia can find in the
+caller's environment.
 
-When `Project.toml` already exists and its name matches, the function keeps the
-metadata and adds no default imports. A package named `Markdown` also gets no
-default import to avoid importing itself. The function does not overwrite the
-entry file or `sheet1.jl`. The module name cannot be `sheet1` in any letter case.
+When `Project.toml` already exists and its name matches, the function keeps its
+metadata and adds the Markdown dependency when needed. The function does not
+overwrite the entry file or `sheet1.jl`. The module name cannot be `sheet1` in
+any letter case.
 
 A new project gets a starter `.gitignore` unless the folder already has one. An
 existing ignore file is never changed.
@@ -644,9 +662,7 @@ function new_project(root::AbstractString; name::AbstractString, imports=nothing
 
     project_toml = joinpath(root, "Project.toml")
     has_metadata = isfile(project_toml)
-    if imports === nothing
-        imports = has_metadata || project_name == "Markdown" ? String[] : ["using Markdown"]
-    end
+    imports === nothing && (imports = String[])
     import_lines = normalize_import_lines(imports)
     dependencies = Dict{String,String}()
     for line in import_lines
@@ -658,6 +674,7 @@ function new_project(root::AbstractString; name::AbstractString, imports=nothing
             dependencies[dependency.name] = string(dependency.uuid)
         end
     end
+    project_name == "Markdown" || (dependencies["Markdown"] = MARKDOWN_STDLIB_UUID)
 
     project = ProjectFile(project_name;
         imports=import_lines,
@@ -672,10 +689,13 @@ function new_project(root::AbstractString; name::AbstractString, imports=nothing
     saved_source = topological_project_source(source, topology)
     files = project_file_contents(saved_source, root; commented=static_comment_ids(topology))
 
+    updated_metadata = nothing
     if has_metadata
         get(TOML.parsefile(project_toml), "name", nothing) == project_name || throw(ArgumentError(
             "The name in $project_toml does not match $(repr(project_name)).",
         ))
+        updated_metadata = project_text_with_markdown_dependency(
+            read(project_toml, String), project_name)
     else
         data = Dict{String,Any}(
             "name" => project_name,
@@ -692,6 +712,7 @@ function new_project(root::AbstractString; name::AbstractString, imports=nothing
     end
 
     create_project_files(files, root)
+    updated_metadata === nothing || replace_files([project_toml => updated_metadata])
     return evaluate_project(saved_source, cells, topology, topology_time)
 end
 
@@ -711,6 +732,7 @@ function normalize_import_lines(imports)
            !is_import_expression(expr)
             throw(ArgumentError("Expected one line of using or import statements. Got $(repr(line))."))
         end
+        is_automatic_markdown_import(text) && continue
         push!(import_lines, text)
     end
     return import_lines
@@ -1083,6 +1105,7 @@ function save_project(s::Session, root::AbstractString=s.root)
     lock(PROJECT_WRITE_LOCK) do
         removed = saving_in_place ? setdiff(s.saved_sheets, ordered.project.includes) : ()
         write_project_files(ordered; commented=static_comment_ids(s.topology), removed)
+        ensure_project_markdown_dependency(target, ordered.project.name)
         if saving_in_place
             s.saved_sheets = Set(ordered.project.includes)
         end

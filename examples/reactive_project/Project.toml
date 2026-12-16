@@ -3,6 +3,7 @@ uuid = "d4e81f20-9a3b-4f1c-8b52-61e0c4f8a901"
 version = "0.1.0"
 
 [deps]
+Markdown = "d6f4376e-aef5-505a-96c1-9c027394607a"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 
 [compat]
