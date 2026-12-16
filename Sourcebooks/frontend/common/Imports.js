@@ -97,3 +97,58 @@ const MARKS = {
 export function markFor(status) {
   return MARKS[status] || MARKS.unknown;
 }
+
+/**
+ * Report whether a compat range was written by hand instead of chosen from the
+ * version picker. The picker writes one exact entry such as `=1.6.1`.
+ *
+ * @param {string | null | undefined} compat
+ * @returns {boolean}
+ */
+export function compatIsCustom(compat) {
+  const text = String(compat ?? "").trim();
+  if (!text) return false;
+  return !/^=\s*\d+(?:\.\d+)*$/.test(text);
+}
+
+/**
+ * Build the exact compat entry for one package version.
+ *
+ * @param {string} version
+ * @returns {string}
+ */
+export function pickerCompat(version) {
+  return `=${String(version ?? "").trim()}`;
+}
+
+/**
+ * Collect the newest-first versions from registry lookup entries. Duplicate
+ * versions across UUIDs appear once, so the picker never repeats a button.
+ *
+ * @param {Array<{ versions?: string[] }> | null | undefined} entries
+ * @returns {string[]}
+ */
+export function registryVersionList(entries) {
+  const seen = new Set();
+  const versions = [];
+  for (const entry of entries || []) {
+    for (const version of entry?.versions || []) {
+      if (seen.has(version)) continue;
+      seen.add(version);
+      versions.push(version);
+    }
+  }
+  return versions;
+}
+
+/**
+ * Tell the picker how to label the current compat entry.
+ *
+ * @param {string | null | undefined} compat
+ * @returns {"latest" | "exact" | "custom"}
+ */
+export function compatMode(compat) {
+  const text = String(compat ?? "").trim();
+  if (!text) return "latest";
+  return compatIsCustom(text) ? "custom" : "exact";
+}

@@ -59,6 +59,7 @@ import { DiagnosticLinks } from "./components/DiagnosticLinks.js";
 import { DocsPanel } from "./components/DocsPanel.js";
 import { ImportsPanel } from "./components/ImportsPanel.js";
 import { ProcessPanel } from "./components/ProcessPanel.js";
+import { ProjectTomlEditor } from "./components/ProjectTomlEditor.js";
 import { ProjectTree } from "./components/ProjectTree.js";
 import { TextViewer } from "./components/TextViewer.js";
 import { VariableExplorer } from "./components/VariableExplorer.js";
@@ -122,6 +123,8 @@ function EditorApp() {
   const [importsDraft, setImportsDraft] = useState(null);
   const [importsError, setImportsError] = useState("");
   const importsApplyRef = useRef(null);
+  const environmentJobsRef = useRef(new Map());
+  const [projectTomlOpen, setProjectTomlOpen] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [focusCell, setFocusCell] = useState(/** @type {{ groupId: string, cellId: string } | null} */ (null));
   const [jumpTarget, setJumpTarget] = useState(/** @type {{ groupId: string, cellId: string } | null} */ (null));
@@ -296,6 +299,19 @@ function EditorApp() {
         label: message.label || prev.label,
         status: message.status || "ok",
       }));
+    }
+    if (message.status && message.status !== "running") {
+      const pending = environmentJobsRef.current.get(message.job);
+      if (pending) {
+        environmentJobsRef.current.delete(message.job);
+        if (message.status === "ok") {
+          pending.resolve(message);
+        } else {
+          pending.reject(new Error(
+            "Could not update the package environment. The previous files were restored. See the Process pane for details.",
+          ));
+        }
+      }
     }
     const applying = importsApplyRef.current;
     if (applying?.job === message.job && message.status && message.status !== "running") {
@@ -983,6 +999,21 @@ function EditorApp() {
     updateLayout((current) => toggleTool(current, toolId));
   }, [narrow, updateLayout]);
 
+  const runEnvironmentAction = useCallback(
+    async (type, payload = {}) => {
+      const reply = await request(type, payload);
+      if (reply?.type !== "pkg_started") return reply;
+      const pending = new Promise((resolve, reject) => {
+        environmentJobsRef.current.set(reply.job, { resolve, reject });
+      });
+      handlePackageMessage(reply);
+      showToolById("process");
+      request("get_pkg_state").then(handlePackageMessage).catch(() => {});
+      return pending;
+    },
+    [handlePackageMessage, request, showToolById],
+  );
+
   const handleApplyImports = useCallback(
     async () => {
       if (importsApplyRef.current) return;
@@ -1241,6 +1272,9 @@ function EditorApp() {
           requestPackages=${() => request("list_packages")}
           requestStatus=${requestImportStatus}
           statusRevision=${`${connected}:${pkgJobRef.current}:${pkg.status}`}
+          request=${request}
+          runEnvironmentAction=${runEnvironmentAction}
+          onEditProjectToml=${() => setProjectTomlOpen(true)}
         />
       `;
     }
@@ -2008,6 +2042,16 @@ function EditorApp() {
               class="sb-tool-drag-ghost"
               style=${`left: ${toolDrag.x}px; top: ${toolDrag.y}px;`}
             >${toolTitle(toolDrag.toolId)}</div>
+          `
+        : null}
+
+      ${projectTomlOpen
+        ? html`
+            <${ProjectTomlEditor}
+              request=${request}
+              runEnvironmentAction=${runEnvironmentAction}
+              onClose=${() => setProjectTomlOpen(false)}
+            />
           `
         : null}
 

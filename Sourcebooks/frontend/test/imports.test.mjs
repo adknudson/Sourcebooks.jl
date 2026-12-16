@@ -1,10 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  compatIsCustom,
+  compatMode,
   importPackageNames,
   importNameRanges,
   importStatusMap,
   markFor,
+  pickerCompat,
+  registryVersionList,
 } from "../common/Imports.js";
 
 test("a plain using line names one package", () => {
@@ -85,4 +89,24 @@ test("each status maps to one mark", () => {
   assert.equal(markFor("missing").icon, "cloud");
   assert.equal(markFor("unknown").icon, "error");
   assert.equal(markFor("nonsense").icon, "error");
+});
+
+test("picker compat entries are exact versions", () => {
+  assert.equal(pickerCompat("1.6.1"), "=1.6.1");
+  assert.equal(compatIsCustom("=1.6.1"), false);
+  assert.equal(compatIsCustom("= 1.6.1"), false);
+  assert.equal(compatIsCustom("~1.6.1"), true);
+  assert.equal(compatIsCustom(">=1.6, <2"), true);
+  assert.equal(compatIsCustom(""), false);
+  assert.equal(compatMode(""), "latest");
+  assert.equal(compatMode("=1.6.1"), "exact");
+  assert.equal(compatMode(">=1.6, <2"), "custom");
+});
+
+test("registry version list removes duplicates and keeps newest first", () => {
+  assert.deepEqual(registryVersionList([
+    { versions: ["2.0.0", "1.0.0"] },
+    { versions: ["2.0.0", "1.5.0"] },
+  ]), ["2.0.0", "1.0.0", "1.5.0"]);
+  assert.deepEqual(registryVersionList(null), []);
 });

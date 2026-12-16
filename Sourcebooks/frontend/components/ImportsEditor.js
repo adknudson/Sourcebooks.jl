@@ -26,6 +26,7 @@ import {
 import { importNameRanges, importStatusMap, markFor } from "../common/Imports.js";
 import { positionPopover } from "../common/Popover.js";
 import { isDarkTheme, subscribeTheme } from "../theme.js";
+import { PackageVersionControls } from "./PackageVersionControls.js";
 
 const html = htm.bind(h);
 
@@ -180,10 +181,21 @@ const importMarkPlugin = ViewPlugin.fromClass(
  *   requestPackages: () => Promise<any>,
  *   requestStatus?: (text: string) => Promise<any>,
  *   statusRevision?: string,
+ *   request?: (type: string, payload?: any) => Promise<any>,
+ *   runEnvironmentAction?: (type: string, payload?: any) => Promise<any>,
  *   onSave?: () => void,
  * }} props
  */
-export function ImportsEditor({ value, onChange, requestPackages, requestStatus, statusRevision, onSave }) {
+export function ImportsEditor({
+  value,
+  onChange,
+  requestPackages,
+  requestStatus,
+  statusRevision,
+  request,
+  runEnvironmentAction,
+  onSave,
+}) {
   const hostRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const viewRef = useRef(/** @type {EditorView | null} */ (null));
   const themeCompartmentRef = useRef(new Compartment());
@@ -280,7 +292,7 @@ export function ImportsEditor({ value, onChange, requestPackages, requestStatus,
     const onMark = (event) => {
       const { name, anchor } = event.detail || {};
       const entry = view.state.field(importStatusField).get(name);
-      if (entry && (entry.status === "missing" || entry.status === "unknown")) {
+      if (entry) {
         setPopup({ name, entry, anchor });
       }
     };
@@ -367,23 +379,45 @@ export function ImportsEditor({ value, onChange, requestPackages, requestStatus,
             aria-label=${`Package ${popup.name}`}
           >
             <strong class="sb-import-popover-name">${popup.name}</strong>
-            ${popup.entry.status === "missing"
-              ? html`
-                  <p>
-                    Apply installs a compatible version.
-                    ${popup.entry.version ? ` Latest registered version: ${popup.entry.version}.` : ""}
-                  </p>
-                  ${popup.entry.repo
-                    ? html`
-                        <a href=${popup.entry.repo} target="_blank" rel="noreferrer">
-                          Open repository
-                        </a>
-                      `
-                    : null}
-                `
-              : html`
-                  <p>No registry lists this package. Check the spelling.</p>
-                `}
+            ${popup.entry.status === "installed"
+              ? popup.entry.stdlib
+                ? html`<p>Standard library. No version picker.</p>`
+                : request && runEnvironmentAction
+                  ? html`
+                      <${PackageVersionControls}
+                        name=${popup.name}
+                        request=${request}
+                        onAddRegistry=${() => runEnvironmentAction("add_registry", {})}
+                        onChoose=${async (choice) => {
+                          await runEnvironmentAction("set_package_compat", {
+                            name: popup.name,
+                            action: choice.action,
+                            value: choice.value || "",
+                          });
+                          setPopup(null);
+                        }}
+                      />
+                    `
+                  : null
+              : popup.entry.status === "stdlib"
+                ? html`<p>Standard library. No version picker.</p>`
+                : popup.entry.status === "missing"
+                  ? html`
+                      <p>
+                        Apply installs a compatible version.
+                        ${popup.entry.version ? ` Latest registered version: ${popup.entry.version}.` : ""}
+                      </p>
+                      ${popup.entry.repo
+                        ? html`
+                            <a href=${popup.entry.repo} target="_blank" rel="noreferrer">
+                              Open repository
+                            </a>
+                          `
+                        : null}
+                    `
+                  : html`
+                      <p>No registry lists this package. Check the spelling.</p>
+                    `}
           </div>
         `
       : null}
