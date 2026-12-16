@@ -17,8 +17,23 @@ function emptyFieldValue(kind) {
   return kind === "bool" ? false : "";
 }
 
-function ScalarField({ kind, value, onChange, invalid = false, label = "", placeholder = "" }) {
+function ScalarField({
+  kind,
+  value,
+  onChange,
+  invalid = false,
+  label = "",
+  placeholder = "",
+  bare = false,
+}) {
   if (kind === "bool") {
+    if (bare) {
+      return html`
+        <input type="checkbox" class="sb-value-grid-checkbox"
+          checked=${Boolean(value)} aria-label=${label || "Value"}
+          onChange=${(event) => onChange(event.currentTarget.checked)} />
+      `;
+    }
     return html`
       <label class="sb-value-checkbox">
         <input type="checkbox" checked=${Boolean(value)}
@@ -29,6 +44,20 @@ function ScalarField({ kind, value, onChange, invalid = false, label = "", place
   }
   const inputType = kind === "integer" || kind === "float" ? "number" : "text";
   const step = kind === "integer" ? "1" : kind === "float" ? "any" : null;
+  if (bare) {
+    return html`
+      <input
+        class="sb-value-grid-input"
+        type=${inputType}
+        step=${step ?? undefined}
+        value=${value ?? ""}
+        placeholder=${placeholder}
+        aria-label=${label || undefined}
+        aria-invalid=${invalid ? "true" : undefined}
+        onInput=${(event) => onChange(event.currentTarget.value)}
+      />
+    `;
+  }
   return html`
     <label class="sb-value-field">
       ${label ? html`<span class="sb-value-label">${label}</span>` : null}
@@ -232,41 +261,55 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
 
   const vectorFields = data?.editor_kind === "vector" ? html`
     <div class="sb-value-type-line">Element type: ${data.element_type}</div>
-    <div class="sb-value-rows">
-      ${items.length === 0
-        ? html`<p class="muted">The vector is empty.</p>`
-        : items.map((item, index) => html`
-            <div class="sb-value-row" key=${item.id}>
+    <div class="sb-value-grid" role="table" aria-label="Vector values">
+      <div class="sb-value-grid-scroll">
+        <div class="sb-value-grid-row sb-value-grid-head" role="row">
+          <span class="sb-value-grid-index" role="columnheader">#</span>
+          <span class="sb-value-grid-cell" role="columnheader">Value</span>
+          <span class="sb-value-grid-actions" role="columnheader"></span>
+        </div>
+        ${items.map((item, index) => html`
+          <div class="sb-value-grid-row" role="row" key=${item.id}>
+            <span class="sb-value-grid-index" role="rowheader">${index + 1}</span>
+            <div class="sb-value-grid-cell" role="cell">
               <${ScalarField}
+                bare=${true}
                 kind=${data.element_kind}
                 value=${item.value}
-                label=${String(index + 1)}
+                label=${`Item ${index + 1}`}
                 invalid=${Boolean(vectorCheck?.errors?.[index])}
                 onChange=${(value) => updateItem(index, value)}
               />
-              <div class="sb-value-row-actions">
-                <button type="button" class="secondary" disabled=${index === 0}
-                  aria-label="Move item up"
-                  onClick=${() => moveItem(index, -1)}>↑</button>
-                <button type="button" class="secondary"
-                  disabled=${index === items.length - 1}
-                  aria-label="Move item down"
-                  onClick=${() => moveItem(index, 1)}>↓</button>
-                <button type="button" class="danger" aria-label="Remove item"
-                  onClick=${() => setItems((current) =>
-                    current.filter((_, position) => position !== index))}>Remove</button>
-              </div>
               ${vectorCheck?.errors?.[index]
-                ? html`<p class="sb-value-error" role="alert">${vectorCheck.errors[index]}</p>`
+                ? html`<p class="sb-value-grid-error" role="alert">${vectorCheck.errors[index]}</p>`
                 : null}
             </div>
-          `)}
+            <div class="sb-value-grid-actions" role="cell">
+              <button type="button" class="sb-grid-action-btn" disabled=${index === 0}
+                title="Move item up" aria-label="Move item up"
+                onClick=${() => moveItem(index, -1)}>↑</button>
+              <button type="button" class="sb-grid-action-btn"
+                disabled=${index === items.length - 1}
+                title="Move item down" aria-label="Move item down"
+                onClick=${() => moveItem(index, 1)}>↓</button>
+              <button type="button" class="sb-grid-action-btn danger"
+                title="Remove item" aria-label="Remove item"
+                onClick=${() => setItems((current) =>
+                  current.filter((_, position) => position !== index))}>×</button>
+            </div>
+          </div>
+        `)}
+        ${items.length === 0
+          ? html`<p class="sb-value-grid-empty">The vector is empty.</p>`
+          : null}
+      </div>
+      <button type="button" class="sb-value-grid-add"
+        aria-label="Add item" title="Add item"
+        onClick=${() => setItems((current) => [...current, {
+          id: nextRowId++,
+          value: emptyFieldValue(data.element_kind),
+        }])}>+</button>
     </div>
-    <button type="button" class="secondary"
-      onClick=${() => setItems((current) => [...current, {
-        id: nextRowId++,
-        value: emptyFieldValue(data.element_kind),
-      }])}>Add item</button>
   ` : null;
 
   const dictFields = data?.editor_kind === "dict" ? html`
