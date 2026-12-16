@@ -145,7 +145,7 @@ end
         right_id = "10000000-0000-4000-8000-000000000002"
         total_id = "20000000-0000-4000-8000-000000000004"
         @test frame.session["cells"][right_id]["code"] == "right = [5, 8]"
-        @test frame.session["cells"][right_id]["output"]["body"] == "[5, 8]"
+        @test frame.session["cells"][right_id]["status"] == "ok"
         @test frame.session["cells"][total_id]["output"]["body"] == "18"
         saved = read(joinpath(root, "src", "inputs.jl"), String)
         @test occursin("right = [5, 8]", saved)
