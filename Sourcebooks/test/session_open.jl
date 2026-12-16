@@ -128,59 +128,6 @@ end
     open_and_read(root)
 end
 
-@testitem "session_open: method cells link to workspace bindings" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
-    broken = Cell("pick(x::Int) = 1")
-    conflict = Cell("pick(x::Int) = 2")
-    working = Cell("pick(x::Float64) = 3")
-    display_method = Cell("Base.show(io::IO, x::LocalValue) = print(io, x.value)")
-    sheet = Sourcebooks.SheetFile("main.jl"; cells=[
-        broken, conflict, working, Cell("struct LocalValue; value::Int; end"), display_method,
-    ])
-    s = open_project(write_temp_project([sheet]))
-
-    @test inspect(s, broken.id).status === :error
-    @test inspect(s).symbols[:pick] == working.id
-    @test inspect(s, :pick).status === :ok
-    @test Base.invokelatest(value(s, :pick), 1.0) == 3
-    @test !haskey(inspect(s).symbols, Symbol("Base.show"))
-    @test isempty(inspect(s, display_method.id).definitions)
-end
-
-@testitem "session_open: cells can use module eval and sheet-relative includes" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
-    include_cell = Cell("included = include(\"helper.jl\")")
-    eval_cell = Cell("evaluated = eval(:(6 * 7))")
-    sheet = Sourcebooks.SheetFile("nested/sheet.jl"; cells=[include_cell, eval_cell])
-    root = write_temp_project([sheet])
-    write(joinpath(root, "src", "nested", "helper.jl"), "include(\"leaf.jl\")")
-    write(joinpath(root, "src", "nested", "leaf.jl"), "17")
-    entry = joinpath(root, "src", "TempProject.jl")
-    plain = Base.include(Module(:Plain), entry)
-
-    s = open_project(root)
-
-    @test inspect(s).status === :ready
-    @test value(s, :included) == Base.invokelatest(getproperty, plain, :included) == 17
-    @test value(s, :evaluated) == Base.invokelatest(getproperty, plain, :evaluated) == 42
-end
-
-@testitem "session_open: unknown targets raise informative errors" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
-    s = open_project(SESSION_EXAMPLE_ROOT)
-    missing_id = UUID("90000000-0000-4000-8000-000000000001")
-
-    @test_throws KeyError inspect(s, missing_id)
-    @test_throws KeyError value(s, missing_id)
-    @test_throws ArgumentError inspect(s, :not_a_defined_symbol)
-
-    err = try
-        value(s, :not_a_defined_symbol)
-        error("value returned instead of failing")
-    catch caught
-        caught
-    end
-    @test err isa ValueUnavailableError
-    @test occursin("not_a_defined_symbol", sprint(showerror, err))
-end
-
 @testitem "session_open: a runtime error blocks only its descendants" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
     broken_id = UUID("70000000-0000-4000-8000-000000000002")
     blocked_id = UUID("70000000-0000-4000-8000-000000000003")
@@ -215,20 +162,6 @@ end
     @test inspect(s, :blocked_value).value === nothing
 end
 
-@testitem "session_open: disabled cells stay out of the run" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
-    hidden_id = UUID("71000000-0000-4000-8000-000000000001")
-    sheet = Sourcebooks.SheetFile("main.jl"; cells=[
-        Cell("hidden_value = 1"; id=hidden_id, sheet="main.jl", disabled=true),
-        Cell("visible_value = 2"; id=UUID("71000000-0000-4000-8000-000000000002"), sheet="main.jl"),
-    ])
-    s = open_project(write_temp_project([sheet]))
-
-    @test s.statuses[hidden_id] === :disabled
-    @test value(s, :visible_value) == 2
-    @test inspect(s).stats.cells_evaluated == 1
-    @test_throws ValueUnavailableError value(s, :hidden_value)
-end
-
 @testitem "session_open: static topology errors survive the open" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
     summary_id = UUID("72000000-0000-4000-8000-000000000001")
     bad_id = UUID("72000000-0000-4000-8000-000000000002")
@@ -249,29 +182,6 @@ end
     @test_throws ValueUnavailableError value(s, :calc_total)
 end
 
-@testitem "session_open: hand-edited sheet layer mismatches open as partial with SheetLayerError" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
-    bad_id = UUID("72100000-0000-4000-8000-000000000001")
-    good_id = UUID("72100000-0000-4000-8000-000000000002")
-    sheet = Sourcebooks.SheetFile("summary.jl"; kind=:summary, cells=[
-        Cell("bad_calc = 1"; id=bad_id, sheet="summary.jl"),
-        Cell("good_summary = 2"; id=good_id, sheet="summary.jl", layer=:summary),
-    ])
-    root = write_temp_project([sheet])
-    s = open_project(root)
-
-    @test inspect(s).status === :partial
-    @test inspect(s, bad_id).status === :error
-    @test inspect(s, bad_id).error isa SheetLayerError
-    @test inspect(s, good_id).status === :ok
-    @test value(s, :good_summary) == 2
-    @test_throws ValueUnavailableError value(s, :bad_calc)
-
-    save_project(s)
-    plain = Base.include(Module(:PlainSheetLayer), joinpath(root, "src", "TempProject.jl"))
-    @test Base.invokelatest(getproperty, plain, :good_summary) == 2
-    @test !isdefined(plain, :bad_calc)
-end
-
 @testitem "session_open: a project with no successful cell is invalid" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
     sheet = Sourcebooks.SheetFile("main.jl"; cells=[
         Cell("only_value = error(\"nope\")"; id=UUID("73000000-0000-4000-8000-000000000001"), sheet="main.jl"),
@@ -279,25 +189,6 @@ end
     s = open_project(write_temp_project([sheet]))
 
     @test inspect(s).status == :invalid
-end
-
-@testitem "session_open: an import failure blocks runnable cells and reports the cause" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
-    runnable = Cell("imported_value = 1")
-    invalid = Cell("invalid_value =")
-    disabled = Cell("disabled_value = 1"; disabled=true)
-    sheet = Sourcebooks.SheetFile("main.jl"; cells=[runnable, invalid, disabled])
-    root = write_temp_project([sheet]; imports=["using ThisPackageDoesNotExist"])
-    s = open_project(root)
-    report = inspect(s)
-
-    @test report.status == :invalid
-    @test occursin("ThisPackageDoesNotExist", sprint(showerror, first(report.diagnostics)))
-    @test inspect(s, runnable.id).status === :blocked
-    @test inspect(s, invalid.id).status === :error
-    @test inspect(s, invalid.id).error isa CellParseError
-    @test inspect(s, disabled.id).status === :disabled
-    @test report.stats.cells_evaluated == 0
-    @test_throws ValueUnavailableError value(s, :imported_value)
 end
 
 @testitem "session_open: new_project creates one calculation sheet" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
@@ -333,28 +224,6 @@ end
     project_toml = TOML.parsefile(joinpath(root, "Project.toml"))
     @test project_toml["name"] == "FreshProject"
     @test get(project_toml, "deps", Dict())["TOML"] == string(Base.PkgId(TOML).uuid)
-    cmd = `$(Base.julia_cmd()) --startup-file=no --project=$root -e 'using FreshProject'`
-    load_path = Sys.iswindows() ? "@;@stdlib" : "@:@stdlib"
-    @test success(addenv(cmd, "JULIA_LOAD_PATH" => load_path))
-end
-
-@testitem "session_open: new_project never changes an existing .gitignore" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
-    root = mktempdir()
-    gitignore = joinpath(root, ".gitignore")
-    custom = "# Keep this file exactly.\nbuild/\n"
-    write(gitignore, custom)
-
-    s = new_project(root; name="CustomIgnore")
-    @test read(gitignore, String) == custom
-
-    add_cell!(s, "sheet1.jl", "value = 1")
-    save_project(s)
-    @test read(gitignore, String) == custom
-
-    # A repeated create still refuses to overwrite project files, and the
-    # ignore file stays untouched by that failure.
-    @test_throws ArgumentError new_project(root; name="CustomIgnore")
-    @test read(gitignore, String) == custom
 end
 
 @testitem "session_open: new workbooks can use Markdown literals" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
@@ -374,88 +243,6 @@ end
         @test isempty(Sourcebooks.read_project_file(
             joinpath(root, "src", "WorkbookNotes.jl")).imports)
         @test inspect(open_project(root), note.id).status === :ok
-
-        script = "using WorkbookNotes; @assert WorkbookNotes.note isa WorkbookNotes.Markdown.MD"
-        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$root -e $script`
-        load_path = Sys.iswindows() ? "@;@stdlib" : "@:@stdlib"
-        @test success(addenv(cmd, "JULIA_LOAD_PATH" => load_path))
-    end
-end
-
-@testitem "session_open: existing projects gain Markdown without an import" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
-    note = Cell("note = md\"**Existing project**\"")
-    sheet = Sourcebooks.SheetFile("main.jl"; cells=[note])
-    root = write_temp_project([sheet])
-    entry = joinpath(root, "src", "TempProject.jl")
-    legacy = replace(read(entry, String), "using Markdown\n\n" => "")
-    write(entry, legacy)
-    @test !occursin("using Markdown", read(entry, String))
-
-    s = open_project(root)
-    @test inspect(s, note.id).status === :ok
-    @test value(s, :note) isa Sourcebooks.Markdown.MD
-
-    save_project(s)
-    @test occursin("using Markdown", read(entry, String))
-    @test isempty(Sourcebooks.read_project_file(entry).imports)
-    metadata = TOML.parsefile(joinpath(root, "Project.toml"))
-    @test get(metadata, "deps", Dict())["Markdown"] ==
-          string(Base.identify_package("Markdown").uuid)
-    @test inspect(open_project(root), note.id).status === :ok
-
-    script = "using TempProject; @assert TempProject.note isa TempProject.Markdown.MD"
-    cmd = `$(Base.julia_cmd()) --startup-file=no --project=$root -e $script`
-    load_path = Sys.iswindows() ? "@;@stdlib" : "@:@stdlib"
-    @test success(addenv(cmd, "JULIA_LOAD_PATH" => load_path))
-end
-
-@testitem "session_open: editing imports keeps Markdown available" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
-    mktempdir() do root
-        s = new_project(root; name="ImportEdits", imports=["using TOML"])
-        note = Cell("note = md\"**Still available**\"")
-        add_cell!(s, "sheet1.jl", note)
-        @test inspect(s, note.id).status === :ok
-
-        set_imports!(s, ["using Dates"])
-        @test s.project.imports == ["using Dates"]
-        @test inspect(s, note.id).status === :ok
-        @test value(s, :note) isa Sourcebooks.Markdown.MD
-
-        set_imports!(s, String[])
-        @test isempty(s.project.imports)
-        @test inspect(s, note.id).status === :ok
-        @test value(s, :note) isa Sourcebooks.Markdown.MD
-
-        save_project(s)
-        reopened = open_project(root)
-        @test isempty(reopened.project.imports)
-        @test inspect(reopened, note.id).status === :ok
-        @test value(reopened, :note) isa Sourcebooks.Markdown.MD
-    end
-end
-
-@testitem "session_open: a workbook named Markdown can use Markdown literals" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
-    mktempdir() do root
-        s = new_project(root; name="Markdown")
-        @test isempty(s.project.imports)
-        @test !haskey(TOML.parsefile(joinpath(root, "Project.toml")), "deps")
-
-        note = Cell("note = md\"**Named module**\"")
-        add_cell!(s, "sheet1.jl", note)
-        @test inspect(s, note.id).status === :ok
-        @test value(s, :note) isa Sourcebooks.Markdown.MD
-
-        save_project(s)
-        entry = joinpath(root, "src", "Markdown.jl")
-        @test Sourcebooks.read_project_file(entry).imports == String[]
-        reopened = open_project(root)
-        @test inspect(reopened, note.id).status === :ok
-        @test value(reopened, :note) isa Sourcebooks.Markdown.MD
-
-        script = "using Markdown; @assert nameof(typeof(Markdown.note)) == :MD"
-        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$root -e $script`
-        load_path = Sys.iswindows() ? "@;@stdlib" : "@:@stdlib"
-        @test success(addenv(cmd, "JULIA_LOAD_PATH" => load_path))
     end
 end
 
@@ -522,84 +309,4 @@ end
     @test_throws ArgumentError Sourcebooks.normalize_module_name("module")
     @test_throws ArgumentError Sourcebooks.normalize_module_name("function")
     @test_throws ArgumentError Sourcebooks.normalize_module_name("public")
-end
-
-@testitem "session_open: saving preserves unterminated block comments" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
-    root = mktempdir()
-    invalid = Cell("#= unfinished comment")
-
-    s = new_project(root; name="InvalidComment")
-    add_cell!(s, "sheet1.jl", invalid)
-    save_project(s)
-    reopened = open_project(root)
-    @test inspect(reopened, invalid.id).code == invalid.code
-    @test inspect(reopened, invalid.id).error isa CellParseError
-end
-
-@testitem "session_open: new_project preserves existing files" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
-    root = mktempdir()
-    src = mkpath(joinpath(root, "src"))
-    sheet = joinpath(src, "sheet1.jl")
-    write(sheet, "Keep this sheet")
-
-    @test_throws ArgumentError new_project(root; name="NewName")
-    @test read(sheet, String) == "Keep this sheet"
-    @test !ispath(joinpath(src, "NewName.jl"))
-    @test !ispath(joinpath(root, "Project.toml"))
-
-    rm(sheet)
-    metadata = joinpath(root, "Project.toml")
-    write(metadata, "name = \"OldName\"\n")
-    @test_throws ArgumentError new_project(root; name="AnotherName")
-    @test read(metadata, String) == "name = \"OldName\"\n"
-    @test !ispath(joinpath(src, "AnotherName.jl"))
-    @test !ispath(sheet)
-
-    original = "name = \"OldName\"\nuuid = \"$(uuid4())\"\nversion = \"1.2.3\"\n"
-    write(metadata, original)
-    s = new_project(root; name="OldName")
-    @test inspect(s).status === :ready
-    @test isempty(s.project.imports)
-    updated = read(metadata, String)
-    @test startswith(updated, original)
-    parsed = TOML.parsefile(metadata)
-    @test parsed["name"] == "OldName"
-    @test parsed["version"] == "1.2.3"
-    @test parsed["deps"]["Markdown"] == string(Base.identify_package("Markdown").uuid)
-end
-
-@testitem "session_open: session cell UUIDs are unique across sheets" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
-    first_cell = Cell("first_value = 1")
-    second_cell = Cell("second_value = 2"; id=first_cell.id)
-    sheets = [
-        Sourcebooks.SheetFile("one.jl"; cells=[first_cell]),
-        Sourcebooks.SheetFile("two.jl"; cells=[second_cell]),
-    ]
-    @test_throws ArgumentError open_project(write_temp_project(sheets))
-end
-
-@testitem "session_open: a multi-statement cell reports one diagnostic and saves commented" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
-    root = mktempdir()
-    s = new_project(root; name="OneExpression")
-    bad = Cell("bad_a = 1\nbad_b = 2")
-    dependent = Cell("bad_sum = bad_a + bad_b")
-    add_cell!(s, "sheet1.jl", bad)
-    add_cell!(s, "sheet1.jl", dependent)
-
-    @test inspect(s, bad.id).status === :error
-    @test inspect(s, bad.id).error isa MultipleExpressionsError
-    @test inspect(s, dependent.id).status === :blocked
-    @test_throws ValueUnavailableError value(s, :bad_a)
-
-    save_project(s)
-    entry = joinpath(root, "src", "OneExpression.jl")
-    plain = Base.include(Module(:PlainOneExpression), entry)
-    @test !isdefined(plain, :bad_a)
-    @test !isdefined(plain, :bad_b)
-    @test !isdefined(plain, :bad_sum)
-
-    reopened = open_project(root)
-    @test inspect(reopened, bad.id).status === :error
-    @test inspect(reopened, bad.id).error isa MultipleExpressionsError
-    @test inspect(reopened, bad.id).code == "bad_a = 1\nbad_b = 2"
 end

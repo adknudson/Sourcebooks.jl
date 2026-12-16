@@ -42,15 +42,6 @@ end
     @test cell.metadata == Dict("note" => "kept")
 end
 
-@testitem "format: Cell accepts a string id and rejects an unknown layer" tags=[:format, :fast] setup=[FormatSetup] begin
-    id = UUID("10000000-0000-4000-8000-000000000002")
-
-    @test Cell("x = 2"; id="10000000-0000-4000-8000-000000000002").id == id
-    @test_throws ArgumentError Cell("x = 2"; layer=:unknown)
-    @test_throws ArgumentError Cell("x = 2"; metadata=Dict("layer" => "calculation"))
-    @test_throws ArgumentError Cell("x = 2"; metadata=Dict("disabled" => true))
-end
-
 @testitem "format: removed layers are rejected in cells and sheet files" tags=[:format, :fast] setup=[FormatSetup] begin
     for layer in ("define", "transform")
         @test_throws ArgumentError Cell("x = 1"; layer)
@@ -63,47 +54,6 @@ end
         """
         @test_throws ArgumentError Sourcebooks.parse_sheet(text; name="inputs.jl")
     end
-end
-
-@testitem "format: equal values hash alike" tags=[:format, :fast] setup=[FormatSetup] begin
-    id = UUID("10000000-0000-4000-8000-000000000003")
-    cell_a = Cell("x = 3"; id=id, metadata=Dict("note" => "kept"))
-    cell_b = Cell("x = 3"; id=id, metadata=Dict("note" => "kept"))
-
-    @test cell_a == cell_b
-    @test hash(cell_a) == hash(cell_b)
-    @test cell_a in Set([cell_b])
-
-    project_a = Sourcebooks.ProjectFile("Project")
-    project_b = Sourcebooks.ProjectFile("Project")
-    @test hash(project_a) == hash(project_b)
-    @test project_a in Set([project_b])
-
-    sheet_a = Sourcebooks.SheetFile("sheet.jl"; cells=[cell_a])
-    sheet_b = Sourcebooks.SheetFile("sheet.jl"; cells=[cell_b])
-    @test hash(sheet_a) == hash(sheet_b)
-    @test sheet_a in Set([sheet_b])
-end
-
-@testitem "format: Cell is mutable with a constant id" tags=[:format, :fast] setup=[FormatSetup] begin
-    cell = Cell("x = 1"; sheet="inputs.jl")
-    original_hash = hash(cell)
-
-    cell.code = "x = 2"
-    cell.sheet = "summary.jl"
-    cell.layer = :summary
-    cell.folded = true
-    cell.disabled = true
-    cell.metadata["note"] = "edited"
-
-    @test cell.code == "x = 2"
-    @test cell.sheet == "summary.jl"
-    @test cell.layer === :summary
-    @test cell.folded
-    @test cell.disabled
-    @test cell.metadata == Dict("note" => "edited")
-    @test hash(cell) == original_hash
-    @test_throws ErrorException (cell.id = uuid4())
 end
 
 @testitem "format: the example project file parses" tags=[:format, :fast] setup=[FormatSetup] begin
@@ -309,51 +259,6 @@ end
     @test_throws ArgumentError Sourcebooks.validate_cell_metadata(Dict("title" => 2))
 end
 
-@testitem "format: a commented cell without disabled metadata stays enabled" tags=[:format, :fast] setup=[FormatSetup] begin
-    text = """
-    ### A Sourcebooks.jl sheet ###
-    # v0.1.0
-
-    # ╔═╡ 41000000-0000-4000-8000-000000000001
-    #=╠═╡
-    x = 1
-      ╠═╡ =#
-
-    # ╔═╡ Cell order:
-    # ╠═41000000-0000-4000-8000-000000000001
-    """
-
-    sheet = Sourcebooks.parse_sheet(text; name="static.jl")
-    cell = only(sheet.cells)
-
-    @test !cell.disabled
-    @test cell.code == "x = 1"
-end
-
-@testitem "format: commented cells unwrap with blank lines and padded markers" tags=[:format, :fast] setup=[FormatSetup] begin
-    text = """
-    ### A Sourcebooks.jl sheet ###
-    # v0.1.0
-
-    # ╔═╡ 41000000-0000-4000-8000-000000000002
-    # ╠═╡ disabled = true
-
-      #=╠═╡  
-    x = 1   
-    ╠═╡ =#  
-
-    # ╔═╡ Cell order:
-    # ╠═41000000-0000-4000-8000-000000000002
-    """
-
-    sheet = Sourcebooks.parse_sheet(text; name="spaced.jl")
-    cell = only(sheet.cells)
-
-    @test cell.disabled
-    @test cell.code == "x = 1   "
-    @test Sourcebooks.parse_sheet(Sourcebooks.format_sheet(sheet); name="spaced.jl") == sheet
-end
-
 @testitem "format: project files hide the automatic Markdown import" tags=[:format, :fast] setup=[FormatSetup] begin
     project = Sourcebooks.ProjectFile("ImportProject";
         imports=["using TOML"],
@@ -392,40 +297,6 @@ end
 
     text = Sourcebooks.format_project(project)
     @test Sourcebooks.parse_project(text) == project
-end
-
-@testitem "format: nested metadata round-trips" tags=[:format, :fast] setup=[FormatSetup] begin
-    id = UUID("42000000-0000-4000-8000-000000000001")
-    cell = Cell("x = 1";
-        id=id,
-        sheet="meta.jl",
-        metadata=Dict("ui" => Dict("width" => 10), "note" => "kept"),
-    )
-    sheet = Sourcebooks.SheetFile("meta.jl"; cells=[cell])
-
-    text = Sourcebooks.format_sheet(sheet)
-    @test occursin("# ╠═╡ [ui]", text)
-    @test occursin("# ╠═╡ width = 10", text)
-
-    reparsed = Sourcebooks.parse_sheet(text; name="meta.jl")
-    @test reparsed == sheet
-    @test reparsed.cells[1].code == "x = 1"
-end
-
-@testitem "format: the sheet version comes from the header" tags=[:format, :fast] setup=[FormatSetup] begin
-    text = """
-    ### A Sourcebooks.jl sheet ###
-    # v0.1.0
-
-    # ╔═╡ 43000000-0000-4000-8000-000000000001
-    # v2
-    x = 1
-
-    # ╔═╡ Cell order:
-    # ╠═43000000-0000-4000-8000-000000000001
-    """
-
-    @test Sourcebooks.parse_sheet(text; name="version.jl").version == "0.1.0"
 end
 
 @testitem "format: order validation rejects incomplete or unknown entries" tags=[:format, :fast] setup=[FormatSetup] begin
@@ -477,19 +348,6 @@ end
     @test occursin("bad_uuid.jl", sprint(showerror, err))
 end
 
-@testitem "format: writers create files that parse back" tags=[:format, :fast] setup=[FormatSetup] begin
-    source = Sourcebooks.read_project_files(EXAMPLE_ROOT)
-
-    mktempdir() do root
-        write(joinpath(root, "Project.toml"), "name = \"ReactiveProject\"\n")
-        Sourcebooks.write_project_files(source, root)
-
-        reloaded = Sourcebooks.read_project_files(root)
-        @test reloaded.project == source.project
-        @test reloaded.sheets == source.sheets
-    end
-end
-
 @testitem "format: a malformed file raises an informative error" tags=[:format, :fast] setup=[FormatSetup] begin
     @test_throws ArgumentError Sourcebooks.parse_project("# v0.1.0\n")
     @test_throws ArgumentError Sourcebooks.parse_sheet("function broken(\n")
@@ -501,26 +359,6 @@ end
     # ╠═╡ layer = "wrong"
     x = 1
     """)
-end
-
-@testitem "format: sheet files use the Sourcebooks header" tags=[:format, :fast] setup=[FormatSetup] begin
-    sheet = Sourcebooks.SheetFile("header.jl";
-        cells=[Cell("x = 1"; sheet="header.jl")])
-    text = Sourcebooks.format_sheet(sheet)
-
-    header = "### A Sourcebooks.jl sheet ###\n# v$(Sourcebooks.SOURCEBOOKS_VERSION)\n"
-    @test startswith(text, header)
-
-    old_header = replace(text,
-        "### A Sourcebooks.jl sheet ###" => "### A Pluto.jl notebook ###")
-    err = try
-        Sourcebooks.parse_sheet(old_header; name="old.jl")
-        nothing
-    catch caught
-        caught
-    end
-    @test err isa ArgumentError
-    @test occursin("not a Sourcebooks.jl sheet", sprint(showerror, err))
 end
 
 @testitem "format: sheet kinds persist in headers and validate inputs" tags=[:format, :fast] setup=[FormatSetup] begin

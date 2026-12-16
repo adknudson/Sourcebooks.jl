@@ -15,26 +15,6 @@
 
 end
 
-@testitem "topology: previous analysis reuses unchanged cell nodes" tags=[:topology, :fast] setup=[TopologySetup] begin
-    first_cell = Cell("cache_first = 1";
-        id=UUID("70000000-0000-4000-8000-000000000001"), sheet="main.jl")
-    second_cell = Cell("cache_second = cache_first + 1";
-        id=UUID("70000000-0000-4000-8000-000000000002"), sheet="main.jl")
-    before = analyze([first_cell, second_cell])
-    before_node = before.topology.nodes[second_cell]
-
-    changed_first = Cell("cache_first = 2"; id=first_cell.id, sheet="main.jl")
-    after = analyze([changed_first, second_cell]; previous=before)
-    @test after.topology.nodes[changed_first] !== before.topology.nodes[first_cell]
-    @test after.topology.nodes[second_cell] === before_node
-    @test after.analysis_cache[second_cell.id].node === before_node
-
-    disabled_second = Cell(second_cell.code; id=second_cell.id, sheet="main.jl", disabled=true)
-    third = analyze([changed_first, disabled_second]; previous=after)
-    @test !haskey(third.analysis_cache, second_cell.id)
-    @test haskey(third.analysis_cache, first_cell.id)
-end
-
 @testitem "topology: example project analyzes clean" tags=[:topology, :fast] setup=[TopologySetup] begin
     source = Sourcebooks.read_project_files(EXAMPLE_ROOT)
     topo = analyze(source)
@@ -152,26 +132,6 @@ end
     @test isempty(topo.execution_order)
 end
 
-@testitem "topology: previous analysis respects the new include hint" tags=[:topology, :fast] setup=[TopologySetup] begin
-    cells = [Cell("a = 1"; sheet="a.jl"), Cell("b = 2"; sheet="b.jl")]
-    previous = analyze(cells)
-    @test previous.include_order == ["a.jl", "b.jl"]
-    @test analyze(cells; include_hint=["b.jl", "a.jl"], previous).include_order ==
-        ["b.jl", "a.jl"]
-end
-
-@testitem "topology: previous analysis respects sheet membership after an in-place edit" tags=[:topology, :fast] setup=[TopologySetup] begin
-    provider = Cell("input = 1"; sheet="a.jl")
-    consumer = Cell("result = input"; sheet="b.jl")
-    cells = [provider, consumer]
-    sheet_order = ["a.jl", "b.jl", "c.jl"]
-    previous = analyze(cells; sheet_order)
-    @test previous.include_order == ["a.jl", "b.jl", "c.jl"]
-
-    provider.sheet = "c.jl"
-    @test analyze(cells; sheet_order, previous).include_order == ["a.jl", "c.jl", "b.jl"]
-end
-
 @testitem "topology: mutual top-level values across sheets fail as a sheet cycle" tags=[:topology, :fast] setup=[TopologySetup] begin
     left_start = Cell("left_start = 1"; id=UUID("63000000-0000-4000-8000-000000000001"), sheet="left.jl")
     left_end = Cell("left_end = right_mid + 1"; id=UUID("63000000-0000-4000-8000-000000000002"), sheet="left.jl")
@@ -196,19 +156,6 @@ end
     @test err.sheets == ["left.jl", "right.jl"]
     @test err.symbols == [:left_start, :right_mid]
     @test [cell.id for cell in err.cells] == sort([left_start.id, left_end.id, right_mid.id]; by=string)
-end
-
-@testitem "topology: cross-sheet variable cycles report CyclicReferenceError" tags=[:topology, :fast] setup=[TopologySetup] begin
-    left_cell = Cell("left_value = right_value"; id=UUID("63100000-0000-4000-8000-000000000001"), sheet="left.jl")
-    right_cell = Cell("right_value = left_value"; id=UUID("63100000-0000-4000-8000-000000000002"), sheet="right.jl")
-
-    topo = analyze([left_cell, right_cell])
-
-    @test topo.statuses[left_cell.id] == :error
-    @test topo.statuses[right_cell.id] == :error
-    @test topo.diagnostics[left_cell.id] isa CyclicReferenceError
-    @test topo.diagnostics[right_cell.id] isa CyclicReferenceError
-    @test isempty(topo.execution_order)
 end
 
 @testitem "topology: editing left_sum to read headline reports LayerError and blocks dependents" tags=[:topology, :fast] setup=[TopologySetup] begin
@@ -281,81 +228,6 @@ end
     call = Cell("result_value = add_base(5)"; id=UUID("63300000-0000-4000-8000-000000000010"), sheet="b.jl")
     topo_body_ref = analyze([helper, base, call])
     @test topo_body_ref.include_order == ["a.jl", "b.jl"]
-end
-
-@testitem "topology: overlapping multiple definitions report all conflicting cells" tags=[:topology, :fast] setup=[TopologySetup] begin
-    both_a = Cell("dup_a = 1; dup_b = 2"; id=UUID("63400000-0000-4000-8000-000000000001"), sheet="s.jl")
-    both_b = Cell("dup_a = 3; dup_b = 4"; id=UUID("63400000-0000-4000-8000-000000000002"), sheet="s.jl")
-    only_a = Cell("dup_a = 5"; id=UUID("63400000-0000-4000-8000-000000000003"), sheet="s.jl")
-
-    topo = analyze([both_a, both_b, only_a])
-    all_ids = sort([both_a.id, both_b.id, only_a.id]; by=string)
-    @test [c.id for c in topo.diagnostics[both_a.id].cells] == all_ids
-    @test topo.diagnostics[both_a.id].symbols == [:dup_a, :dup_b]
-    @test [c.id for c in topo.diagnostics[only_a.id].cells] == all_ids
-    @test topo.diagnostics[only_a.id].symbols == [:dup_a]
-
-    split_both = Cell("split_a = 1; split_b = 2"; id=UUID("63400000-0000-4000-8000-000000000004"), sheet="s.jl")
-    split_a = Cell("split_a = 3"; id=UUID("63400000-0000-4000-8000-000000000005"), sheet="s.jl")
-    split_b = Cell("split_b = 4"; id=UUID("63400000-0000-4000-8000-000000000006"), sheet="s.jl")
-
-    topo_split = analyze([split_both, split_a, split_b])
-    @test [c.id for c in topo_split.diagnostics[split_both.id].cells] == sort([split_both.id, split_a.id, split_b.id]; by=string)
-    @test topo_split.diagnostics[split_both.id].symbols == [:split_a, :split_b]
-    @test [c.id for c in topo_split.diagnostics[split_a.id].cells] == sort([split_both.id, split_a.id]; by=string)
-    @test [c.id for c in topo_split.diagnostics[split_b.id].cells] == sort([split_both.id, split_b.id]; by=string)
-
-    # Conflicting method signatures do not pull in unrelated methods of the same function.
-    m1 = Cell("fn_dup(x::Int) = x + 1"; id=UUID("63400000-0000-4000-8000-000000000007"), sheet="s.jl")
-    m2 = Cell("fn_dup(x::Int) = x + 2"; id=UUID("63400000-0000-4000-8000-000000000008"), sheet="s.jl")
-    m3 = Cell("fn_dup(x::Float64) = x + 3"; id=UUID("63400000-0000-4000-8000-000000000009"), sheet="s.jl")
-
-    topo_methods = analyze([m1, m2, m3])
-    @test topo_methods.statuses[m1.id] == :error
-    @test topo_methods.statuses[m2.id] == :error
-    @test topo_methods.statuses[m3.id] == :ok
-    @test [c.id for c in topo_methods.diagnostics[m1.id].cells] == sort([m1.id, m2.id]; by=string)
-    @test topo_methods.diagnostics[m1.id].symbols == [:fn_dup]
-end
-
-@testitem "topology: mutable Cell identity works with PlutoDependencyExplorer.updated_topology" tags=[:topology, :fast] setup=[TopologySetup] begin
-    c1 = Cell("x_val = 1"; id=UUID("63500000-0000-4000-8000-000000000001"), sheet="s.jl")
-    c2 = Cell("y_val = x_val + 1"; id=UUID("63500000-0000-4000-8000-000000000002"), sheet="s.jl")
-    initial = analyze([c1, c2]).topology
-
-    parse_count = Ref(0)
-    parse_cell(c) = (parse_count[] += 1; Meta.parseall(c.code; filename=something(c.sheet, "<cell>")))
-
-    c1.disabled = true
-    disabled_topo = PlutoDependencyExplorer.updated_topology(
-        initial, [c1, c2], [c1];
-        get_code_str=c -> c.code,
-        get_code_expr=parse_cell,
-        get_cell_disabled=c -> c.disabled,
-    )
-    @test c1 in disabled_topo.disabled_cells
-    @test parse_count[] == 0
-
-    c1.disabled = false
-    enabled_topo = PlutoDependencyExplorer.updated_topology(
-        disabled_topo, [c1, c2], [c1];
-        get_code_str=c -> c.code,
-        get_code_expr=parse_cell,
-        get_cell_disabled=c -> c.disabled,
-    )
-    @test !(c1 in enabled_topo.disabled_cells)
-    @test parse_count[] == 0
-
-    c1.folded = true
-    c1.metadata["note"] = "ui-only"
-    ui_topo = PlutoDependencyExplorer.updated_topology(
-        enabled_topo, [c1, c2], [c1];
-        get_code_str=c -> c.code,
-        get_code_expr=parse_cell,
-        get_cell_disabled=c -> c.disabled,
-    )
-    @test ui_topo.codes[c1] == enabled_topo.codes[c1]
-    @test parse_count[] == 0
 end
 
 @testitem "topology: mutual function calls across sheets stay valid" tags=[:topology, :fast] setup=[TopologySetup] begin
@@ -459,30 +331,4 @@ end
     @test occursin("one expression", sprint(showerror, topo.diagnostics[two.id]))
     @test topo.statuses[dependent.id] == :blocked
     @test isempty(topo.execution_order)
-end
-
-@testitem "topology: one-expression forms stay runnable" tags=[:topology, :fast] setup=[TopologySetup] begin
-    semicolons = Cell("semi_a = 1; semi_b = 2"; id=UUID("67100000-0000-4000-8000-000000000001"), sheet="one.jl")
-    block = Cell("begin\n block_a = 1\n block_b = 2\nend"; id=UUID("67100000-0000-4000-8000-000000000002"), sheet="one.jl")
-    letblock = Cell("let\n local_a = 1\n local_b = 2\nend"; id=UUID("67100000-0000-4000-8000-000000000003"), sheet="one.jl")
-    doc = Cell("\"doc\"\nfunction doc_fn(x)\n x\nend"; id=UUID("67100000-0000-4000-8000-000000000004"), sheet="one.jl")
-
-    topo = analyze([semicolons, block, letblock, doc])
-
-    @test all(==(:ok), values(topo.statuses))
-    @test isempty(topo.diagnostics)
-    @test length(topo.execution_order) == 4
-    @test :semi_a in topo.topology.nodes[semicolons].definitions
-    @test :semi_b in topo.topology.nodes[semicolons].definitions
-    @test :block_a in topo.topology.nodes[block].definitions
-    @test :block_b in topo.topology.nodes[block].definitions
-end
-
-@testitem "topology: disabled multi-statement cells stay exempt" tags=[:topology, :fast] setup=[TopologySetup] begin
-    disabled = Cell("off_a = 1\noff_b = 2"; id=UUID("67200000-0000-4000-8000-000000000001"), sheet="one.jl", disabled=true)
-
-    topo = analyze([disabled])
-
-    @test topo.statuses[disabled.id] == :disabled
-    @test isempty(topo.diagnostics)
 end

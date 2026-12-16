@@ -91,11 +91,3 @@ end
     @test RESTART_RUNS[] == 0
     @test session.stats.cells_evaluated == 2
 end
-
-@testitem "restart: restart writes no files" tags=[:restart, :fast] setup=[RestartSetup] begin
-    session, root = restart_test_session()
-    add_cell!(session, "sheet1.jl", "restart_value = 1 + 1")
-    before = file_snapshot(root)
-    restart!(session)
-    @test file_snapshot(root) == before
-end

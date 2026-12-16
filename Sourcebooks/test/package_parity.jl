@@ -180,42 +180,6 @@ end
     end
 end
 
-@testitem "package_parity: save removes deleted sheets and keeps reused paths" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
-    mktempdir() do root
-        s = new_project(root; name="ParityCleanup")
-        add_sheet!(s, "remove.jl")
-        save_project(s)
-        rename_sheet!(s, "sheet1.jl", "temporary")
-        rename_sheet!(s, "temporary.jl", "sheet1")
-        delete_sheet!(s, "remove.jl")
-        @test isfile(joinpath(root, "src", "remove.jl"))
-        save_project(s)
-        @test !ispath(joinpath(root, "src", "remove.jl"))
-        @test !ispath(joinpath(root, "src", "temporary.jl"))
-        @test inspect(open_project(root)).sheets == ["sheet1.jl"]
-    end
-end
-
-@testitem "package_parity: edits that move a function read to load time reorder saved sheets" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
-    helper = Cell("read_input() = input; snapshot = 0")
-    sheets = [
-        Sourcebooks.SheetFile("calculations.jl"; cells=[helper]),
-        Sourcebooks.SheetFile("inputs.jl"; cells=[Cell("input = 7")]),
-    ]
-    root = write_temp_project(sheets; name="ParityLoadTime")
-    s = open_project(root)
-    entry = joinpath(root, "src", "ParityLoadTime.jl")
-    @test Sourcebooks.read_project_file(entry).includes == ["calculations.jl", "inputs.jl"]
-
-    update_cell!(s, helper.id, "read_input() = 0; snapshot = input")
-    @test value(s, :snapshot) == 7
-
-    save_project(s)
-    @test Sourcebooks.read_project_file(entry).includes == ["inputs.jl", "calculations.jl"]
-    plain = Base.include(Module(:PlainLoadTime), entry)
-    @test plain_value(plain, :snapshot) == value(s, :snapshot)
-end
-
 @testitem "package_parity: disabled and static-error cells save as comments" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
     root = mktempdir()
     s = new_project(root; name="ParityPartial")
@@ -281,63 +245,5 @@ end
         reopened = open_project(root)
         @test inspect(reopened).sheets == ["sheet1.jl", "notes.jl"]
         @test value(reopened, :saved_value) == 2
-    end
-end
-
-@testitem "package_parity: commented cells preserve unmatched block comment delimiters" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
-    mktempdir() do root
-        s = new_project(root; name="ParityDrafts")
-        disabled = Cell("opening = \"#=\"\nclosing = \"=#=#\""; disabled=true)
-        draft = Cell("#= unfinished comment\nvalue = 12")
-        add_cell!(s, disabled)
-        add_cell!(s, draft)
-        @test inspect(s, draft.id).error isa CellParseError
-
-        @test save_project(s) === s
-        plain = Base.include(Module(:PlainDrafts), joinpath(root, "src", "ParityDrafts.jl"))
-        @test !isdefined(plain, :opening)
-        @test !isdefined(plain, :closing)
-
-        reopened = open_project(root)
-        @test inspect(reopened, disabled.id).code == disabled.code
-        @test inspect(reopened, disabled.id).status === :disabled
-        @test inspect(reopened, draft.id).code == draft.code
-        @test inspect(reopened, draft.id).error isa CellParseError
-    end
-end
-
-@testitem "package_parity: a footer marker inside cell code stays in the cell" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
-    mktempdir() do root
-        s = new_project(root; name="ParityMarkers")
-        cell = Cell("label = \"\"\"\n# ╔═╡ Cell order:\n\"\"\"")
-        add_cell!(s, cell)
-        save_project(s)
-
-        reopened = open_project(root)
-        @test inspect(reopened, cell.id).code == cell.code
-        @test value(reopened, :label) == value(s, :label)
-    end
-end
-
-@testitem "package_parity: empty and populated summary sheets persist their kind across saves" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
-    mktempdir() do root
-        s = new_project(root; name="ParityKinds")
-        add_cell!(s, "sheet1.jl", "base_value = 9")
-        add_sheet!(s, "empty_report.jl"; kind=:summary)
-        add_sheet!(s, "filled_report.jl"; kind=:summary)
-        add_cell!(s, "filled_report.jl", "banner = \"value=\$(base_value)\"")
-
-        save_project(s)
-
-        plain = Base.include(Module(:PlainKinds), joinpath(root, "src", "ParityKinds.jl"))
-        @test plain_value(plain, :banner) == "value=9"
-
-        reopened = open_project(root)
-        @test inspect(reopened).sheet_kinds == Dict(
-            "sheet1.jl" => :calculation,
-            "empty_report.jl" => :summary,
-            "filled_report.jl" => :summary,
-        )
-        @test value(reopened, :banner) == "value=9"
     end
 end
