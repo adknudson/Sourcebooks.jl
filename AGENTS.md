@@ -41,7 +41,7 @@ protocol, or the saved file format.
 | Path | Holds |
 | --- | --- |
 | `README.md` | What the project is, the design rationale, and how to run it. |
-| `.agents/PLUTO_MODEL.md` | Overview of Pluto.jl internals: reactivity, workspaces, server, frontend, and file format. Read before a parity decision. |
+| `PLUTO_MODEL.md` | Overview of Pluto.jl internals: reactivity, workspaces, server, frontend, and file format. Read before a parity decision. |
 | `Sourcebooks/src/` | Engine code. The module entry point is `Sourcebooks/src/Sourcebooks.jl`. |
 | `Sourcebooks/src/server/` | Local HTTP and WebSocket launcher, token auth, and recent projects store. |
 | `Sourcebooks/frontend/` | Buildless browser assets served by the launcher. |
