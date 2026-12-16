@@ -16,6 +16,10 @@ function emptyFieldValue(kind) {
   return kind === "bool" ? false : "";
 }
 
+function blockNumberArrowKeys(event) {
+  if (event.key === "ArrowUp" || event.key === "ArrowDown") event.preventDefault();
+}
+
 function ScalarField({
   kind,
   value,
@@ -53,6 +57,7 @@ function ScalarField({
         placeholder=${placeholder}
         aria-label=${label || undefined}
         aria-invalid=${invalid ? "true" : undefined}
+        onKeyDown=${inputType === "number" ? blockNumberArrowKeys : undefined}
         onInput=${(event) => onChange(event.currentTarget.value)}
       />
     `;
@@ -66,6 +71,7 @@ function ScalarField({
         value=${value ?? ""}
         placeholder=${placeholder}
         aria-invalid=${invalid ? "true" : undefined}
+        onKeyDown=${inputType === "number" ? blockNumberArrowKeys : undefined}
         onInput=${(event) => onChange(event.currentTarget.value)}
       />
     </label>
