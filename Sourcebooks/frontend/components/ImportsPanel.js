@@ -103,22 +103,15 @@ export function ImportsPanel({
           Shared <code>using</code> and <code>import</code> lines in the project module.
           <code>md"..."</code> is always available and needs no import line.
         </p>
-        <div class="sb-imports-header-actions">
-          ${onEditProjectToml
-            ? html`
-                <button type="button" class="secondary"
-                  disabled=${saving || packages?.writable === false}
-                  onClick=${onEditProjectToml}>Edit Project.toml</button>
-              `
-            : null}
-          ${onClose
-            ? html`
+        ${onClose
+          ? html`
+              <div class="sb-imports-header-actions">
                 <button type="button" class="secondary sb-close-btn" onClick=${onClose} aria-label="Close">
                   ✕
                 </button>
-              `
-            : null}
-        </div>
+              </div>
+            `
+          : null}
       </div>
 
       ${importError
@@ -218,6 +211,16 @@ export function ImportsPanel({
                   </div>
                 `}
       </section>
+
+      ${onEditProjectToml
+        ? html`
+            <div class="sb-imports-footer">
+              <button type="button" class="sb-subtle-action"
+                disabled=${saving || packages?.writable === false}
+                onClick=${onEditProjectToml}>Edit Project.toml</button>
+            </div>
+          `
+        : null}
 
       ${selectedPackage && request && runEnvironmentAction
         ? html`

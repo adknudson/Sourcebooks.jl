@@ -2968,6 +2968,27 @@ button.sb-explorer-target > .sb-trace-tag {
   gap: 0.35rem;
 }
 
+.sb-imports-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.65rem;
+}
+
+.sb-subtle-action {
+  padding: 0.22rem 0.45rem;
+  font-size: 0.74rem;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+}
+
+.sb-subtle-action:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--bg);
+  border-color: var(--line);
+}
+
 .sb-package-list {
   margin-top: 1rem;
   padding-top: 0.75rem;
