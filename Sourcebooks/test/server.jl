@@ -2916,3 +2916,237 @@ end
         Sourcebooks.stop_server!(state)
     end
 end
+
+@testitem "server: compat picker writes and guards custom ranges" tags=[:server, :slow] setup=[ServerSetup] begin
+    text = """
+    name = "CompatProject"
+    uuid = "11111111-1111-4111-8111-111111111111"
+
+    [deps]
+    TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
+
+    [compat]
+    TOML = "~1.0"
+    julia = "1.13"
+    """
+
+    versioned = Sourcebooks.compat_choice_text(text, "TOML", "version"; value="1.6.1")
+    @test Sourcebooks.project_compat_text(versioned, "TOML") == "=1.6.1"
+    @test occursin("julia = \"1.13\"", versioned)
+    @test !Sourcebooks.compat_is_custom("=1.6.1")
+    @test Sourcebooks.compat_is_custom("~1.0")
+
+    latest = Sourcebooks.compat_choice_text(versioned, "TOML", "latest")
+    @test Sourcebooks.project_compat_text(latest, "TOML") === nothing
+    @test occursin("julia = \"1.13\"", latest)
+
+    custom = Sourcebooks.compat_choice_text(text, "TOML", "custom"; value=">= 1.6, < 2")
+    @test Sourcebooks.project_compat_text(custom, "TOML") == ">= 1.6, < 2"
+    @test Sourcebooks.compat_is_custom(">= 1.6, < 2")
+
+    @test_throws ArgumentError Sourcebooks.compat_choice_text(text, "TOML", "latest")
+    cleared = Sourcebooks.compat_choice_text(text, "TOML", "clear")
+    @test Sourcebooks.project_compat_text(cleared, "TOML") === nothing
+    @test Sourcebooks.project_compat_text(text, "TOML") == "~1.0"
+
+    @test_throws ArgumentError Sourcebooks.compat_choice_text(text, "TOML", "custom"; value="bad")
+    @test_throws ArgumentError Sourcebooks.compat_choice_text(text, "TOML", "version"; value="not-a-version")
+    @test_throws ArgumentError Sourcebooks.project_text_with_compat(text, "TOML", "bad range")
+
+    added = Sourcebooks.project_text_with_compat(
+        "name = \"NoCompat\"\n\n[deps]\nTOML = \"fa267f1f-6049-4f14-aa54-33bafae1ed76\"\n",
+        "TOML", "=1.0.3",
+    )
+    @test Sourcebooks.project_compat_text(added, "TOML") == "=1.0.3"
+    @test occursin("[compat]", added)
+    @test Sourcebooks.project_text_with_compat(added, "TOML", nothing) ==
+        "name = \"NoCompat\"\n\n[deps]\nTOML = \"fa267f1f-6049-4f14-aa54-33bafae1ed76\"\n"
+end
+
+@testitem "server: registry version lookup with a fixture registry" tags=[:server, :slow] setup=[ServerSetup] begin
+    function write_fixture_registry(depot, registry_name, packages)
+        root = joinpath(depot, "registries", registry_name)
+        mkpath(root)
+        lines = String[
+            "name = \"$registry_name\"",
+            "uuid = \"$(uuid4())\"",
+            "repo = \"https://example.invalid/$registry_name\"",
+            "description = \"Fixture registry\"",
+            "",
+            "[packages]",
+        ]
+        paths = Dict{String,Int}()
+        for (name, uuid, entries) in packages
+            count = get(paths, name, 0) + 1
+            paths[name] = count
+            folder = count == 1 ? name : "$(name)$(count)"
+            path = string(first(name), "/", folder)
+            push!(lines, "\"$uuid\" = { name = \"$name\", path = \"$path\" }")
+            package_root = joinpath(root, path)
+            mkpath(package_root)
+            write(joinpath(package_root, "Package.toml"),
+                "name = \"$name\"\nuuid = \"$uuid\"\nrepo = \"https://example.invalid/$name\"\n")
+            version_lines = String[]
+            for (version, yanked) in entries
+                push!(version_lines, "[\"$version\"]")
+                sha = replace(string(uuid), "-" => "") * "00000000"
+                push!(version_lines, "git-tree-sha1 = \"$sha\"")
+                yanked && push!(version_lines, "yanked = true")
+            end
+            write(joinpath(package_root, "Versions.toml"), join(version_lines, "\n") * "\n")
+        end
+        write(joinpath(root, "Registry.toml"), join(lines, "\n") * "\n")
+        return root
+    end
+
+    depot = mktempdir()
+    uuid1 = string(uuid4())
+    uuid2 = string(uuid4())
+    write_fixture_registry(depot, "FixtureA",
+        [("Widget", uuid1, [("1.2.0", false), ("1.0.0", false), ("1.1.0", true)]),
+         ("Widget", uuid2, [("2.0.0", false)])])
+    write_fixture_registry(depot, "FixtureB",
+        [("Widget", uuid1, [("1.2.0", false), ("1.3.0", true)])])
+
+    entries = Sourcebooks.registry_package_versions("Widget"; depots=[depot])
+    @test length(entries) == 3
+    @test count(entry -> entry["uuid"] == uuid1, entries) == 2
+    @test any(entry -> entry["uuid"] == uuid2, entries)
+    by_key = Dict((entry["registry"], entry["uuid"]) => entry for entry in entries)
+    @test by_key[("FixtureA", uuid1)]["versions"] == ["1.2.0", "1.0.0"]
+    @test by_key[("FixtureA", uuid1)]["latest"] == "1.2.0"
+    @test by_key[("FixtureA", uuid2)]["latest"] == "2.0.0"
+    @test by_key[("FixtureB", uuid1)]["versions"] == ["1.2.0"]
+
+    @test isempty(Sourcebooks.registry_package_versions("NoSuchWidget"; depots=[depot]))
+
+    root = mktempdir()
+    write(joinpath(root, "Project.toml"), "name = \"FixtureBook\"\n\n[deps]\nWidget = \"$uuid1\"\n\n[compat]\nWidget = \"=1.0.0\"\n")
+    widget = Sourcebooks.package_versions_payload(root, "Widget"; depots=[depot])
+    @test widget["stdlib"] === false
+    @test widget["registry_installed"] === true
+    @test widget["compat"] == "=1.0.0"
+    @test widget["custom_compat"] === false
+    @test length(widget["entries"]) == 3
+
+    stdlib = Sourcebooks.package_versions_payload(root, "Dates"; depots=[depot])
+    @test stdlib["stdlib"] === true
+    @test isempty(stdlib["entries"])
+
+    empty_depot = mktempdir()
+    @test isempty(Sourcebooks.available_registries(depots=[empty_depot]))
+    missing = Sourcebooks.package_versions_payload(root, "Widget"; depots=[empty_depot])
+    @test missing["registry_installed"] === false
+    @test isempty(missing["entries"])
+end
+
+@testitem "server: failed environment jobs restore project and manifest bytes" tags=[:server, :slow] setup=[ServerSetup] begin
+    state, _ = start_test_server()
+    try
+        root = copy_server_example()
+        id, running = Sourcebooks.open_session!(state, root)
+        project_path = joinpath(root, "Project.toml")
+        manifest_path = joinpath(root, "Manifest-v$(VERSION.major).$(VERSION.minor).toml")
+        cp(joinpath(root, "Manifest.toml"), manifest_path)
+        original_project = read(project_path, String)
+        original_manifest = read(manifest_path, String)
+        corrupt = "write($(repr(project_path)), \"broken\"); " *
+            "write($(repr(manifest_path)), \"\"); exit(1)"
+        fail_cmd = `$(Base.julia_cmd()) --startup-file=no -e $corrupt`
+
+        # A version change writes Project.toml and restores both files on failure.
+        Sourcebooks.apply_package_compat(state, id, running, "TOML", "version";
+            value="1.0.3", command=fail_cmd)
+        @test timedwait(() -> Sourcebooks.package_state_payload(running)["status"] != "running", 30) == :ok
+        @test Sourcebooks.package_state_payload(running)["status"] == "error"
+        @test read(project_path, String) == original_project
+        @test read(manifest_path, String) == original_manifest
+
+        # A full Project.toml write restores both files too.
+        write(project_path, original_project)
+        write(manifest_path, original_manifest)
+        edited = replace(original_project, "julia = \"1.13\"" => "julia = \"1.13\"\nTOML = \"=1.0.3\"")
+        Sourcebooks.apply_project_toml(state, id, running, edited; command=fail_cmd)
+        @test timedwait(() -> Sourcebooks.package_state_payload(running)["status"] != "running", 30) == :ok
+        @test Sourcebooks.package_state_payload(running)["status"] == "error"
+        @test read(project_path, String) == original_project
+        @test read(manifest_path, String) == original_manifest
+
+        # Explicit package operations also snapshot and restore the environment.
+        write(project_path, original_project)
+        write(manifest_path, original_manifest)
+        Sourcebooks.start_package_job!(state, id, running; label="resolve",
+            cmd=fail_cmd, restart=true)
+        @test timedwait(() -> Sourcebooks.package_state_payload(running)["status"] != "running", 30) == :ok
+        @test read(project_path, String) == original_project
+        @test read(manifest_path, String) == original_manifest
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
+@testitem "server: version change restarts worker and keeps saved cell edits" tags=[:server, :slow] setup=[ServerSetup] begin
+    state, _ = start_test_server()
+    try
+        root = copy_server_example()
+        id, running = Sourcebooks.open_session!(state, root)
+        old_pid = Sourcebooks.call_worker_ping(running.worker)
+        cell_id = "10000000-0000-4000-8000-000000000003"
+        server_apply!(state, id, "update_cell", Dict(
+            "cell_id" => cell_id,
+            "code" => "weight = 42",
+        ))
+        @test occursin("weight = 42", read(joinpath(root, "src", "inputs.jl"), String))
+        ok_cmd = `$(Base.julia_cmd()) --startup-file=no -e 'exit(0)'`
+        Sourcebooks.apply_package_compat(state, id, running, "TOML", "version";
+            value="1.0.3", command=ok_cmd)
+        @test timedwait(() -> Sourcebooks.package_state_payload(running)["status"] == "ok", 45) == :ok
+        @test Sourcebooks.project_compat(root, "TOML") == "=1.0.3"
+        @test Sourcebooks.call_worker_ping(running.worker) != old_pid
+        @test running.payload["cells"][cell_id]["code"] == "weight = 42"
+        @test running.payload["cells"][cell_id]["status"] == "ok"
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
+@testitem "server: stale Project.toml editor buffer is refused" tags=[:server, :slow] setup=[ServerSetup] begin
+    state, _ = start_test_server()
+    ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
+    try
+        root = copy_server_example()
+        open_resp = server_post("http://127.0.0.1:$(state.port)/api/open", SERVER_TOKEN,
+            Dict("path" => root))
+        session_id = String(response_msgpack(open_resp)["session"]["id"])
+        project_path = joinpath(root, "Project.toml")
+        ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$session_id"
+        HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+            ws_receive_until(ws, msg -> msg["type"] == "session")
+            opened = ws_send_action(ws, "read_project_toml")
+            @test opened["type"] == "project_toml"
+            @test opened["writable"] === true
+            @test opened["revision"] isa String
+
+            # An external edit makes the loaded revision stale.
+            updated_disk = opened["text"] * "\n# changed on disk\n"
+            write(project_path, updated_disk)
+            stale = ws_send_action(ws, "write_project_toml", Dict(
+                "text" => replace(opened["text"], "julia = \"1.13\"" => "julia = \"1.13\""),
+                "revision" => opened["revision"],
+            ))
+            @test stale["type"] == "error"
+            @test stale["code"] == "invalid_argument"
+            @test read(project_path, String) == updated_disk
+
+            reloaded = ws_send_action(ws, "read_project_toml")
+            invalid = ws_send_action(ws, "write_project_toml", Dict(
+                "text" => reloaded["text"] * "\n[compat]\nTOML = \"bad range\"\n",
+                "revision" => reloaded["revision"],
+            ))
+            @test invalid["type"] == "error"
+            @test read(project_path, String) == updated_disk
+        end
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end

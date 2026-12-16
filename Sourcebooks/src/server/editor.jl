@@ -74,8 +74,13 @@ const EDITOR_MESSAGE_TYPES = Set((
     "complete_symbols",
     "docs",
     "list_packages",
+    "package_versions",
     "import_status",
     "apply_imports",
+    "set_package_compat",
+    "read_project_toml",
+    "write_project_toml",
+    "add_registry",
     "package_operation",
     "cancel_pkg",
     "get_pkg_state",
@@ -859,6 +864,14 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         response = Dict{String,Any}("type" => "packages")
         merge!(response, inventory)
         return with_request_id(response, request_id)
+    elseif kind == "package_versions"
+        name = required_string(data, "name")
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        payload = Base.invokelatest(package_versions_payload, running.root, name)
+        response = Dict{String,Any}("type" => "package_versions")
+        merge!(response, payload)
+        return with_request_id(response, request_id)
     elseif kind == "import_status"
         running = get_running_session(state, session_id)
         running === nothing && throw(KeyError(session_id))
@@ -866,6 +879,56 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         return with_request_id(Dict{String,Any}(
             "type" => "import_status",
             "entries" => entries,
+        ), request_id)
+    elseif kind == "set_package_compat"
+        name = required_string(data, "name")
+        action = required_string(data, "action")
+        value = something(optional_string_field(data, "value"), "")
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        job, label = apply_package_compat(state, session_id, running, name, action; value=value)
+        return with_request_id(Dict{String,Any}(
+            "type" => "pkg_started",
+            "job" => job,
+            "label" => label,
+            "status" => "running",
+        ), request_id)
+    elseif kind == "read_project_toml"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        payload = read_text_file_payload(canonical_path(running.root), "Project.toml")
+        return with_request_id(Dict{String,Any}(
+            "type" => "project_toml",
+            "text" => payload["text"],
+            "revision" => payload["revision"],
+            "mtime" => payload["mtime"],
+            "writable" => Base.invokelatest(project_writable, running.root),
+        ), request_id)
+    elseif kind == "write_project_toml"
+        text = get(data, "text", nothing)
+        text isa AbstractString || throw(ArgumentError("Missing text field \"text\"."))
+        revision = optional_string_field(data, "revision")
+        revision === nothing && throw(ArgumentError("Missing text field \"revision\"."))
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        job, label = apply_project_toml(state, session_id, running, text; revision=revision)
+        return with_request_id(Dict{String,Any}(
+            "type" => "pkg_started",
+            "job" => job,
+            "label" => label,
+            "status" => "running",
+        ), request_id)
+    elseif kind == "add_registry"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        label = "add General registry"
+        job = start_package_job!(state, session_id, running;
+            label=label, cmd=registry_add_command(), restart=false, registry_changed=true)
+        return with_request_id(Dict{String,Any}(
+            "type" => "pkg_started",
+            "job" => job,
+            "label" => label,
+            "status" => "running",
         ), request_id)
     elseif kind == "apply_imports"
         running = get_running_session(state, session_id)
