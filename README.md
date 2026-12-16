@@ -112,7 +112,7 @@ save_project(s)
 sheets and one summary sheet. It runs as a standard Julia package:
 
 ```sh
-julia --startup-file=no --project=examples/reactive_project -e 'using Pkg; Pkg.test()'
+julia --startup-file=no --project=examples/reactive_project -e 'using ReactiveProject'
 ```
 
 ## Development
