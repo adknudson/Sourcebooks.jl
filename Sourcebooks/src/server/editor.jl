@@ -82,6 +82,8 @@ const EDITOR_MESSAGE_TYPES = Set((
     "restart_project",
     "add_cell",
     "update_cell",
+    "update_visual_value",
+    "visual_edit_data",
     "run_multiple_cells",
     "delete_cell",
     "move_cell",
@@ -291,6 +293,7 @@ function catalog_state_payload(session::Session,
                 type_preview, preview = cached_catalog_preview(session, entry, cache)
             end
         end
+        edit_check = visual_edit_check(session, entry)
         push!(payload, Dict(
             "name" => string(entry.name),
             "cell" => string(entry.cell),
@@ -299,6 +302,9 @@ function catalog_state_payload(session::Session,
             "status" => string(entry.status),
             "value_type" => type_preview,
             "preview" => preview,
+            "visual_editor" => visual_editor_payload(entry.visual_editor),
+            "editable" => edit_check.editable,
+            "edit_reason" => edit_check.reason,
         ))
     end
     cache === nothing || filter!(pair -> pair.first in seen, cache.catalog)
@@ -563,10 +569,11 @@ function editor_error_message(err, request_id)
     ), request_id)
 end
 
-const SESSION_READ_ACTIONS = Set(("get_output_page", "complete", "docs"))
+const SESSION_READ_ACTIONS = Set(("get_output_page", "complete", "docs", "visual_edit_data"))
 const SESSION_WRITE_ACTIONS = Set((
     "add_cell",
     "update_cell",
+    "update_visual_value",
     "run_multiple_cells",
     "delete_cell",
     "move_cell",
@@ -643,6 +650,11 @@ function session_action!(session::Session, kind::AbstractString, data::AbstractD
             )
         end
         return Dict{String,Any}()
+    elseif kind == "update_visual_value"
+        name = Symbol(required_string(data, "name"))
+        haskey(data, "value") || throw(ArgumentError("Missing field \"value\"."))
+        cell_id = set_visual_value!(session, name, data["value"])
+        return Dict{String,Any}("cell_id" => string(cell_id))
     elseif kind == "run_multiple_cells"
         updates = get(data, "updates", nothing)
         update_multiple_cells!(session, updates)
@@ -740,6 +752,9 @@ function session_read(session::Session, kind::AbstractString, data::AbstractDict
         response = Dict{String,Any}("type" => "docs")
         merge!(response, payload)
         return response
+    elseif kind == "visual_edit_data"
+        name = required_string(data, "name")
+        return visual_edit_data(session, Symbol(name))
     elseif kind == "print_report"
         names = String[]
         raw_names = get(data, "sheets", nothing)
