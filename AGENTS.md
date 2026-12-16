@@ -42,13 +42,14 @@ protocol, or the saved file format.
 | --- | --- |
 | `README.md` | What the project is, the design rationale, and how to run it. |
 | `.agents/PLUTO_MODEL.md` | Overview of Pluto.jl internals: reactivity, workspaces, server, frontend, and file format. Read before a parity decision. |
-| `src/` | Engine code. The module entry point is `src/Sourcebooks.jl`. |
-| `src/server/` | Local HTTP and WebSocket launcher, token auth, and recent projects store. |
-| `frontend/` | Buildless browser assets served by the launcher. |
-| `test/` | Test items, run through `test/runtests.jl` with TestItemRunner. |
+| `Sourcebooks/src/` | Engine code. The module entry point is `Sourcebooks/src/Sourcebooks.jl`. |
+| `Sourcebooks/src/server/` | Local HTTP and WebSocket launcher, token auth, and recent projects store. |
+| `Sourcebooks/frontend/` | Buildless browser assets served by the launcher. |
+| `Sourcebooks/test/` | Test items, run through `Sourcebooks/test/runtests.jl` with TestItemRunner. |
 | `examples/reactive_project/` | Reference multi-sheet Sourcebooks package (`ReactiveProject`) with its own `test/runtests.jl`. |
 | `benchmark/` | Reactivity benchmark and recorded baseline. |
-| `Project.toml` | Package metadata and dependencies. |
+| `Sourcebooks/Project.toml` | Package metadata and dependencies. |
+| `SourcebooksVisualEditorInterface/` | Visual editor contract, descriptor types, and trait function. |
 
 ## Current state
 
@@ -89,7 +90,7 @@ Cell status is `:ok`, `:error`, `:blocked`, or `:disabled`.
 Run the package tests from the repository root:
 
 ```sh
-julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
 ```
 
 `SOURCEBOOKS_TEST_TAGS` selects test items by tag and is empty by default,
@@ -101,9 +102,9 @@ one tag. `server` items are the only `slow` ones. Use one area while you work on
 a feature:
 
 ```sh
-SOURCEBOOKS_TEST_TAGS=format julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
-SOURCEBOOKS_TEST_TAGS=catalog,statistics julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
-SOURCEBOOKS_TEST_TAGS=slow julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+SOURCEBOOKS_TEST_TAGS=format julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
+SOURCEBOOKS_TEST_TAGS=catalog,statistics julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
+SOURCEBOOKS_TEST_TAGS=slow julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
 ```
 
 The Julia VS Code extension discovers every test item and can run one item, a
@@ -119,7 +120,7 @@ julia --startup-file=no --project=examples/reactive_project -e 'using Pkg; Pkg.t
 Run the reactivity benchmark:
 
 ```sh
-julia --project=. benchmark/reactivity.jl
+julia --project=Sourcebooks benchmark/reactivity.jl
 ```
 
 ## Workflow

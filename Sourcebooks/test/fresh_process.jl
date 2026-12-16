@@ -1,10 +1,10 @@
 # Test items for the fresh_process area. Run only this area with
-#   SOURCEBOOKS_TEST_TAGS=fresh_process julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+#   SOURCEBOOKS_TEST_TAGS=fresh_process julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
 
 @testsnippet FreshProcessSetup begin
     using Sourcebooks
 
-    const FRESH_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+    const FRESH_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "..", "examples", "reactive_project")
 
     function fresh_example_copy()
         root = mktempdir()

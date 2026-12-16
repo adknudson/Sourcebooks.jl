@@ -1,12 +1,12 @@
 # Test items for the statistics area. Run only this area with
-#   SOURCEBOOKS_TEST_TAGS=statistics julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+#   SOURCEBOOKS_TEST_TAGS=statistics julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
 
 @testsnippet StatisticsSetup begin
     using UUIDs
     using TOML
     using Sourcebooks
 
-    const STATISTICS_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+    const STATISTICS_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "..", "examples", "reactive_project")
 
     """
         statistics_cell(s, code)

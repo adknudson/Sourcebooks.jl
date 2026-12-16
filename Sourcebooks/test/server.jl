@@ -1,5 +1,5 @@
 # Test items for the server area. Run only this area with
-#   SOURCEBOOKS_TEST_TAGS=server julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+#   SOURCEBOOKS_TEST_TAGS=server julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
 
 @testsnippet ServerSetup begin
     using Base64
@@ -12,7 +12,7 @@
     import Markdown
     import MsgPack
 
-    const SERVER_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+    const SERVER_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "..", "examples", "reactive_project")
     const SERVER_FRONTEND_ROOT = joinpath(@__DIR__, "..", "frontend")
     const SERVER_TOKEN = "test-token-123"
 

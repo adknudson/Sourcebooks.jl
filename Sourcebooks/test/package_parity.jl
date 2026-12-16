@@ -1,12 +1,12 @@
 # Test items for the package_parity area. Run only this area with
-#   SOURCEBOOKS_TEST_TAGS=package_parity julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+#   SOURCEBOOKS_TEST_TAGS=package_parity julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
 
 @testsnippet PackageParitySetup begin
     using UUIDs
     using TOML
     using Sourcebooks
 
-    const PARITY_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+    const PARITY_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "..", "examples", "reactive_project")
 
     const PARITY_HELPER_ID = UUID("20000000-0000-4000-8000-000000000001")
     const PARITY_LEFT_SUM_ID = UUID("20000000-0000-4000-8000-000000000002")

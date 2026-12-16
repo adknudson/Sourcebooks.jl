@@ -1,22 +1,11 @@
 """
-    has_visual_editor(T)
-
-Return `true` when a UI package or a domain plugin supplies a visual editor for
-values of type `T`. The default is `false`, so the core package carries no UI
-dependency. A plugin opts in by adding a more specific method:
-
-    Sourcebooks.has_visual_editor(::Type{MyType}) = true
-"""
-has_visual_editor(::Type) = false
-
-"""
     CatalogEntry
 
 One entry in the session's symbol catalog. `name` is the global symbol, and
 `cell` is the UUID of the cell that defines it. `sheet`, `layer`, and `status`
 describe that cell. `value_type` is the runtime type of the bound value, or
-`nothing` if the cell failed or is blocked. `has_visual_editor` reports whether
-a plugin supplies an editor for that type.
+`nothing` if the cell failed or is blocked. `visual_editor` is the descriptor
+for the value type, or `nothing` when the type has no editor.
 """
 struct CatalogEntry
     name::Symbol
@@ -25,7 +14,7 @@ struct CatalogEntry
     layer::Symbol
     value_type::Union{Nothing,Type}
     status::Symbol
-    has_visual_editor::Bool
+    visual_editor::Union{Nothing,VisualEditor,VisualEditorKind}
 end
 
 function catalog_has_import(s::Session, cell::Cell, name::Symbol)
@@ -59,7 +48,8 @@ function catalog_entry(s::Session, cell::Cell, name::Symbol, status::Symbol)
         end
         value_type = typeof(bound)
     end
-    editor = value_type !== nothing && has_visual_editor(value_type)
+    editor = value_type === nothing ? nothing :
+             Base.invokelatest(visual_editor, value_type)
     return CatalogEntry(name, cell.id, cell.sheet, cell.layer, value_type, status, editor)
 end
 
@@ -70,8 +60,8 @@ List bindings in sheet tab order, then cell display order, then symbol name.
 Include names from failed or blocked cells so callers can see their status.
 Skip disabled cells and names that a successful cell did not bind.
 
-This function calls `has_visual_editor` for each available value type. It does
-not rerun workbook cells.
+This function calls `visual_editor` for each available value type. It does not
+rerun workbook cells.
 """
 function catalog(s::Session)
     # A workspace binding or plugin method can be newer than the caller's world age.

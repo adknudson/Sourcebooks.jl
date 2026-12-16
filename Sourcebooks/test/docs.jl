@@ -1,5 +1,5 @@
 # Test items for the docs area. Run only this area with
-#   SOURCEBOOKS_TEST_TAGS=docs julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+#   SOURCEBOOKS_TEST_TAGS=docs julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
 
 @testsnippet DocsSetup begin
     using Sourcebooks
