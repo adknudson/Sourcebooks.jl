@@ -10,6 +10,7 @@ const TEST_TAGS = String[
 
 const TEST_FILES = [
     "catalog.jl",
+    "diagnostics.jl",
     "format.jl",
     "logs.jl",
     "package_parity.jl",

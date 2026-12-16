@@ -1302,6 +1302,27 @@ button.sb-explorer-target > .sb-trace-tag {
   background: var(--sb-dirty-gutter);
 }
 
+.sb-cm-host .cm-lineNumbers .cm-gutterElement {
+  position: relative;
+  padding-left: 12px;
+}
+
+.sb-cm-host .cm-lineNumbers .cm-gutterElement.sb-has-diagnostic::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  background: var(--sb-err);
+}
+
+.sb-cm-host .cm-lineNumbers .cm-gutterElement.sb-diagnostic-warning::before {
+  background: var(--sb-warn);
+}
+
 .sb-cm-host .cm-selectionBackground,
 .sb-cm-host .cm-content ::selection {
   background: var(--cm-selection-background) !important;

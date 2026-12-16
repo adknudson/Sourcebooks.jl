@@ -72,6 +72,7 @@ const EDITOR_MESSAGE_TYPES = Set((
     "get_output_page",
     "complete",
     "complete_symbols",
+    "diagnostics",
     "docs",
     "list_packages",
     "package_versions",
@@ -856,6 +857,13 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
             "type" => "symbols",
             "latex" => REPL.REPLCompletions.latex_symbols,
             "emoji" => REPL.REPLCompletions.emoji_symbols,
+        ), request_id)
+    elseif kind == "diagnostics"
+        code = optional_string_field(data, "code")
+        code === nothing && throw(ArgumentError("Missing text field \"code\"."))
+        return with_request_id(Dict{String,Any}(
+            "type" => "diagnostics",
+            "diagnostics" => syntax_diagnostics(code),
         ), request_id)
     elseif kind == "list_packages"
         running = get_running_session(state, session_id)

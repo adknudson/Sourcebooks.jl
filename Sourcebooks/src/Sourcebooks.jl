@@ -13,6 +13,7 @@ using SourcebooksVisualEditorInterface
 import Base64
 import HTTP
 import JSON
+import JuliaSyntax
 import Logging
 import Malt
 import Markdown
@@ -27,6 +28,7 @@ const SOURCEBOOKS_VERSION = pkgversion(@__MODULE__)
 
 include("cells.jl")
 include("format.jl")
+include("diagnostics.jl")
 include("topology.jl")
 include("logs.jl")
 include("session.jl")
@@ -58,6 +60,7 @@ export CatalogEntry, catalog, has_visual_editor
         Cell("table = (left = [1, 2], right = [3, 4])"; sheet="report.jl", layer=:summary),
     ]
     analyze(cells; sheet_order=["sheet1.jl", "report.jl"])
+    syntax_diagnostics("x = (1 + 2")
     pack_msgpack(Dict(
         "type" => "session",
         "session" => Dict(
