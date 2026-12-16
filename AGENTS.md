@@ -46,7 +46,7 @@ protocol, or the saved file format.
 | `Sourcebooks/src/server/` | Local HTTP and WebSocket launcher, token auth, and recent projects store. |
 | `Sourcebooks/frontend/` | Buildless browser assets served by the launcher. |
 | `Sourcebooks/test/` | Test items, run through `Sourcebooks/test/runtests.jl` with TestItemRunner. |
-| `examples/reactive_project/` | Reference multi-sheet Sourcebooks package (`ReactiveProject`) with its own `test/runtests.jl`. |
+| `examples/reactive_project/` | Reference multi-sheet Sourcebooks package (`ReactiveProject`). |
 | `benchmark/` | Reactivity benchmark and recorded baseline. |
 | `Sourcebooks/Project.toml` | Package metadata and dependencies. |
 | `SourcebooksVisualEditorInterface/` | Visual editor contract, descriptor types, and trait function. |
@@ -111,10 +111,10 @@ The Julia VS Code extension discovers every test item and can run one item, a
 file, or a tag. If TestItemApp is installed (`pkg> app add TestItemApp`), run the
 same items in parallel with `juliati --filter ':format in tags'`.
 
-Run the example package tests in plain Julia:
+Load the example package in plain Julia:
 
 ```sh
-julia --startup-file=no --project=examples/reactive_project -e 'using Pkg; Pkg.test()'
+julia --startup-file=no --project=examples/reactive_project -e 'using ReactiveProject'
 ```
 
 Run the reactivity benchmark:

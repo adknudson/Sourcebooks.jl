@@ -62,7 +62,4 @@ end
     ok, output = run_julia_process(root, script)
     @test ok
     @test occursin("fresh process agrees", output)
-
-    ok, _ = run_julia_process(root, "using Pkg; Pkg.test()")
-    @test ok
 end

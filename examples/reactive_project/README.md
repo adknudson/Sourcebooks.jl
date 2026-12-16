@@ -16,10 +16,10 @@ The tabs work as follows:
 `summary.jl` first in the tab order. Sourcebooks rewrites the include lines and
 the `# ╔═╡ Sheet order:` footer when it saves a session.
 
-## Run the tests
+## Run the package
 
 ```sh
-julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+julia --startup-file=no --project=. -e 'using ReactiveProject'
 ```
 
-The tests load the package as plain Julia and check the values on all three sheets.
+The package loads in plain Julia with the values from all three sheets.
