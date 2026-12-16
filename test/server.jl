@@ -2588,6 +2588,81 @@ end
     end
 end
 
+@testitem "server: worker snapshots cache catalog previews by binding" tags=[:server, :slow] setup=[ServerSetup] begin
+    state, _ = start_test_server()
+    try
+        root = mktempdir()
+        new_project(root; name="CatalogCache", imports=String[])
+        id, running = Sourcebooks.open_session!(state, root)
+        url = "http://127.0.0.1:$(state.port)/api/sessions/$id"
+        _, fixture = server_apply!(state, id, "add_cell", Dict(
+            "sheet" => "sheet1.jl",
+            "code" => """
+                begin
+                    mutable struct CatalogCount
+                        renders::Int
+                    end
+                    function Base.show(io::IO, value::CatalogCount)
+                        value.renders += 1
+                        print(io, "renders ", value.renders)
+                    end
+                    counted = CatalogCount(0)
+                end;
+                """,
+        ))
+        initial = response_msgpack(server_get(url))
+        preview = entry -> only(filter(item -> item["name"] == "counted", entry["catalog"]))["preview"]
+        @test preview(initial) == "renders 1"
+        @test preview(response_msgpack(server_get(url))) == "renders 1"
+        @test preview(Sourcebooks.call_worker_snapshot(running.worker)) == "renders 1"
+
+        edited, _ = server_apply!(state, id, "update_cell", Dict(
+            "cell_id" => fixture["cell_id"],
+            "code" => "counted = \"changed\"",
+        ))
+        @test preview(edited.session) == "changed"
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
+@testitem "server: payload caches stay bounded and clear" tags=[:server, :slow] setup=[ServerSetup] begin
+    root = mktempdir()
+    s = new_project(root; name="CacheProject", imports=String[])
+    first_id = UUID("71000000-0000-4000-8000-000000000001")
+    second_id = UUID("71000000-0000-4000-8000-000000000002")
+    third_id = UUID("71000000-0000-4000-8000-000000000003")
+    add_cell!(s, "sheet1.jl", "cache_a = 1"; id=first_id)
+    add_cell!(s, "sheet1.jl", "cache_b = 2"; id=second_id)
+    add_cell!(s, "sheet1.jl", "cache_c = 3"; id=third_id)
+
+    cache = Sourcebooks.PayloadCache(max_entries=2)
+    payload = Sourcebooks.session_state_payload(uuid4(), s; cache=cache)
+    @test payload["cells"][string(first_id)]["output"]["body"] == "1"
+    @test length(cache.rendered) <= 2
+    @test length(cache.catalog) <= 2
+    @test !isempty(cache.rendered)
+    @test !isempty(cache.catalog)
+
+    empty!(cache)
+    @test isempty(cache.rendered)
+    @test isempty(cache.catalog)
+
+    update_cell!(s, first_id, "cache_a = 4")
+    updated = Sourcebooks.session_state_payload(uuid4(), s; cache=cache)
+    @test updated["cells"][string(first_id)]["output"]["body"] == "4"
+    @test only(filter(entry -> entry["name"] == "cache_a", updated["catalog"]))["preview"] == "4"
+    @test length(cache.rendered) <= 2
+    @test length(cache.catalog) <= 2
+
+    delete_cell!(s, second_id)
+    refreshed = Sourcebooks.session_state_payload(uuid4(), s; cache=cache)
+    @test !haskey(refreshed["cells"], string(second_id))
+    @test !haskey(cache.rendered, second_id)
+    @test all(entry -> entry["name"] != "cache_b", refreshed["catalog"])
+    @test !haskey(cache.catalog, :cache_b)
+end
+
 @testitem "server: import package names parse every form" tags=[:server, :slow] setup=[ServerSetup] begin
     parse = Sourcebooks.import_package_names
     @test parse(["using TOML"]) == ["TOML"]

@@ -1,13 +1,13 @@
 """
     WorkerSession
 
-The live engine session and its ID. `rendered_outputs` caches each cell's last
-rendered output by run counter, and `lock` serializes engine calls.
+The live engine session and its ID. `payload_cache` caches rendered outputs and
+catalog previews between snapshots, and `lock` serializes engine calls.
 """
 struct WorkerSession
     session::Session
     id::UUID
-    rendered_outputs::Dict{UUID,Tuple{Int,Any}}
+    payload_cache::PayloadCache
     lock::ReentrantLock
 end
 
@@ -59,7 +59,7 @@ function worker_open(id::AbstractString, root::AbstractString)
     try
         worker_set_project(root)
         session = open_project(root)
-        WORKER_STATE[] = WorkerSession(session, UUID(id), Dict{UUID,Tuple{Int,Any}}(), ReentrantLock())
+        WORKER_STATE[] = WorkerSession(session, UUID(id), PayloadCache(), ReentrantLock())
         return Dict("ok" => true, "snapshot" => worker_snapshot())
     catch err
         err isa InterruptException && rethrow()
@@ -78,7 +78,7 @@ function worker_snapshot()
     running = WORKER_STATE[]
     running === nothing && throw(ArgumentError("No project is open in this worker."))
     return lock(running.lock) do
-        session_state_payload(running.id, running.session; rendered_outputs=running.rendered_outputs)
+        session_state_payload(running.id, running.session; cache=running.payload_cache)
     end
 end
 
@@ -139,6 +139,7 @@ function worker_apply(kind::AbstractString, data::AbstractDict)
             result === nothing && rethrow()
             return result
         end
+        kind == "restart_project" && empty!(running.payload_cache)
         save_error = nothing
         if kind != "restart_project"
             try

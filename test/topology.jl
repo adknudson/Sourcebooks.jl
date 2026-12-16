@@ -15,6 +15,26 @@
 
 end
 
+@testitem "topology: previous analysis reuses unchanged cell nodes" tags=[:topology, :fast] setup=[TopologySetup] begin
+    first_cell = Cell("cache_first = 1";
+        id=UUID("70000000-0000-4000-8000-000000000001"), sheet="main.jl")
+    second_cell = Cell("cache_second = cache_first + 1";
+        id=UUID("70000000-0000-4000-8000-000000000002"), sheet="main.jl")
+    before = analyze([first_cell, second_cell])
+    before_node = before.topology.nodes[second_cell]
+
+    changed_first = Cell("cache_first = 2"; id=first_cell.id, sheet="main.jl")
+    after = analyze([changed_first, second_cell]; previous=before)
+    @test after.topology.nodes[changed_first] !== before.topology.nodes[first_cell]
+    @test after.topology.nodes[second_cell] === before_node
+    @test after.analysis_cache[second_cell.id].node === before_node
+
+    disabled_second = Cell(second_cell.code; id=second_cell.id, sheet="main.jl", disabled=true)
+    third = analyze([changed_first, disabled_second]; previous=after)
+    @test !haskey(third.analysis_cache, second_cell.id)
+    @test haskey(third.analysis_cache, first_cell.id)
+end
+
 @testitem "topology: example project analyzes clean" tags=[:topology, :fast] setup=[TopologySetup] begin
     source = Sourcebooks.read_project_files(EXAMPLE_ROOT)
     topo = analyze(source)
