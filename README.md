@@ -225,7 +225,7 @@ one expression per cell keeps a change from rerunning a long block of code.
 ### Values with editors, not cells with formulas
 
 Every input is a named, typed value. The editor for a value comes from its type.
-Scalars, vectors, and dicts get built-in forms, and table editing follows. A
+Vectors and dictionaries get built-in forms, and table editing follows. A
 domain package can opt in with one trait method and a descriptor. Until then,
 the value is written in code like any other Julia binding.
 

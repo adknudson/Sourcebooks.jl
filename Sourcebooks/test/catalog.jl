@@ -83,10 +83,10 @@ end
     ]
     @test all(entry -> entry.status === :ok, entries)
     index = catalog_by_name(s)
-    @test index[:headline].visual_editor == ScalarEditor()
+    @test index[:headline].visual_editor === nothing
     @test index[:left].visual_editor == VectorEditor()
     @test index[:right].visual_editor == VectorEditor()
-    @test index[:weight].visual_editor == ScalarEditor()
+    @test index[:weight].visual_editor === nothing
     @test index[:summary_table].visual_editor === nothing
     @test index[:weighted_sum].visual_editor === nothing
     @test inspect(s).stats.cells_evaluated == 9

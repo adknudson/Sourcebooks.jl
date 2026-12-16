@@ -1,11 +1,9 @@
 import { h } from "preact";
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import htm from "htm";
-import { positionPopover } from "../common/Popover.js";
 import {
   moveListItem,
   parseDictRows,
-  parseScalar,
   parseVectorRows,
   scalarText,
 } from "../common/ValueEdit.js";
@@ -75,8 +73,7 @@ function ScalarField({
 }
 
 /**
- * Edit one eligible bound value in place. Scalars use a popover and
- * vectors or dictionaries use a modal.
+ * Edit one eligible vector or dictionary value in a modal.
  *
  * @param {{
  *   target: { name: string, kind: string, anchor: Element | null },
@@ -86,13 +83,9 @@ function ScalarField({
  * }} props
  */
 export function VisualValueEditor({ target, request, sendAction, onClose }) {
-  const modal = target.kind !== "scalar";
-  const formRef = useRef(/** @type {HTMLFormElement | null} */ (null));
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [data, setData] = useState(/** @type {any} */ (null));
-  const [scalarValue, setScalarValue] = useState(/** @type {any} */ (""));
-  const [scalarError, setScalarError] = useState("");
   const [items, setItems] = useState(/** @type {{ id: number, value: any }[]} */ ([]));
   const [dictRows, setDictRows] = useState(
     /** @type {{ id: number, key: any, value: any }[]} */ ([]),
@@ -107,17 +100,16 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
     setLoading(true);
     setLoadError("");
     setSaveError("");
-    setScalarError("");
     setData(null);
     setItems([]);
     setDictRows([]);
+    setDragIndex(null);
+    setDragOverIndex(null);
     request("visual_edit_data", { name: target.name })
       .then((payload) => {
         if (cancelled) return;
         setData(payload);
-        if (payload.editor_kind === "scalar") {
-          setScalarValue(scalarText(payload.scalar_kind, payload.value));
-        } else if (payload.editor_kind === "vector") {
+        if (payload.editor_kind === "vector") {
           setItems((payload.items ?? []).map((value) => ({
             id: nextRowId++,
             value: scalarText(payload.element_kind, value),
@@ -141,28 +133,6 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
     };
   }, [target.name, request]);
 
-  useLayoutEffect(() => {
-    if (modal) return;
-    const form = formRef.current;
-    if (!form) return;
-    const anchor = target.anchor;
-    if (!anchor) {
-      form.style.position = "fixed";
-      form.style.left = "50%";
-      form.style.top = "20vh";
-      form.style.visibility = "visible";
-      return;
-    }
-    const update = () => positionPopover(anchor, form, "start");
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    return () => {
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-    };
-  }, [modal, target, loading, data]);
-
   useEffect(() => {
     const onKeyDown = (event) => {
       if (event.key === "Escape" && !saving) {
@@ -173,19 +143,6 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [onClose, saving]);
-
-  useEffect(() => {
-    if (modal) return;
-    const onPointerDown = (event) => {
-      const form = formRef.current;
-      const anchor = target.anchor;
-      if (!form || !anchor) return;
-      if (form.contains(event.target) || anchor.contains(event.target)) return;
-      if (!saving) onClose();
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    return () => document.removeEventListener("mousedown", onPointerDown);
-  }, [modal, target, saving, onClose]);
 
   const vectorCheck = data?.editor_kind === "vector"
     ? parseVectorRows(data.element_kind, items.map((item) => item.value))
@@ -235,15 +192,7 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
     event.preventDefault();
     if (!data || saving) return;
     let payloadValue;
-    if (data.editor_kind === "scalar") {
-      const parsed = parseScalar(data.scalar_kind, scalarValue);
-      if (!parsed.ok) {
-        setScalarError(parsed.error || "Enter a valid value.");
-        return;
-      }
-      setScalarError("");
-      payloadValue = parsed.value;
-    } else if (data.editor_kind === "vector") {
+    if (data.editor_kind === "vector") {
       if (!vectorCheck?.ok) return;
       payloadValue = vectorCheck.value;
     } else if (data.editor_kind === "dict") {
@@ -264,20 +213,6 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
       setSaving(false);
     }
   };
-
-  const scalarFields = data?.editor_kind === "scalar" ? html`
-    <${ScalarField}
-      kind=${data.scalar_kind}
-      value=${scalarValue}
-      label=${data.name}
-      invalid=${Boolean(scalarError)}
-      onChange=${(value) => {
-        setScalarValue(value);
-        if (scalarError) setScalarError("");
-      }}
-    />
-    ${scalarError ? html`<p class="sb-value-error" role="alert">${scalarError}</p>` : null}
-  ` : null;
 
   const vectorFields = data?.editor_kind === "vector" ? html`
     <div class="sb-value-type-line">Element type: ${data.element_type}</div>
@@ -388,22 +323,22 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
       }])}>Add row</button>
   ` : null;
 
+  const unsupported = data?.editable &&
+    data.editor_kind !== "vector" && data.editor_kind !== "dict";
+
   const form = html`
     <form
-      ref=${formRef}
-      class=${modal ? "sb-value-dialog" : "sb-value-popover"}
-      role=${modal ? "dialog" : undefined}
-      aria-modal=${modal ? "true" : undefined}
+      class="sb-value-dialog"
+      role="dialog"
+      aria-modal="true"
       aria-label=${`Edit ${target.name}`}
       onSubmit=${handleSubmit}
       onKeyDown=${(event) => {
-        if (!modal && event.key === "Enter") return;
-        if (modal && event.key === "Enter" && data?.editor_kind !== "scalar" &&
-            event.target instanceof HTMLInputElement) {
+        if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
           event.preventDefault();
         }
       }}
-      onClick=${modal ? (event) => event.stopPropagation() : undefined}
+      onClick=${(event) => event.stopPropagation()}
     >
       <header class="sb-value-header">
         <div>
@@ -428,27 +363,29 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
             ? html`<p class="sb-value-error" role="alert">
                 ${data?.reason || "This value is not editable."}
               </p>`
-            : html`
-                <div class="sb-value-body">
-                  ${scalarFields}
-                  ${vectorFields}
-                  ${dictFields}
-                  ${saveError
-                    ? html`<p class="sb-value-error" role="alert">${saveError}</p>`
-                    : null}
-                </div>
-                <footer class="sb-value-footer">
-                  <button type="button" class="secondary" disabled=${saving}
-                    onClick=${onClose}>Cancel</button>
-                  <button type="submit" disabled=${saving}>
-                    ${saving ? "Saving…" : "Save"}
-                  </button>
-                </footer>
-              `}
+            : unsupported
+              ? html`<p class="sb-value-error" role="alert">
+                  This visual editor is not available.
+                </p>`
+              : html`
+                  <div class="sb-value-body">
+                    ${vectorFields}
+                    ${dictFields}
+                    ${saveError
+                      ? html`<p class="sb-value-error" role="alert">${saveError}</p>`
+                      : null}
+                  </div>
+                  <footer class="sb-value-footer">
+                    <button type="button" class="secondary" disabled=${saving}
+                      onClick=${onClose}>Cancel</button>
+                    <button type="submit" disabled=${saving}>
+                      ${saving ? "Saving…" : "Save"}
+                    </button>
+                  </footer>
+                `}
     </form>
   `;
 
-  if (!modal) return form;
   return html`
     <div class="sb-pkg-overlay" onClick=${() => {
       if (!saving) onClose();

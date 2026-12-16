@@ -2530,23 +2530,6 @@ button.sb-explorer-target > .sb-trace-tag {
   }
 }
 
-.sb-value-popover {
-  position: fixed;
-  top: 0;
-  left: 0;
-  z-index: 45;
-  width: min(22rem, 90vw);
-  visibility: hidden;
-  display: flex;
-  flex-direction: column;
-  gap: 0.55rem;
-  padding: 0.75rem;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  box-shadow: var(--shadow);
-}
-
 .sb-value-dialog {
   display: flex;
   flex-direction: column;
@@ -2566,10 +2549,6 @@ button.sb-explorer-target > .sb-trace-tag {
   gap: 0.5rem;
   padding: 0.55rem 0.75rem;
   border-bottom: 1px solid var(--line);
-}
-
-.sb-value-popover .sb-value-header {
-  padding: 0 0 0.5rem;
 }
 
 .sb-value-header h2 {
@@ -2598,20 +2577,12 @@ button.sb-explorer-target > .sb-trace-tag {
   overflow-y: auto;
 }
 
-.sb-value-popover .sb-value-body {
-  padding: 0;
-}
-
 .sb-value-footer {
   display: flex;
   justify-content: flex-end;
   gap: 0.4rem;
   padding: 0.55rem 0.75rem;
   border-top: 1px solid var(--line);
-}
-
-.sb-value-popover .sb-value-footer {
-  padding: 0.5rem 0 0;
 }
 
 .sb-value-field {
@@ -2868,10 +2839,6 @@ button.sb-explorer-target > .sb-trace-tag {
   margin: 0.15rem 0 0;
   color: var(--error);
   font-size: 0.78rem;
-}
-
-.sb-value-popover .sb-value-error {
-  width: auto;
 }
 
 .sb-pkg-overlay {

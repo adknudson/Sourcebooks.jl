@@ -1,14 +1,7 @@
 const MAX_VISUAL_EDIT_ITEMS = 10_000
 
-# Built-in editor descriptors cover the literal forms the server writer knows
-# how to reproduce.
-SourcebooksVisualEditorInterface.visual_editor(::Type{Bool}) = ScalarEditor()
-SourcebooksVisualEditorInterface.visual_editor(::Type{T}) where {T<:Number} = ScalarEditor()
-SourcebooksVisualEditorInterface.visual_editor(::Type{String}) = ScalarEditor()
-SourcebooksVisualEditorInterface.visual_editor(::Type{Symbol}) = ScalarEditor()
-SourcebooksVisualEditorInterface.visual_editor(::Type{Char}) = ScalarEditor()
-SourcebooksVisualEditorInterface.visual_editor(::Type{Nothing}) = ScalarEditor()
-SourcebooksVisualEditorInterface.visual_editor(::Type{Missing}) = ScalarEditor()
+# Built-in editor descriptors cover the container assignments the server writer
+# knows how to reproduce.
 SourcebooksVisualEditorInterface.visual_editor(::Type{<:Vector}) = VectorEditor()
 SourcebooksVisualEditorInterface.visual_editor(::Type{<:Dict}) = DictEditor()
 
@@ -342,11 +335,7 @@ function visual_edit_check(s::Session, entry::CatalogEntry)
     value_type = entry.value_type
     kind = visual_editor_kind(entry.visual_editor)
     if kind isa ScalarEditor
-        visual_scalar_kind(value_type) === nothing &&
-            return visual_edit_unavailable(
-                "Values of type $(string(value_type)) cannot be edited visually yet.")
-        scalar_literal_matches(rhs, value_type) ||
-            return visual_edit_unavailable("The right side is not a supported literal.")
+        return visual_edit_unavailable("Scalar editing is not supported.")
     elseif kind isa VectorEditor
         value_type <: Vector ||
             return visual_edit_unavailable("The vector editor requires a Vector value.")
@@ -586,11 +575,7 @@ function visual_edit_data(s::Session, name::Symbol)
 
     value = visual_current_value(s, name)
     kind = visual_editor_kind(entry.visual_editor)
-    if kind isa ScalarEditor
-        payload["editor_kind"] = "scalar"
-        payload["scalar_kind"] = string(visual_scalar_kind(entry.value_type))
-        payload["value"] = visual_wire_value(value, entry.value_type)
-    elseif kind isa VectorEditor
+    if kind isa VectorEditor
         element_type = eltype(entry.value_type)
         payload["editor_kind"] = "vector"
         payload["element_kind"] = string(visual_scalar_kind(element_type))

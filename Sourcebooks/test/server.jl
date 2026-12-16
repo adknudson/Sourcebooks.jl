@@ -127,32 +127,34 @@ end
         snap_url = "http://127.0.0.1:$(state.port)/api/sessions/$id"
         initial = response_msgpack(server_get(snap_url))
         entries = Dict(entry["name"] => entry for entry in initial["catalog"])
-        @test entries["weight"]["visual_editor"] == Dict(
-            "kind" => "scalar", "options" => Dict{String,Any}())
-        @test entries["weight"]["editable"] === true
+        @test entries["weight"]["visual_editor"] === nothing
+        @test entries["weight"]["editable"] === false
+        @test entries["right"]["visual_editor"]["kind"] == "vector"
+        @test entries["right"]["editable"] === true
         @test entries["left"]["visual_editor"]["kind"] == "vector"
+        @test entries["left"]["editable"] === false
         @test entries["total"]["editable"] === false
         @test entries["total"]["edit_reason"] isa String
 
-        data = Sourcebooks.worker_read(running, "visual_edit_data", Dict("name" => "weight"))
-        @test data["editor_kind"] == "scalar"
-        @test data["value"] == 1
+        data = Sourcebooks.worker_read(running, "visual_edit_data", Dict("name" => "right"))
+        @test data["editor_kind"] == "vector"
+        @test data["items"] == [5, 7]
 
         frame, _ = server_apply!(state, id, "update_visual_value",
-            Dict("name" => "weight", "value" => 4))
-        weight_id = "10000000-0000-4000-8000-000000000003"
+            Dict("name" => "right", "value" => [5, 8]))
+        right_id = "10000000-0000-4000-8000-000000000002"
         total_id = "20000000-0000-4000-8000-000000000004"
-        @test frame.session["cells"][weight_id]["code"] == "weight = 4"
-        @test frame.session["cells"][weight_id]["output"]["body"] == "4"
-        @test frame.session["cells"][total_id]["output"]["body"] == "32"
+        @test frame.session["cells"][right_id]["code"] == "right = [5, 8]"
+        @test frame.session["cells"][right_id]["output"]["body"] == "[5, 8]"
+        @test frame.session["cells"][total_id]["output"]["body"] == "18"
         saved = read(joinpath(root, "src", "inputs.jl"), String)
-        @test occursin("weight = 4", saved)
+        @test occursin("right = [5, 8]", saved)
         fresh = Sourcebooks.call_worker_snapshot(running.worker)
-        @test only(filter(e -> e["name"] == "weight", fresh["catalog"]))["preview"] == "4"
+        @test only(filter(e -> e["name"] == "right", fresh["catalog"]))["editable"] === true
 
         @test_throws Sourcebooks.WorkerActionError server_apply!(state, id, "update_visual_value",
-            Dict("name" => "weight", "value" => 2.5))
-        @test occursin("weight = 4", read(joinpath(root, "src", "inputs.jl"), String))
+            Dict("name" => "right", "value" => [5, "bad"]))
+        @test occursin("right = [5, 8]", read(joinpath(root, "src", "inputs.jl"), String))
     finally
         Sourcebooks.stop_server!(state)
     end
@@ -1181,8 +1183,8 @@ end
             @test entries["weight"] == Dict(
                 "name" => "weight", "cell" => weight_cell["id"], "sheet" => "inputs.jl",
                 "layer" => "calculation", "status" => "ok", "value_type" => string(Int), "preview" => "1",
-                "visual_editor" => Dict("kind" => "scalar", "options" => Dict{String,Any}()),
-                "editable" => true, "edit_reason" => nothing,
+                "visual_editor" => nothing,
+                "editable" => false, "edit_reason" => "This value type has no visual editor.",
             )
             @test entries["headline"]["layer"] == "summary"
             @test entries["headline"]["preview"] == "Total across branches: 17"
