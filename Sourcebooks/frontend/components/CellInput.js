@@ -99,6 +99,7 @@ class DiagnosticGutterMarkers {
 
   schedule() {
     this.view.requestMeasure({
+      read: () => null,
       write: () => this.sync(),
     });
   }
