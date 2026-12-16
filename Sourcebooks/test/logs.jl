@@ -1,5 +1,5 @@
 # Test items for the logs area. Run only this area with
-#   SOURCEBOOKS_TEST_TAGS=logs julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+#   SOURCEBOOKS_TEST_TAGS=logs julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
 
 @testsnippet LogsSetup begin
     using UUIDs

@@ -1,5 +1,5 @@
 # Test items for the catalog area. Run only this area with
-#   SOURCEBOOKS_TEST_TAGS=catalog julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+#   SOURCEBOOKS_TEST_TAGS=catalog julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
 
 @testsnippet CatalogSetup begin
     using UUIDs
@@ -25,7 +25,7 @@
 
     using Main: CatalogFixtures
 
-    const CATALOG_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+    const CATALOG_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "..", "examples", "reactive_project")
 
     const CATALOG_INPUT_WEIGHT_ID = UUID("10000000-0000-4000-8000-000000000003")
     const CATALOG_LEFT_SUM_ID = UUID("20000000-0000-4000-8000-000000000002")
@@ -255,7 +255,7 @@ end
     project = TOML.parsefile(joinpath(VISUAL_EDITOR_PLUGIN_ROOT, "Project.toml"))
     @test collect(keys(project["deps"])) == ["SourcebooksVisualEditorAPI"]
     @test project["sources"]["SourcebooksVisualEditorAPI"]["path"] ==
-          "../../../SourcebooksVisualEditorAPI"
+          "../../../../SourcebooksVisualEditorAPI"
 
     mktempdir() do root
         s = new_project(root; name="PluginCatalog",

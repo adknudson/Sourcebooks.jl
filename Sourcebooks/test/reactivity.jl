@@ -1,12 +1,12 @@
 # Test items for the reactivity area. Run only this area with
-#   SOURCEBOOKS_TEST_TAGS=reactivity julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+#   SOURCEBOOKS_TEST_TAGS=reactivity julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
 
 @testsnippet ReactivitySetup begin
     using UUIDs
     using TOML
     using Sourcebooks
 
-    const REACTIVITY_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+    const REACTIVITY_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "..", "examples", "reactive_project")
 
     const REACTIVE_INPUT_LEFT_ID = UUID("10000000-0000-4000-8000-000000000001")
     const REACTIVE_INPUT_RIGHT_ID = UUID("10000000-0000-4000-8000-000000000002")

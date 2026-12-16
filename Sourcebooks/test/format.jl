@@ -1,12 +1,12 @@
 # Test items for the format area. Run only this area with
-#   SOURCEBOOKS_TEST_TAGS=format julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+#   SOURCEBOOKS_TEST_TAGS=format julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
 
 @testsnippet FormatSetup begin
     using UUIDs
     using PlutoDependencyExplorer
     using Sourcebooks
 
-    const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+    const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "..", "examples", "reactive_project")
 
 end
 

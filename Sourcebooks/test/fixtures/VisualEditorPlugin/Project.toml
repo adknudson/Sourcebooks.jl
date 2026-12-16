@@ -6,7 +6,7 @@ version = "0.1.0"
 SourcebooksVisualEditorAPI = "ae15d604-d33b-4934-8a5a-9758843f1d41"
 
 [sources]
-SourcebooksVisualEditorAPI = {path = "../../../SourcebooksVisualEditorAPI"}
+SourcebooksVisualEditorAPI = {path = "../../../../SourcebooksVisualEditorAPI"}
 
 [compat]
 SourcebooksVisualEditorAPI = "0.1"

@@ -1,12 +1,12 @@
 # Test items for the topology area. Run only this area with
-#   SOURCEBOOKS_TEST_TAGS=topology julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+#   SOURCEBOOKS_TEST_TAGS=topology julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
 
 @testsnippet TopologySetup begin
     using UUIDs
     using PlutoDependencyExplorer
     using Sourcebooks
 
-    const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+    const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "..", "examples", "reactive_project")
 
     const INPUT_LEFT_ID = UUID("10000000-0000-4000-8000-000000000001")
     const CALC_HELPER_ID = UUID("20000000-0000-4000-8000-000000000001")

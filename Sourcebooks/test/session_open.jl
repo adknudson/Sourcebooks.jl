@@ -1,12 +1,12 @@
 # Test items for the session_open area. Run only this area with
-#   SOURCEBOOKS_TEST_TAGS=session_open julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+#   SOURCEBOOKS_TEST_TAGS=session_open julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
 
 @testsnippet SessionOpenSetup begin
     using UUIDs
     using TOML
     using Sourcebooks
 
-    const SESSION_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
+    const SESSION_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "..", "examples", "reactive_project")
 
     const INPUT_LEFT_ID = UUID("10000000-0000-4000-8000-000000000001")
     const CALC_TOTAL_ID = UUID("20000000-0000-4000-8000-000000000004")

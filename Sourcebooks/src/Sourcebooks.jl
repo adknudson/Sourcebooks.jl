@@ -79,7 +79,7 @@ export CatalogEntry, catalog, has_visual_editor
             ),
         ),
     ))
-    example_root = joinpath(@__DIR__, "..", "examples", "reactive_project")
+    example_root = joinpath(@__DIR__, "..", "..", "examples", "reactive_project")
     isdir(example_root) && read_project_files(example_root)
 end
 
