@@ -2091,6 +2091,23 @@ button.sb-explorer-target > .sb-trace-tag {
   border-right: 0;
 }
 
+.sb-slot-splitter {
+  position: relative;
+  z-index: 3;
+}
+
+.sb-edge-slots > .sb-slot-splitter-horizontal {
+  flex: 0 0 6px;
+  width: 100%;
+  border-top: 1px solid var(--line);
+}
+
+.sb-edge-bottom .sb-edge-slots > .sb-slot-splitter-vertical {
+  flex: 0 0 6px;
+  height: 100%;
+  border-left: 1px solid var(--line);
+}
+
 .sb-tool-header {
   display: flex;
   align-items: center;

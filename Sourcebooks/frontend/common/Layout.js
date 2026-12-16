@@ -12,6 +12,7 @@ export const LAYOUT_VERSION = 2;
 export const MIN_TOOL_SIZE = 160;
 export const MAX_TOOL_SIZE = 900;
 export const MAX_LAYOUT_BYTES = 64 * 1024;
+export const MIN_SLOT_FRACTION = 0.08;
 export const EDGES = ["left", "right", "bottom"];
 
 /**
@@ -229,6 +230,54 @@ export function edgeSize(layout, edge) {
   const visible = visibleSlots(layout, edge);
   if (visible.length === 0) return 0;
   return normalizeSize(visible[0].slot.size);
+}
+
+function slotWeight(slot) {
+  const value = Number(slot?.span);
+  return Number.isFinite(value) && value > 0 ? value : 1;
+}
+
+/**
+ * Fractions for the visible slots on one edge. Missing or invalid spans split
+ * the edge evenly, so old layouts keep their 50-50 behavior.
+ */
+export function visibleSlotFractions(layout, edge) {
+  const visible = visibleSlots(layout, edge);
+  if (visible.length === 0) return [];
+  const weights = visible.map(({ slot }) => slotWeight(slot));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  return visible.map((entry, position) => ({
+    ...entry,
+    fraction: total > 0 ? weights[position] / total : 1 / visible.length,
+  }));
+}
+
+/**
+ * Move the boundary after one visible slot by a fraction of the edge. The two
+ * neighbor slots share their combined space, and other slots keep their size.
+ */
+export function resizeSlotBoundary(layout, edge, firstIndex, deltaFraction) {
+  if (!Number.isFinite(deltaFraction)) return layout;
+  const visible = visibleSlotFractions(layout, edge);
+  const position = visible.findIndex((entry) => entry.index === firstIndex);
+  if (position === -1 || position >= visible.length - 1) return layout;
+  const first = visible[position];
+  const second = visible[position + 1];
+  const pairTotal = first.fraction + second.fraction;
+  const minimum = Math.min(MIN_SLOT_FRACTION, pairTotal / 2);
+  const nextFirst = Math.min(
+    Math.max(first.fraction + deltaFraction, minimum),
+    pairTotal - minimum,
+  );
+  const nextSecond = pairTotal - nextFirst;
+  const next = cloneLayout(layout);
+  for (const entry of visible) {
+    let fraction = entry.fraction;
+    if (entry.index === first.index) fraction = nextFirst;
+    else if (entry.index === second.index) fraction = nextSecond;
+    next.toolAreas[edge][entry.index].span = fraction;
+  }
+  return next;
 }
 
 export function setSlotVisible(layout, edge, index, visible) {

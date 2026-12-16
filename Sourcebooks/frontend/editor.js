@@ -22,6 +22,7 @@ import {
   hideTool,
   moveTool,
   parseLayout,
+  resizeSlotBoundary,
   serializeLayout,
   setActiveTool,
   setEdgeSize,
@@ -32,7 +33,7 @@ import {
   toggleTool,
   toolDefinition,
   toolsForEdge,
-  visibleSlots,
+  visibleSlotFractions,
 } from "./common/Layout.js";
 import {
   MAX_GROUPS,
@@ -1092,6 +1093,55 @@ function EditorApp() {
     window.addEventListener("pointercancel", onUp);
   }, [saveLayout, updateLayout]);
 
+  const beginSlotSplitterDrag = useCallback((edge, firstIndex, event) => {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    const handle = event.currentTarget;
+    const pane = handle.parentElement;
+    if (!pane) return;
+    const rect = pane.getBoundingClientRect();
+    const totalPixels = edge === "bottom" ? rect.width : rect.height;
+    if (!(totalPixels > 0)) return;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const startLayout = layoutRef.current;
+
+    const onMove = (/** @type {PointerEvent} */ moveEvent) => {
+      const pixels = edge === "bottom"
+        ? moveEvent.clientX - startX
+        : moveEvent.clientY - startY;
+      updateLayout(
+        () => resizeSlotBoundary(startLayout, edge, firstIndex, pixels / totalPixels),
+        { persist: false },
+      );
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      saveLayout(layoutRef.current);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }, [saveLayout, updateLayout]);
+
+  const onSlotSplitterKey = useCallback((edge, firstIndex, event) => {
+    const step = 0.04;
+    let delta = 0;
+    if (edge === "bottom") {
+      if (event.key === "ArrowRight") delta = step;
+      else if (event.key === "ArrowLeft") delta = -step;
+    } else if (event.key === "ArrowDown") {
+      delta = step;
+    } else if (event.key === "ArrowUp") {
+      delta = -step;
+    }
+    if (delta === 0) return;
+    event.preventDefault();
+    updateLayout((current) => resizeSlotBoundary(current, edge, firstIndex, delta));
+  }, [updateLayout]);
+
   const onSplitterKey = useCallback((edge, event) => {
     const step = 20;
     let delta = 0;
@@ -1311,10 +1361,15 @@ function EditorApp() {
     return html`<p class="muted">Unknown tool: ${toolId}</p>`;
   };
 
-  const renderSlot = (edge, slot, index) => {
+  const renderSlot = (edge, slot, index, fraction = 1) => {
     const activeId = slot.active && slot.tools.includes(slot.active) ? slot.active : slot.tools[0];
     return html`
-      <section class="sb-tool-slot" key=${`${edge}-${index}`} aria-label=${toolTitle(activeId)}>
+      <section
+        class="sb-tool-slot"
+        key=${`${edge}-${index}`}
+        aria-label=${toolTitle(activeId)}
+        style=${`flex: ${fraction} 1 0;`}
+      >
         <header class="sb-tool-header">
           ${slot.tools.length > 1
             ? html`
@@ -1385,11 +1440,38 @@ function EditorApp() {
   };
 
   const renderEdgeSlots = (edge) => {
-    const slots = visibleSlots(layout, edge);
-    if (slots.length === 0) return null;
+    const entries = visibleSlotFractions(layout, edge);
+    if (entries.length === 0) return null;
     return html`
       <div class="sb-edge-slots">
-        ${slots.map(({ slot, index }) => renderSlot(edge, slot, index))}
+        ${entries.flatMap(({ slot, index, fraction }, position) => {
+          const children = [];
+          if (position > 0) {
+            const vertical = edge === "bottom";
+            children.push(html`
+              <div
+                key=${`${edge}-${index}-splitter`}
+                class="sb-splitter sb-slot-splitter ${vertical ? "sb-splitter-vertical" : "sb-splitter-horizontal"}"
+                role="separator"
+                aria-orientation=${vertical ? "vertical" : "horizontal"}
+                aria-label=${vertical ? "Resize tool widths" : "Resize tool heights"}
+                tabIndex="0"
+                onPointerDown=${(event) => beginSlotSplitterDrag(
+                  edge,
+                  entries[position - 1].index,
+                  event,
+                )}
+                onKeyDown=${(event) => onSlotSplitterKey(
+                  edge,
+                  entries[position - 1].index,
+                  event,
+                )}
+              ></div>
+            `);
+          }
+          children.push(renderSlot(edge, slot, index, fraction));
+          return children;
+        })}
       </div>
     `;
   };
