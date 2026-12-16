@@ -49,7 +49,7 @@ protocol, or the saved file format.
 | `examples/reactive_project/` | Reference multi-sheet Sourcebooks package (`ReactiveProject`) with its own `test/runtests.jl`. |
 | `benchmark/` | Reactivity benchmark and recorded baseline. |
 | `Sourcebooks/Project.toml` | Package metadata and dependencies. |
-| `SourcebooksVisualEditorAPI/` | Visual editor contract, descriptor types, and trait function. |
+| `SourcebooksVisualEditorInterface/` | Visual editor contract, descriptor types, and trait function. |
 
 ## Current state
 

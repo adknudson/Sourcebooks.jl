@@ -1,4 +1,4 @@
-name = "SourcebooksVisualEditorAPI"
+name = "SourcebooksVisualEditorInterface"
 uuid = "ae15d604-d33b-4934-8a5a-9758843f1d41"
 version = "0.1.0"
 authors = ["Alex Knudson <alexk.706@gmail.com>"]

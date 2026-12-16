@@ -4,7 +4,7 @@
 @testsnippet CatalogSetup begin
     using UUIDs
     using TOML
-    using SourcebooksVisualEditorAPI
+    using SourcebooksVisualEditorInterface
 
     # The workbook modules import Main.CatalogFixtures, so the fixtures must live in Main
     # rather than in the test item module.
@@ -19,7 +19,7 @@
             struct LateEditable end
             function editable_label end
         end))
-        Core.eval(SourcebooksVisualEditorAPI,
+        Core.eval(SourcebooksVisualEditorInterface,
             :(visual_editor(::Type{Main.CatalogFixtures.Editable}) = ScalarEditor()))
     end
 
@@ -245,17 +245,17 @@ end
         add_cell!(s, Cell("late_value = CatalogFixtures.LateEditable()"))
         @test only(catalog(s)).visual_editor === nothing
 
-        @eval SourcebooksVisualEditorAPI.visual_editor(::Type{Main.CatalogFixtures.LateEditable}) = DictEditor()
+        @eval SourcebooksVisualEditorInterface.visual_editor(::Type{Main.CatalogFixtures.LateEditable}) = DictEditor()
 
         @test only(catalog(s)).visual_editor == DictEditor()
     end
 end
 
-@testitem "catalog: fixture plugin depends only on the visual editor API" tags=[:catalog, :fast] setup=[CatalogSetup, PluginSetup] begin
+@testitem "catalog: fixture plugin depends only on the visual editor interface" tags=[:catalog, :fast] setup=[CatalogSetup, PluginSetup] begin
     project = TOML.parsefile(joinpath(VISUAL_EDITOR_PLUGIN_ROOT, "Project.toml"))
-    @test collect(keys(project["deps"])) == ["SourcebooksVisualEditorAPI"]
-    @test project["sources"]["SourcebooksVisualEditorAPI"]["path"] ==
-          "../../../../SourcebooksVisualEditorAPI"
+    @test collect(keys(project["deps"])) == ["SourcebooksVisualEditorInterface"]
+    @test project["sources"]["SourcebooksVisualEditorInterface"]["path"] ==
+          "../../../../SourcebooksVisualEditorInterface"
 
     mktempdir() do root
         s = new_project(root; name="PluginCatalog",

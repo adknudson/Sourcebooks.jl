@@ -22,7 +22,7 @@ const TEST_FILES = [
     "server.jl",
     "statistics.jl",
     "topology.jl",
-    "visual_editor_api.jl",
+    "visual_editor_interface.jl",
 ]
 
 # Including each file catches syntax errors before the runner starts. The

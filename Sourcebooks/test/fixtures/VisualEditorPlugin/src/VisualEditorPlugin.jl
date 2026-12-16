@@ -1,6 +1,6 @@
 module VisualEditorPlugin
 
-import SourcebooksVisualEditorAPI: visual_editor, ScalarEditor, CustomEditor
+import SourcebooksVisualEditorInterface: visual_editor, ScalarEditor, CustomEditor
 
 struct Widget
     value::Int

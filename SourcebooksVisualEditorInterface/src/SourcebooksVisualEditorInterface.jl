@@ -1,4 +1,4 @@
-module SourcebooksVisualEditorAPI
+module SourcebooksVisualEditorInterface
 
 export VisualEditorKind, ScalarEditor, VectorEditor, DictEditor, TableEditor, CustomEditor
 export VisualEditor, visual_editor, has_visual_editor
@@ -38,7 +38,7 @@ VisualEditor(kind::VisualEditorKind) = VisualEditor(kind, NamedTuple())
 Return the visual editor descriptor for values of type `T`, or `nothing` when
 the type has no editor. A plugin opts in by adding a method for its type:
 
-    SourcebooksVisualEditorAPI.visual_editor(::Type{MyType}) = ScalarEditor()
+    SourcebooksVisualEditorInterface.visual_editor(::Type{MyType}) = ScalarEditor()
 
 The return value is a `VisualEditorKind` such as `ScalarEditor()`, or a
 `VisualEditor` when the editor carries options.

@@ -1,13 +1,19 @@
-# Test items for the visual editor API contract. Run with the catalog tag:
-#   SOURCEBOOKS_TEST_TAGS=catalog julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
+using Test
+using SourcebooksVisualEditorInterface
 
-@testsnippet VisualEditorAPISetup begin
-    using SourcebooksVisualEditorAPI
-end
+struct TestValue end
+struct OtherValue end
 
-@testitem "visual editor API: defaults and descriptors" tags=[:catalog, :fast] setup=[VisualEditorAPISetup] begin
+SourcebooksVisualEditorInterface.visual_editor(::Type{TestValue}) = ScalarEditor()
+
+@testset "visual editor interface contract" begin
     @test visual_editor(Int) === nothing
     @test !has_visual_editor(Int)
+
+    @test visual_editor(TestValue) == ScalarEditor()
+    @test visual_editor(OtherValue) === nothing
+    @test has_visual_editor(TestValue)
+    @test !has_visual_editor(OtherValue)
 
     @test ScalarEditor() isa VisualEditorKind
     @test VectorEditor() isa VisualEditorKind
