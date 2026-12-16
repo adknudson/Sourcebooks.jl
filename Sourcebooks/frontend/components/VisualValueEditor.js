@@ -199,10 +199,6 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
       position === index ? { ...item, value } : item));
   };
 
-  const moveItem = (index, delta) => {
-    setItems((current) => moveListItem(current, index, index + delta));
-  };
-
   const handleDragStart = (event, index) => {
     setDragIndex(index);
     setDragOverIndex(index);
@@ -321,13 +317,6 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
                 : null}
             </div>
             <div class="sb-value-grid-actions" role="cell">
-              <button type="button" class="sb-grid-action-btn" disabled=${index === 0}
-                title="Move item up" aria-label="Move item up"
-                onClick=${() => moveItem(index, -1)}>↑</button>
-              <button type="button" class="sb-grid-action-btn"
-                disabled=${index === items.length - 1}
-                title="Move item down" aria-label="Move item down"
-                onClick=${() => moveItem(index, 1)}>↓</button>
               <button type="button" class="sb-grid-action-btn danger"
                 title="Remove item" aria-label="Remove item"
                 onClick=${() => setItems((current) =>
