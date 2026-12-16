@@ -113,18 +113,35 @@ end
 const REGISTRY_NAMES = Ref{Union{Nothing,Vector{String}}}(nothing)
 const REGISTRY_NAMES_LOCK = ReentrantLock()
 
+"""
+    available_registries(; depots=Base.DEPOT_PATH)
+
+Return the reachable package registries. Every Pkg registry call goes through
+this helper so a Pkg upgrade changes one file.
+"""
+function available_registries(; depots=Base.DEPOT_PATH)
+    registries = try
+        Pkg.Registry.reachable_registries(; depots=depots)
+    catch
+        return Pkg.Registry.RegistryInstance[]
+    end
+    return registries
+end
+
+function reset_registry_cache!()
+    lock(REGISTRY_NAMES_LOCK) do
+        REGISTRY_NAMES[] = nothing
+    end
+    return nothing
+end
+
 function registry_package_names()
     return lock(REGISTRY_NAMES_LOCK) do
         if REGISTRY_NAMES[] === nothing
             names = String[]
             # Registry contents change when the user updates packages. A running
             # session keeps the list it saw at the first request.
-            registries = try
-                Pkg.Registry.reachable_registries()
-            catch
-                Pkg.Registry.RegistryInstance[]
-            end
-            for registry in registries
+            for registry in available_registries()
                 for entry in values(registry.pkgs)
                     push!(names, entry.name)
                 end
@@ -190,14 +207,9 @@ end
 Return the registry entry for one package name, or `nothing` when no reachable
 registry lists it.
 """
-function registry_package_info(name::AbstractString)
-    registries = try
-        Pkg.Registry.reachable_registries()
-    catch
-        return nothing
-    end
-    for registry in registries
-        uuids = Pkg.Registry.uuids_from_name(registry, name)
+function registry_package_info(name::AbstractString; depots=Base.DEPOT_PATH)
+    for registry in available_registries(depots=depots)
+        uuids = Pkg.Registry.uuids_from_name(registry, String(name))
         isempty(uuids) && continue
         entry = get(registry.pkgs, first(uuids), nothing)
         entry === nothing && continue
@@ -209,6 +221,308 @@ end
 function latest_registry_version(info)
     versions = [v for (v, entry) in info.version_info if !entry.yanked]
     return isempty(versions) ? "" : string(maximum(versions))
+end
+
+"""
+    registry_package_versions(name; depots=Base.DEPOT_PATH)
+
+Return one entry for every reachable registry entry that shares `name`. A name
+can map to more than one UUID, and several registries can list the same UUID.
+Each entry carries the UUID, registry name, repository, newest-first release
+list without yanked versions, and the latest release.
+"""
+function registry_package_versions(name::AbstractString; depots=Base.DEPOT_PATH)
+    entries = Dict{String,Any}[]
+    for registry in available_registries(depots=depots)
+        uuids = Pkg.Registry.uuids_from_name(registry, String(name))
+        isempty(uuids) && continue
+        for uuid in uuids
+            pkg = get(registry.pkgs, uuid, nothing)
+            pkg === nothing && continue
+            info = Pkg.Registry.registry_info(registry, pkg)
+            versions = sort!(
+                [v for (v, entry) in info.version_info if !entry.yanked];
+                rev=true,
+            )
+            push!(entries, Dict{String,Any}(
+                "name" => String(name),
+                "uuid" => string(uuid),
+                "registry" => string(registry.name),
+                "repo" => something(info.repo, ""),
+                "versions" => [string(v) for v in versions],
+                "latest" => isempty(versions) ? "" : string(first(versions)),
+            ))
+        end
+    end
+    return entries
+end
+
+const PACKAGE_COMPAT_NAME = r"^[A-Za-z][A-Za-z0-9_]*$"
+
+"""
+    validate_compat_range(range)
+
+Check one `[compat]` value with Pkg's semver parser and return it unchanged.
+An invalid value throws `ArgumentError` before any file is touched.
+"""
+function validate_compat_range(range::AbstractString)
+    text = String(range)
+    isempty(strip(text)) && throw(ArgumentError("The compat range cannot be empty."))
+    try
+        Pkg.Types.semver_spec(text)
+    catch err
+        err isa InterruptException && rethrow()
+        throw(ArgumentError("Invalid compat range $(repr(text))."))
+    end
+    return text
+end
+
+"""
+    validate_project_toml_text(text)
+
+Check that `text` parses as TOML and that every `[compat]` entry uses a valid
+semver range. Return `text` unchanged or throw `ArgumentError`.
+"""
+function validate_project_toml_text(text::AbstractString)
+    data = try
+        TOML.parse(String(text))
+    catch err
+        err isa InterruptException && rethrow()
+        throw(ArgumentError("Project.toml is not valid TOML: $(sprint(showerror, err))"))
+    end
+    compat = get(data, "compat", nothing)
+    if compat isa AbstractDict
+        for (name, range) in compat
+            range isa AbstractString || throw(ArgumentError(
+                "The compat entry for $(name) must be a string.",
+            ))
+            validate_compat_range(String(range))
+        end
+    elseif compat !== nothing
+        throw(ArgumentError("The [compat] section must be a table."))
+    end
+    return String(text)
+end
+
+"""
+    project_compat_entries(root)
+
+Read the direct `[compat]` entries from `Project.toml`. A missing or malformed
+file yields an empty map.
+"""
+function project_compat_entries(root::AbstractString)
+    path = joinpath(root, "Project.toml")
+    isfile(path) || return Dict{String,String}()
+    data = try
+        TOML.parsefile(path)
+    catch
+        return Dict{String,String}()
+    end
+    compat = get(data, "compat", nothing)
+    compat isa AbstractDict || return Dict{String,String}()
+    return Dict{String,String}(
+        String(name) => String(range) for (name, range) in compat
+        if range isa AbstractString
+    )
+end
+
+function project_compat(root::AbstractString, name::AbstractString)
+    return get(project_compat_entries(root), String(name), nothing)
+end
+
+function project_compat_text(text::AbstractString, name::AbstractString)
+    data = try
+        TOML.parse(String(text))
+    catch
+        return nothing
+    end
+    compat = get(data, "compat", nothing)
+    compat isa AbstractDict || return nothing
+    range = get(compat, String(name), nothing)
+    return range isa AbstractString ? String(range) : nothing
+end
+
+"""
+    compat_is_custom(range)
+
+A picker-chosen version is written as one exact entry such as `=1.6.1`. Any
+other non-empty range was written by hand or by another tool, so the picker
+must show it as custom and leave it alone until the user clears it.
+"""
+function compat_is_custom(range::Union{Nothing,AbstractString})
+    range === nothing && return false
+    text = strip(String(range))
+    isempty(text) && return false
+    return !occursin(r"^=\s*\d+(?:\.\d+)*$", text)
+end
+
+function toml_string_literal(text::AbstractString)
+    escaped = replace(String(text), '\\' => "\\\\", '"' => "\\\"")
+    return '"' * escaped * '"'
+end
+
+"""
+    project_text_with_compat(text, name, compat)
+
+Return `Project.toml` text with one `[compat]` entry set to `compat`, or
+removed when `compat` is `nothing`. The rest of the file, including comments
+and key order, stays in place. Other metadata makes this edit fail with
+`ArgumentError`.
+"""
+function project_text_with_compat(text::AbstractString, name::AbstractString,
+    compat::Union{Nothing,AbstractString},
+)
+    occursin(PACKAGE_COMPAT_NAME, name) ||
+        throw(ArgumentError("Invalid package name $(repr(name))."))
+    if compat !== nothing
+        validate_compat_range(compat)
+    end
+    source = String(text)
+    lines = split(source, '\n'; keepempty=true)
+    header = findfirst(line -> occursin(r"^\s*\[compat\]\s*(?:#.*)?$", line), lines)
+    section_end = length(lines) + 1
+    if header !== nothing
+        for index in (header + 1):length(lines)
+            if occursin(r"^\s*\[", lines[index])
+                section_end = index
+                break
+            end
+        end
+    end
+    key_pattern = Regex("^\\s*" * name * "\\s*=")
+    if compat === nothing
+        header === nothing && return source
+        filtered = String[]
+        removed = 0
+        for (index, line) in enumerate(lines)
+            if header < index < section_end && occursin(key_pattern, line)
+                removed += 1
+                continue
+            end
+            push!(filtered, line)
+        end
+        new_end = section_end - removed
+        section_empty = all(isempty(strip(filtered[index]))
+            for index in (header + 1):(new_end - 1))
+        if section_empty
+            deleteat!(filtered, header:(new_end - 1))
+        end
+        updated = join(filtered, '\n')
+        return validate_project_toml_text(updated)
+    end
+
+    entry_line = name * " = " * toml_string_literal(compat)
+    if header === nothing
+        base = source
+        isempty(base) || endswith(base, '\n') || (base *= "\n")
+        separator = isempty(base) || endswith(base, "\n\n") ? "" : "\n"
+        updated = base * separator * "[compat]\n" * entry_line * "\n"
+        return validate_project_toml_text(updated)
+    end
+    existing = findfirst(
+        index -> header < index < section_end && occursin(key_pattern, lines[index]),
+        eachindex(lines),
+    )
+    if existing === nothing
+        insert!(lines, section_end, entry_line)
+    else
+        lines[existing] = entry_line
+    end
+    updated = join(lines, '\n')
+    return validate_project_toml_text(updated)
+end
+
+"""
+    compat_choice_text(text, name, action; value="")
+
+Apply one picker choice to `Project.toml` text. `action` is `"latest"`,
+`"version"`, `"custom"`, or `"clear"`. `"latest"` removes only an exact
+picker-written entry and refuses to touch a custom range. `"version"` writes
+`=x.y.z`, and `"custom"` writes the validated text unchanged.
+"""
+function compat_choice_text(text::AbstractString, name::AbstractString,
+    action::AbstractString; value::AbstractString="",
+)
+    current = project_compat_text(text, name)
+    if action == "latest"
+        compat_is_custom(current) && throw(ArgumentError(
+            "The custom compat range $(repr(current)) must be cleared explicitly.",
+        ))
+        return project_text_with_compat(text, name, nothing)
+    elseif action == "clear"
+        return project_text_with_compat(text, name, nothing)
+    elseif action == "version"
+        version = try
+            VersionNumber(strip(String(value)))
+        catch err
+            err isa InterruptException && rethrow()
+            throw(ArgumentError("Invalid package version $(repr(value))."))
+        end
+        return project_text_with_compat(text, name, "=" * string(version))
+    elseif action == "custom"
+        validate_compat_range(value)
+        return project_text_with_compat(text, name, String(value))
+    end
+    throw(ArgumentError("Unknown compat action $(repr(action))."))
+end
+
+"""
+    project_writable(root)
+
+Report whether the project environment files can be written. Both the directory
+and `Project.toml` must be writable.
+"""
+function project_writable(root::AbstractString)
+    project = joinpath(root, "Project.toml")
+    return isfile(project) && iswritable(project) && iswritable(root)
+end
+
+"""
+    package_versions_payload(root, name; depots=Base.DEPOT_PATH)
+
+Collect the data that the version picker needs for one package.
+"""
+function package_versions_payload(root::AbstractString, name::AbstractString;
+    depots=Base.DEPOT_PATH,
+)
+    clean = String(name)
+    stdlib = clean in stdlib_package_names()
+    entries = stdlib ? Dict{String,Any}[] :
+        registry_package_versions(clean; depots=depots)
+    compat = project_compat(root, clean)
+    installed = get(project_dependency_versions(root), clean, "")
+    return Dict{String,Any}(
+        "name" => clean,
+        "stdlib" => stdlib,
+        "entries" => entries,
+        "registry_installed" => !isempty(available_registries(depots=depots)),
+        "compat" => something(compat, ""),
+        "custom_compat" => compat_is_custom(compat),
+        "version" => installed,
+        "writable" => project_writable(root),
+    )
+end
+
+"""
+    environment_apply_command(root)
+
+Build the child command that resolves and instantiates a project after its
+environment files change.
+"""
+function environment_apply_command(root::AbstractString)
+    expression = "using Pkg\nPkg.resolve()\nPkg.instantiate()"
+    return `$(Base.julia_cmd()) --startup-file=no --color=yes --project=$(String(root)) -e $expression`
+end
+
+"""
+    registry_add_command()
+
+Build the child command that adds the General registry. The command uses the
+user's default depot because registries are shared across projects.
+"""
+function registry_add_command()
+    expression = "using Pkg\nPkg.Registry.add(\"General\")"
+    return `$(Base.julia_cmd()) --startup-file=no --color=yes -e $expression`
 end
 
 """
@@ -226,8 +540,12 @@ function import_status(root::AbstractString, lines)
     entries = Dict{String,Any}[]
     for name in import_package_names(lines)
         if haskey(dependencies, name)
+            compat = project_compat(root, name)
             push!(entries, Dict{String,Any}("name" => name, "status" => "installed",
-                "version" => dependencies[name], "repo" => ""))
+                "version" => dependencies[name], "repo" => "",
+                "compat" => something(compat, ""),
+                "custom_compat" => compat_is_custom(compat),
+                "stdlib" => name in stdlibs))
         elseif name in stdlibs
             push!(entries, Dict{String,Any}("name" => name, "status" => "stdlib",
                 "version" => "", "repo" => ""))
@@ -376,8 +694,16 @@ it in the Imports pane.
 """
 function package_inventory(root::AbstractString)
     dependencies = project_dependency_versions(root)
+    compat = project_compat_entries(root)
+    stdlibs = stdlib_package_names()
     installed = [
-        Dict{String,Any}("name" => name, "version" => dependencies[name])
+        Dict{String,Any}(
+            "name" => name,
+            "version" => dependencies[name],
+            "compat" => get(compat, name, ""),
+            "custom_compat" => compat_is_custom(get(compat, name, nothing)),
+            "stdlib" => name in stdlibs,
+        )
         for name in sort!(collect(keys(dependencies)))
         if name != "Markdown"
     ]
@@ -385,5 +711,10 @@ function package_inventory(root::AbstractString)
     for name in registry_package_names()
         haskey(dependencies, name) || push!(available, name)
     end
-    return Dict{String,Any}("installed" => installed, "available" => available)
+    return Dict{String,Any}(
+        "installed" => installed,
+        "available" => available,
+        "writable" => project_writable(root),
+        "registry_installed" => !isempty(available_registries()),
+    )
 end

@@ -183,7 +183,14 @@ const importMarkPlugin = ViewPlugin.fromClass(
  *   onSave?: () => void,
  * }} props
  */
-export function ImportsEditor({ value, onChange, requestPackages, requestStatus, statusRevision, onSave }) {
+export function ImportsEditor({
+  value,
+  onChange,
+  requestPackages,
+  requestStatus,
+  statusRevision,
+  onSave,
+}) {
   const hostRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const viewRef = useRef(/** @type {EditorView | null} */ (null));
   const themeCompartmentRef = useRef(new Compartment());

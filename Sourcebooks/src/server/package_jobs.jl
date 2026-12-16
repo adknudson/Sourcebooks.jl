@@ -118,8 +118,18 @@ one replaced keeps no state, so a late reader cannot overwrite the pane. When
 the job carries pending import lines, a successful run applies them through the
 worker mutation path.
 """
+function restore_package_environment!(environment)
+    changes = filter(environment) do (path, contents)
+        current = isfile(path) ? read(path) : nothing
+        return current != contents
+    end
+    isempty(changes) || replace_files(changes)
+    return nothing
+end
+
 function finish_package_job!(state::ServerState, session_id::UUID, running::RunningSession,
     job::Int, process::Base.Process, io::IO, restart::Bool, environment,
+    registry_changed::Bool=false,
 )
     read_package_output!(state, session_id, running, job, io)
     status = try
@@ -141,11 +151,7 @@ function finish_package_job!(state::ServerState, session_id::UUID, running::Runn
 
     if status !== :ok
         try
-            changes = filter(environment) do (path, contents)
-                current = isfile(path) ? read(path) : nothing
-                return current != contents
-            end
-            replace_files(changes)
+            restore_package_environment!(environment)
         catch err
             err isa InterruptException && rethrow()
             status = :error
@@ -175,6 +181,9 @@ function finish_package_job!(state::ServerState, session_id::UUID, running::Runn
                 "Could not reload the package environment: $(sprint(showerror, err))")
         end
     end
+    if status === :ok && registry_changed
+        reset_registry_cache!()
+    end
     label = lock(running.lock) do
         running.pkg_job == job || return nothing
         running.pkg_process = nothing
@@ -200,23 +209,44 @@ Start one package operation in a child process and stream its output. Only one
 job runs per session, so the second request fails with an argument error. When
 `imports` is set, a successful job applies those lines to the session.
 """
+function package_environment_snapshot(root::AbstractString)
+    env = Pkg.Types.EnvCache(joinpath(root, "Project.toml"))
+    paths = String[env.project_file]
+    for path in (env.manifest_file, joinpath(root, "Manifest.toml"))
+        path in paths || push!(paths, path)
+    end
+    return map(path -> path => (isfile(path) ? read(path) : nothing), paths)
+end
+
+"""
+    start_package_job!(state, session_id, running; label, cmd, restart, imports,
+        environment, registry_changed)
+
+Start one package operation in a child process and stream its output. Only one
+job runs per session, so the second request fails with an argument error. Every
+job snapshots `Project.toml` and `Manifest.toml` before it starts and restores
+the previous bytes when it fails. Pass `environment` when the caller already
+took the snapshot before writing a file. When `imports` is set, a successful job
+applies those lines to the session.
+"""
 function start_package_job!(state::ServerState, session_id::UUID, running::RunningSession;
     label::AbstractString, cmd::Cmd, restart::Bool=false,
     imports::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
+    environment=nothing, registry_changed::Bool=false,
 )
-    job, process, pipe, environment = lock(running.worker_lock) do
+    job, process, pipe, snapshot = lock(running.worker_lock) do
         lock(running.lock) do
             running.closed && throw(ArgumentError("The project is closed."))
             check_import_job(running, nothing)
-            environment = if imports === nothing
-                ()
-            else
-                env = Pkg.Types.EnvCache(joinpath(running.root, "Project.toml"))
-                paths = (env.project_file, env.manifest_file)
-                map(path -> path => (isfile(path) ? read(path) : nothing), paths)
-            end
+            snapshot = environment === nothing ?
+                package_environment_snapshot(running.root) : environment
             pipe = Pipe()
-            process = Base.run(pipeline(cmd; stdout=pipe, stderr=pipe); wait=false)
+            process = try
+                Base.run(pipeline(cmd; stdout=pipe, stderr=pipe); wait=false)
+            catch
+                restore_package_environment!(snapshot)
+                rethrow()
+            end
             close(pipe.in)
             running.pkg_job += 1
             running.pkg_lines = String[]
@@ -224,10 +254,11 @@ function start_package_job!(state::ServerState, session_id::UUID, running::Runni
             running.pkg_label = String(label)
             running.pending_imports = imports === nothing ? nothing : String.(imports)
             running.pkg_process = process
-            return running.pkg_job, process, pipe, environment
+            return running.pkg_job, process, pipe, snapshot
         end
     end
-    @async finish_package_job!(state, session_id, running, job, process, pipe.out, restart, environment)
+    @async finish_package_job!(state, session_id, running, job, process, pipe.out, restart,
+        snapshot, registry_changed)
     return job
 end
 
@@ -256,6 +287,102 @@ function start_import_sync!(state::ServerState, session_id::UUID, running::Runni
     label = import_sync_label(additions, removals)
     job = start_package_job!(state, session_id, running; label, cmd, imports=lines)
     return job, label
+end
+
+"""
+    start_project_text_job!(state, session_id, running, text; label, cmd, restart)
+
+Snapshot the environment, write `Project.toml` atomically, then start a package
+job that resolves and instantiates it. The snapshot is taken before the write so
+a resolver failure restores the previous file bytes.
+"""
+function start_project_text_job!(state::ServerState, session_id::UUID,
+    running::RunningSession, text::AbstractString;
+    label::AbstractString, cmd::Cmd, restart::Bool=true,
+)
+    return lock(running.worker_lock) do
+        lock(running.lock) do
+            running.closed && throw(ArgumentError("The project is closed."))
+            check_import_job(running, nothing)
+        end
+        snapshot = package_environment_snapshot(running.root)
+        project_path = joinpath(running.root, "Project.toml")
+        try
+            replace_files([project_path => String(text)])
+            job = start_package_job!(state, session_id, running; label, cmd, restart,
+                environment=snapshot)
+            return job
+        catch
+            try
+                restore_package_environment!(snapshot)
+            catch err
+                err isa InterruptException && rethrow()
+            end
+            rethrow()
+        end
+    end
+end
+
+"""
+    apply_project_toml(state, session_id, running, text; revision, command)
+
+Validate and save a whole `Project.toml`, then resolve, instantiate, and restart
+the worker. When `revision` is set, the write is refused unless the file on disk
+still matches the revision the editor loaded.
+"""
+function apply_project_toml(state::ServerState, session_id::UUID,
+    running::RunningSession, text::AbstractString;
+    revision::Union{Nothing,AbstractString}=nothing,
+    command::Union{Nothing,Cmd}=nothing,
+)
+    return lock(running.worker_lock) do
+        lock(running.lock) do
+            running.closed && throw(ArgumentError("The project is closed."))
+            check_import_job(running, nothing)
+        end
+        project_writable(running.root) ||
+            throw(ArgumentError("The project files are read-only."))
+        clean = validate_project_toml_text(text)
+        if revision !== nothing
+            current = read_text_file_payload(running.root, "Project.toml")
+            current["revision"] == String(revision) || throw(ArgumentError(
+                "Project.toml changed on disk since the editor opened it. Reload it before saving.",
+            ))
+        end
+        cmd = command === nothing ? environment_apply_command(running.root) : command
+        job = start_project_text_job!(state, session_id, running, clean;
+            label="update Project.toml", cmd=cmd, restart=true)
+        return job, "update Project.toml"
+    end
+end
+
+"""
+    apply_package_compat(state, session_id, running, name, action; value, command)
+
+Apply one version-picker choice to `Project.toml`, then resolve, instantiate,
+and restart the worker. Validation happens before the file write.
+"""
+function apply_package_compat(state::ServerState, session_id::UUID,
+    running::RunningSession, name::AbstractString, action::AbstractString;
+    value::AbstractString="", command::Union{Nothing,Cmd}=nothing,
+)
+    return lock(running.worker_lock) do
+        lock(running.lock) do
+            running.closed && throw(ArgumentError("The project is closed."))
+            check_import_job(running, nothing)
+        end
+        project_writable(running.root) ||
+            throw(ArgumentError("The project files are read-only."))
+        project_path = joinpath(running.root, "Project.toml")
+        isfile(project_path) || throw(ArgumentError("Project.toml not found."))
+        original = read(project_path, String)
+        updated = compat_choice_text(original, name, action; value=value)
+        label = action == "version" ? "$(name) $(value)" : "$(name) $(action)"
+        cmd = command === nothing ? environment_apply_command(running.root) : command
+        job = start_project_text_job!(state, session_id, running, updated;
+            label=label, cmd=cmd, restart=true)
+        return job, label
+    end
 end
 
 """

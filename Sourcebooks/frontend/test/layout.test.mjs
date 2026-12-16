@@ -11,8 +11,10 @@ import {
   hideAllTools,
   hideTool,
   mergeLayout,
+  MIN_SLOT_FRACTION,
   moveTool,
   parseLayout,
+  resizeSlotBoundary,
   serializeLayout,
   setActiveTool,
   setEdgeSize,
@@ -22,6 +24,7 @@ import {
   slotPlacementValue,
   toolsForEdge,
   toggleTool,
+  visibleSlotFractions,
   visibleSlots,
 } from "../common/Layout.js";
 
@@ -239,4 +242,59 @@ test("a new layout opens the first sheet but a saved empty group stays empty", (
   assert.equal(initial.layout.editors.root.active, "sheet:inputs.jl");
   const stored = parseLayout(serializeLayout(defaultLayout()), "inputs.jl");
   assert.deepEqual(stored.layout.editors.root.tabs, []);
+});
+
+test("visible slot fractions split missing spans evenly", () => {
+  const single = visibleSlotFractions(defaultLayout(), "left");
+  assert.deepEqual(single.map((entry) => entry.fraction), [1]);
+  const open = setSlotVisible(defaultLayout(), "left", 1, true);
+  assert.deepEqual(
+    visibleSlotFractions(open, "left").map((entry) => entry.fraction),
+    [0.5, 0.5],
+  );
+});
+
+test("resizeSlotBoundary moves space between adjacent slots and clamps it", () => {
+  const open = setSlotVisible(defaultLayout(), "left", 1, true);
+  const resized = resizeSlotBoundary(open, "left", 0, 0.2);
+  const fractions = visibleSlotFractions(resized, "left").map((entry) => entry.fraction);
+  assert.ok(Math.abs(fractions[0] - 0.7) < 1e-9);
+  assert.ok(Math.abs(fractions[1] - 0.3) < 1e-9);
+  assert.equal(resized.toolAreas.left[0].span, 0.7);
+  assert.equal(resized.toolAreas.right[0].span, undefined);
+
+  const clamped = resizeSlotBoundary(open, "left", 0, 10);
+  const clampedFractions = visibleSlotFractions(clamped, "left").map((entry) => entry.fraction);
+  assert.ok(Math.abs(clampedFractions[0] - (1 - MIN_SLOT_FRACTION)) < 1e-9);
+  assert.ok(Math.abs(clampedFractions[1] - MIN_SLOT_FRACTION) < 1e-9);
+
+  const lowered = resizeSlotBoundary(open, "left", 0, -10);
+  assert.ok(Math.abs(
+    visibleSlotFractions(lowered, "left")[0].fraction - MIN_SLOT_FRACTION,
+  ) < 1e-9);
+});
+
+test("resizeSlotBoundary keeps other slots and ignores missing neighbors", () => {
+  const layout = setSlotVisible(defaultLayout(), "left", 1, true);
+  layout.toolAreas.left.push({
+    size: 220, tools: ["docs"], active: "docs", visible: true,
+  });
+  const resized = resizeSlotBoundary(layout, "left", 0, 0.1);
+  const fractions = visibleSlotFractions(resized, "left").map((entry) => entry.fraction);
+  assert.ok(Math.abs(fractions[0] - (1 / 3 + 0.1)) < 1e-9);
+  assert.ok(Math.abs(fractions[1] - (1 / 3 - 0.1)) < 1e-9);
+  assert.ok(Math.abs(fractions[2] - 1 / 3) < 1e-9);
+
+  const single = defaultLayout();
+  assert.equal(resizeSlotBoundary(single, "left", 0, 0.1), single);
+  assert.equal(resizeSlotBoundary(layout, "left", 2, 0.1), layout);
+});
+
+test("resized tool spans survive a layout round trip", () => {
+  const open = setSlotVisible(defaultLayout(), "left", 1, true);
+  const resized = resizeSlotBoundary(open, "left", 0, 0.15);
+  const parsed = parseLayout(serializeLayout(resized));
+  const fractions = visibleSlotFractions(parsed.layout, "left").map((entry) => entry.fraction);
+  assert.ok(Math.abs(fractions[0] - 0.65) < 1e-9);
+  assert.ok(Math.abs(fractions[1] - 0.35) < 1e-9);
 });
