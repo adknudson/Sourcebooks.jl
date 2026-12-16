@@ -2726,6 +2726,20 @@ button.sb-explorer-target > .sb-trace-tag {
   font: inherit;
 }
 
+.sb-value-grid-input[type="number"],
+.sb-value-field input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.sb-value-grid-input[type="number"]::-webkit-inner-spin-button,
+.sb-value-grid-input[type="number"]::-webkit-outer-spin-button,
+.sb-value-field input[type="number"]::-webkit-inner-spin-button,
+.sb-value-field input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
 .sb-value-grid-input:focus {
   outline: 0;
   box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
