@@ -99,10 +99,6 @@ export function ImportsPanel({
   return html`
     <div class="sb-imports-panel">
       <div class="sb-tool-intro">
-        <p class="hint">
-          Shared <code>using</code> and <code>import</code> lines in the project module.
-          <code>md"..."</code> is always available and needs no import line.
-        </p>
         ${onClose
           ? html`
               <div class="sb-imports-header-actions">
@@ -140,8 +136,6 @@ export function ImportsPanel({
           requestPackages=${requestPackages}
           requestStatus=${requestStatus}
           statusRevision=${statusRevision}
-          request=${request}
-          runEnvironmentAction=${runEnvironmentAction}
           onSave=${apply}
         />
         <p class="hint">
