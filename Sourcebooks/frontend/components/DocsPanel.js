@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import DOMPurify from "../imports/DOMPurify.js";
 import { docsQuery } from "../common/JuliaNames.js";
+import { typesetMath } from "../common/SetupMathJax.js";
 
 const html = htm.bind(h);
 const SEARCH_DELAY_MS = 250;
@@ -20,6 +21,7 @@ const SEARCH_DELAY_MS = 250;
 export function DocsPanel({ docs, onSearch, onClose = null }) {
   const [draft, setDraft] = useState(docs?.query || "");
   const timerRef = useRef(/** @type {number | null} */ (null));
+  const bodyRef = useRef(/** @type {HTMLDivElement | null} */ (null));
 
   useEffect(() => {
     setDraft(docs?.query || "");
@@ -34,6 +36,10 @@ export function DocsPanel({ docs, onSearch, onClose = null }) {
         SANITIZE_NAMED_PROPS: true,
       })
     : "", [body]);
+
+  useEffect(() => {
+    if (markup) typesetMath(bodyRef.current);
+  }, [markup]);
 
   const search = (value) => {
     const text = String(value || "").trim();
@@ -99,7 +105,7 @@ export function DocsPanel({ docs, onSearch, onClose = null }) {
                 : null}
               ${markup
                 ? html`
-                    <div class="sb-output-html sb-docs-body" onClick=${followRef}
+                    <div ref=${bodyRef} class="sb-output-html sb-docs-body" onClick=${followRef}
                       dangerouslySetInnerHTML=${{ __html: markup }}></div>
                   `
                 : null}

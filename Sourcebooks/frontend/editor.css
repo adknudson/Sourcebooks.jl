@@ -896,6 +896,11 @@ button.sb-explorer-target > .sb-trace-tag {
   height: auto;
 }
 
+/* Keep MathJax's hidden accessibility copy from adding scrollbars. */
+.sb-output-html mjx-assistive-mml {
+  height: 1px;
+}
+
 .sb-output-table {
   border-collapse: collapse;
   font-family: var(--mono);

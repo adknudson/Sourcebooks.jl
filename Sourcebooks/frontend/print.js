@@ -3,8 +3,10 @@ import htm from "htm";
 import { unpack } from "./msgpack.js";
 import { CellOutput } from "./components/CellOutput.js";
 import { summaryTitle, summaryWidth } from "./common/Summary.js";
+import { setupMathJax, typesetMath } from "./common/SetupMathJax.js";
 
 const html = htm.bind(h);
+setupMathJax();
 
 const params = new URLSearchParams(location.search);
 
@@ -61,6 +63,7 @@ try {
   host.replaceChildren();
   render(html`<${PrintReport} report=${report} />`, host);
   await document.fonts?.ready;
+  await typesetMath(host);
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   window.print();
 } catch {

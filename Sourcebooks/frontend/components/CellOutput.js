@@ -1,7 +1,8 @@
 import { h } from "preact";
-import { useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import DOMPurify from "../imports/DOMPurify.js";
+import { typesetMath } from "../common/SetupMathJax.js";
 
 const html = htm.bind(h);
 
@@ -13,11 +14,16 @@ const html = htm.bind(h);
 
 /** @param {{ body: string }} props */
 function RichHTML({ body }) {
+  const containerRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const markup = useMemo(() => DOMPurify.sanitize(body, {
     FORBID_TAGS: ["style"],
     SANITIZE_NAMED_PROPS: true,
   }), [body]);
-  return html`<div class="sb-output-html" dangerouslySetInnerHTML=${{ __html: markup }}></div>`;
+  useEffect(() => {
+    typesetMath(containerRef.current);
+  }, [markup]);
+  return html`<div ref=${containerRef} class="sb-output-html"
+    dangerouslySetInnerHTML=${{ __html: markup }}></div>`;
 }
 
 /** @param {{ output: TablePreview, onPage?: (page: number) => Promise<TablePage> }} props */

@@ -264,6 +264,12 @@ end
     @test oversized_image["truncated"]
     @test occursin("<strong>bold</strong>", render(ServerMarkdownPreview())["body"])
     @test occursin("<strong>bold</strong>", render(Markdown.parse("**bold**"))["body"])
+    inline_math = render(Markdown.parse("inline \$x^2\$ math"))
+    @test inline_math["mime"] == "text/html"
+    @test occursin("<span class=\"tex\">\$x^2\$</span>", inline_math["body"])
+    block_math = render(Markdown.parse("\$\$x^2\$\$"))
+    @test block_math["mime"] == "text/html"
+    @test occursin("<p class=\"tex\">\$\$x^2\$\$</p>", block_math["body"])
     @test render(ServerBrokenPreview())["body"] == "Error showing value: Cannot format preview"
     @test render([1, 2, 3])["mime"] == "text/plain"
 
@@ -1150,8 +1156,10 @@ end
             page = server_get("$base/edit?id=$session_id&token=$SERVER_TOKEN"; headers=Pair{String,String}[])
             @test page.status == 200
             @test occursin("text/html", HTTP.header(page, "Content-Type"))
-            @test occursin("/assets/editor.js", response_text(page))
-            @test !occursin(SERVER_TOKEN, response_text(page))
+            page_body = response_text(page)
+            @test occursin("/assets/editor.js", page_body)
+            @test occursin("mathjax@3.2.2", page_body)
+            @test !occursin(SERVER_TOKEN, page_body)
             @test occursin("sourcebooks_token=$SERVER_TOKEN", HTTP.header(page, "Set-Cookie"))
 
             snap_resp = server_get("$base/api/sessions/$session_id")
@@ -1204,6 +1212,7 @@ end
             page_body = response_text(page)
             @test occursin("summary.jl", page_body)
             @test occursin("/assets/print.js", page_body)
+            @test occursin("mathjax@3.2.2", page_body)
 
             all = server_get("$base/print/$session_id")
             @test all.status == 200
