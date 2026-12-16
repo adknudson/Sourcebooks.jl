@@ -91,6 +91,17 @@ end
     @test symbol.value_type === Int
 end
 
+@testitem "session_open: inspection reports the declared cell effect" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+    volatile_cell = Cell("seed = 1"; metadata=Dict("effect" => "volatile"))
+    plain_cell = Cell("value = 2")
+    sheet = Sourcebooks.SheetFile("main.jl"; cells=[volatile_cell, plain_cell])
+    s = open_project(write_temp_project([sheet]))
+
+    @test inspect(s, volatile_cell.id).effect === VOLATILE
+    @test inspect(s, plain_cell.id).effect === PURE
+    @test inspect(s).cells[1].effect === VOLATILE
+end
+
 @testitem "session_open: inspect reports tab order and symbol links" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
     s = open_project(SESSION_EXAMPLE_ROOT)
     report = inspect(s)

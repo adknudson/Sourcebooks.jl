@@ -22,14 +22,16 @@ end
 """
     CellInspection
 
-A read-only snapshot of one cell. `status` is `:ok`, `:error`, `:blocked`, or
-`:disabled`. `output` holds the cell result only when the status is `:ok`, and
-`error` holds the failure only when the status is `:error`.
+A read-only snapshot of one cell. `effect` is the declared `CellEffect`.
+`status` is `:ok`, `:error`, `:blocked`, or `:disabled`. `output` holds the cell
+result only when the status is `:ok`, and `error` holds the failure only when
+the status is `:error`.
 """
 struct CellInspection
     id::UUID
     sheet::Union{Nothing,String}
     layer::Symbol
+    effect::CellEffect
     status::Symbol
     code::String
     definitions::Vector{Symbol}
@@ -1540,6 +1542,7 @@ function inspect(s::Session, id::UUID)
         id,
         cell.sheet,
         cell.layer,
+        cell_effect(cell),
         status,
         cell.code,
         definitions,

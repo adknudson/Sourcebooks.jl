@@ -224,6 +224,56 @@ end
     @test reparsed == sheet
 end
 
+@testitem "format: cell effect tags default to pure" tags=[:format, :fast] setup=[FormatSetup] begin
+    @test cell_effect(Cell("x = 1")) === PURE
+
+    for (tag, effect) in (
+        ("pure", PURE),
+        ("everywhere", EVERYWHERE),
+        ("resource", RESOURCE),
+        ("volatile", VOLATILE),
+        ("impure", IMPURE),
+    )
+        cell = Cell("x = 1"; metadata=Dict("effect" => tag))
+        @test cell_effect(cell) === effect
+        @test cell.metadata["effect"] == tag
+    end
+
+    @test_throws ArgumentError Cell("x = 1"; metadata=Dict("effect" => "random"))
+    @test_throws ArgumentError Cell("x = 1"; metadata=Dict("effect" => 1))
+
+    @test Sourcebooks.validate_cell_metadata(Dict("effect" => "resource")) ==
+          Dict{String,Any}("effect" => "resource")
+    @test_throws ArgumentError Sourcebooks.validate_cell_metadata(Dict("effect" => "random"))
+    @test_throws ArgumentError Sourcebooks.validate_cell_metadata(Dict("effect" => 1))
+end
+
+@testitem "format: cell effect metadata round-trips" tags=[:format, :fast] setup=[FormatSetup] begin
+    text = """
+    ### A Sourcebooks.jl sheet ###
+    # v0.1.0
+
+    # ╔═╡ 44000000-0000-4000-8000-000000000001
+    # ╠═╡ effect = "volatile"
+    seed = 1
+
+    # ╔═╡ Cell order:
+    # ╠═44000000-0000-4000-8000-000000000001
+    """
+
+    sheet = Sourcebooks.parse_sheet(text; name="main.jl")
+    cell = only(sheet.cells)
+    @test cell.metadata == Dict{String,Any}("effect" => "volatile")
+    @test cell_effect(cell) === VOLATILE
+
+    reparsed = Sourcebooks.parse_sheet(Sourcebooks.format_sheet(sheet); name="main.jl")
+    @test reparsed == sheet
+    @test cell_effect(only(reparsed.cells)) === VOLATILE
+
+    bad = replace(text, "volatile" => "sometimes")
+    @test_throws ArgumentError Sourcebooks.parse_sheet(bad; name="main.jl")
+end
+
 @testitem "format: summary card metadata round-trip" tags=[:format, :fast] setup=[FormatSetup] begin
     text = """
     ### A Sourcebooks.jl sheet ###

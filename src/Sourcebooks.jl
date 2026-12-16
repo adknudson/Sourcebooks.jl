@@ -36,6 +36,7 @@ include("docs.jl")
 include("server/server.jl")
 
 export Cell
+export CellEffect, cell_effect, PURE, EVERYWHERE, RESOURCE, VOLATILE, IMPURE
 export ProjectTopology, analyze
 export CyclicReferenceError, MultipleDefinitionsError, LayerError, SheetLayerError, SheetCycleError, CellParseError, MultipleExpressionsError
 export Session, SessionStats, open_project, new_project, normalize_module_name, save_project, inspect, value
