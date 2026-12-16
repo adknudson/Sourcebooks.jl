@@ -26,6 +26,8 @@ const html = htm.bind(h);
  *   focusAfterCreation: boolean,
  *   isFirst: boolean,
  *   dependency?: import("../common/Dependencies.js").DependencyRole,
+ *   editEntry?: any,
+ *   onEditValue?: (entry: any, anchor: Element) => void,
  *   onChangeCode: (cellId: string, code: string) => void,
  *   onRunCell: (cellId: string) => void,
  *   onRunAndAdd: (cellId: string) => void,
@@ -58,6 +60,8 @@ export function Cell({
   focusAfterCreation,
   isFirst,
   dependency,
+  editEntry = null,
+  onEditValue,
   onChangeCode,
   onRunCell,
   onRunAndAdd,
@@ -141,6 +145,15 @@ export function Cell({
       </div>
 
       <div class="sb-cell-actions" ref=${menuRef}>
+        ${editEntry
+          ? html`
+              <button
+                type="button"
+                class="secondary sb-edit-value-btn"
+                onClick=${(event) => onEditValue?.(editEntry, event.currentTarget)}
+              >Edit Value</button>
+            `
+          : null}
         <button
           type="button"
           class="sb-icon-btn"

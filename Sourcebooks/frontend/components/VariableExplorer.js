@@ -8,12 +8,15 @@ const layers = ["calculation", "summary"];
 
 /**
  * @typedef {{ name: string, cell: string, sheet: string, layer: string,
- *   status: string, value_type: string | null, preview: string | null }} CatalogEntry
+ *   status: string, value_type: string | null, preview: string | null,
+ *   visual_editor?: { kind: string, options: Record<string, any> } | null,
+ *   editable?: boolean, edit_reason?: string | null }} CatalogEntry
  * @param {{ entries: CatalogEntry[], activeSheet: { name: string, kind: "calculation" | "summary" } | null,
  *   marks: Map<string, import("../common/Dependencies.js").DependencyRole>, tracedCell: string | null,
- *   onJump: (id: string) => void, onTrace: (id: string | null) => void }} props
+ *   onJump: (id: string) => void, onTrace: (id: string | null) => void,
+ *   onEditValue: (entry: CatalogEntry, anchor: Element) => void }} props
  */
-export function VariableExplorer({ entries, activeSheet, marks, tracedCell, onJump, onTrace }) {
+export function VariableExplorer({ entries, activeSheet, marks, tracedCell, onJump, onTrace, onEditValue }) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState("project");
   const [projectLayer, setProjectLayer] = useState("all");
@@ -88,6 +91,15 @@ export function VariableExplorer({ entries, activeSheet, marks, tracedCell, onJu
                         ${entry.preview !== null ? html`<code class="sb-explorer-preview" title=${entry.preview}>${entry.preview}</code>` : null}
                         ${mark ? html`<span class="sb-trace-tag">${dependencyLabels[mark]}</span>` : null}
                       </button>
+                      ${entry.editable && entry.visual_editor
+                        ? html`
+                            <button type="button" class="secondary sb-explorer-edit-btn"
+                              title=${entry.edit_reason ?? `Edit ${entry.name}`}
+                              onClick=${(event) => onEditValue?.(entry, event.currentTarget)}>
+                              Edit Value
+                            </button>
+                          `
+                        : null}
                       <button type="button" class="secondary sb-explorer-trace-btn"
                         aria-label=${`Trace ${entry.name}`} aria-pressed=${tracedCell === entry.cell}
                         onClick=${() => onTrace(tracedCell === entry.cell ? null : entry.cell)}>Trace</button>
