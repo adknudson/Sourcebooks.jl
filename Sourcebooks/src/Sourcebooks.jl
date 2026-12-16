@@ -33,6 +33,7 @@ include("session.jl")
 include("completions.jl")
 include("packages.jl")
 include("catalog.jl")
+include("visual_editors.jl")
 include("docs.jl")
 include("server/server.jl")
 

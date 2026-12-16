@@ -6,8 +6,8 @@
 end
 
 @testitem "visual editor interface: defaults and descriptors" tags=[:catalog, :fast] setup=[VisualEditorInterfaceSetup] begin
-    @test visual_editor(Int) === nothing
-    @test !has_visual_editor(Int)
+    @test visual_editor(Regex) === nothing
+    @test !has_visual_editor(Regex)
 
     @test ScalarEditor() isa VisualEditorKind
     @test VectorEditor() isa VisualEditorKind

@@ -82,10 +82,14 @@ end
         :total, :left_sum, :right_sum, :weighted_sum,
     ]
     @test all(entry -> entry.status === :ok, entries)
-    @test all(entry -> entry.visual_editor === nothing, entries)
-    @test inspect(s).stats.cells_evaluated == 9
-
     index = catalog_by_name(s)
+    @test index[:headline].visual_editor === nothing
+    @test index[:left].visual_editor == VectorEditor()
+    @test index[:right].visual_editor == VectorEditor()
+    @test index[:weight].visual_editor === nothing
+    @test index[:summary_table].visual_editor === nothing
+    @test index[:weighted_sum].visual_editor === nothing
+    @test inspect(s).stats.cells_evaluated == 9
     @test index[:left].sheet == "inputs.jl"
     @test index[:left].layer === :calculation
     @test index[:left].value_type === typeof(value(s, :left))
@@ -265,10 +269,19 @@ end
         @test entry.value_type === VisualEditorPlugin.Widget
         @test entry.visual_editor == ScalarEditor()
         @test Sourcebooks.has_visual_editor(VisualEditorPlugin.Widget)
+        payload_entry = only(filter(item -> item["name"] == "widget",
+            Sourcebooks.catalog_state_payload(s)))
+        @test payload_entry["visual_editor"]["kind"] == "scalar"
 
         update_cell!(s, entry.cell, "mystery = VisualEditorPlugin.Mystery()")
         mystery = only(catalog(s))
         @test mystery.value_type === VisualEditorPlugin.Mystery
         @test mystery.visual_editor == CustomEditor(:missing_widget)
+        mystery_entry = only(filter(item -> item["name"] == "mystery",
+            Sourcebooks.catalog_state_payload(s)))
+        @test mystery_entry["visual_editor"]["kind"] == "custom"
+        @test mystery_entry["visual_editor"]["options"]["id"] == "missing_widget"
+        @test mystery_entry["editable"] === false
+        @test occursin("custom", lowercase(mystery_entry["edit_reason"]))
     end
 end

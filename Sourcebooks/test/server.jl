@@ -119,6 +119,47 @@ end
     @test isfile(joinpath(frontend, "components", "ThemePicker.js"))
 end
 
+@testitem "server: visual value edits save through the session" tags=[:server, :slow] setup=[ServerSetup] begin
+    state, _ = start_test_server()
+    try
+        root = copy_server_example()
+        id, running = Sourcebooks.open_session!(state, root)
+        snap_url = "http://127.0.0.1:$(state.port)/api/sessions/$id"
+        initial = response_msgpack(server_get(snap_url))
+        entries = Dict(entry["name"] => entry for entry in initial["catalog"])
+        @test entries["weight"]["visual_editor"] === nothing
+        @test entries["weight"]["editable"] === false
+        @test entries["right"]["visual_editor"]["kind"] == "vector"
+        @test entries["right"]["editable"] === true
+        @test entries["left"]["visual_editor"]["kind"] == "vector"
+        @test entries["left"]["editable"] === false
+        @test entries["total"]["editable"] === false
+        @test entries["total"]["edit_reason"] isa String
+
+        data = Sourcebooks.worker_read(running, "visual_edit_data", Dict("name" => "right"))
+        @test data["editor_kind"] == "vector"
+        @test data["items"] == [5, 7]
+
+        frame, _ = server_apply!(state, id, "update_visual_value",
+            Dict("name" => "right", "value" => [5, 8]))
+        right_id = "10000000-0000-4000-8000-000000000002"
+        total_id = "20000000-0000-4000-8000-000000000004"
+        @test frame.session["cells"][right_id]["code"] == "right = [5, 8]"
+        @test frame.session["cells"][right_id]["status"] == "ok"
+        @test frame.session["cells"][total_id]["output"]["body"] == "18"
+        saved = read(joinpath(root, "src", "inputs.jl"), String)
+        @test occursin("right = [5, 8]", saved)
+        fresh = Sourcebooks.call_worker_snapshot(running.worker)
+        @test only(filter(e -> e["name"] == "right", fresh["catalog"]))["editable"] === true
+
+        @test_throws Sourcebooks.WorkerActionError server_apply!(state, id, "update_visual_value",
+            Dict("name" => "right", "value" => [5, "bad"]))
+        @test occursin("right = [5, 8]", read(joinpath(root, "src", "inputs.jl"), String))
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
 @testitem "server: asset content types" tags=[:server, :slow] setup=[ServerSetup] begin
     @test Sourcebooks.asset_content_type("app.js") == "text/javascript; charset=utf-8"
     @test Sourcebooks.asset_content_type("app.css") == "text/css; charset=utf-8"
@@ -1142,6 +1183,8 @@ end
             @test entries["weight"] == Dict(
                 "name" => "weight", "cell" => weight_cell["id"], "sheet" => "inputs.jl",
                 "layer" => "calculation", "status" => "ok", "value_type" => string(Int), "preview" => "1",
+                "visual_editor" => nothing,
+                "editable" => false, "edit_reason" => "This value type has no visual editor.",
             )
             @test entries["headline"]["layer"] == "summary"
             @test entries["headline"]["preview"] == "Total across branches: 17"

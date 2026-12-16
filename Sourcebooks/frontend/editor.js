@@ -62,6 +62,7 @@ import { ProcessPanel } from "./components/ProcessPanel.js";
 import { ProjectTree } from "./components/ProjectTree.js";
 import { TextViewer } from "./components/TextViewer.js";
 import { VariableExplorer } from "./components/VariableExplorer.js";
+import { VisualValueEditor } from "./components/VisualValueEditor.js";
 import { ThemePicker } from "./components/ThemePicker.js";
 import { getThemePayload, initTheme, subscribeTheme } from "./theme.js";
 
@@ -129,6 +130,7 @@ function EditorApp() {
   const [tabDropTarget, setTabDropTarget] = useState(/** @type {string | null} */ (null));
   const [focusedCell, setFocusedCell] = useState(/** @type {string | null} */ (null));
   const [traceCell, setTraceCell] = useState(/** @type {string | null} */ (null));
+  const [valueEditTarget, setValueEditTarget] = useState(/** @type {{ name: string, kind: string, anchor: Element | null } | null} */ (null));
   const [themeError, setThemeError] = useState(() => getThemePayload()?.error || "");
   const [layout, setLayout] = useState(() => defaultLayout());
   const [layoutWarning, setLayoutWarning] = useState("");
@@ -598,6 +600,21 @@ function EditorApp() {
   const focusedHere = focusedCell && session?.cells?.[focusedCell]?.sheet === activeSheet ? focusedCell : null;
   const marks = useMemo(() => dependencyMarks(graph, tracedCell ?? focusedHere, tracedCell !== null),
     [graph, tracedCell, focusedHere]);
+  const editableByCell = useMemo(() => {
+    const entries = new Map();
+    for (const entry of session?.catalog ?? []) {
+      if (entry.editable && entry.visual_editor) entries.set(entry.cell, entry);
+    }
+    return entries;
+  }, [session?.catalog]);
+  const handleEditValue = useCallback((entry, anchor) => {
+    setValueEditTarget({
+      name: entry.name,
+      kind: entry.visual_editor?.kind ?? "scalar",
+      anchor: anchor ?? null,
+    });
+  }, []);
+  const closeValueEditor = useCallback(() => setValueEditTarget(null), []);
 
   const dirtyCellIds = useMemo(() => {
     if (!session) return [];
@@ -1252,6 +1269,7 @@ function EditorApp() {
           tracedCell=${tracedCell}
           onJump=${handleJumpToCell}
           onTrace=${setTraceCell}
+          onEditValue=${handleEditValue}
         />
       `;
     }
@@ -1476,6 +1494,8 @@ function EditorApp() {
                             focusAfterCreation=${focusCell?.groupId === group.id && focusCell?.cellId === cell.id}
                             isFirst=${index === 0}
                             dependency=${marks.get(cell.id)}
+                            editEntry=${editableByCell.get(cell.id) ?? null}
+                            onEditValue=${handleEditValue}
                             onChangeCode=${handleChangeCode}
                             onRunCell=${handleRunCell}
                             onRunAndAdd=${(id) => handleRunAndAdd(group.id, id)}
@@ -1987,6 +2007,18 @@ function EditorApp() {
               class="sb-tool-drag-ghost"
               style=${`left: ${toolDrag.x}px; top: ${toolDrag.y}px;`}
             >${toolTitle(toolDrag.toolId)}</div>
+          `
+        : null}
+
+      ${valueEditTarget
+        ? html`
+            <${VisualValueEditor}
+              key=${`${valueEditTarget.name}:${valueEditTarget.kind}`}
+              target=${valueEditTarget}
+              request=${request}
+              sendAction=${sendAction}
+              onClose=${closeValueEditor}
+            />
           `
         : null}
 
