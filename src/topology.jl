@@ -492,11 +492,23 @@ function sort_sheets_included(adjacency::Dict{String,Vector{String}}, sheets::Ve
     return order
 end
 
+struct CellAnalysis
+    code::String
+    sheet::Union{Nothing,String}
+    parsed::Any
+    syntax_message::Union{Nothing,String}
+    multiple_expressions::Bool
+    symbols::Any
+    node::Any
+end
+
 """
     ProjectTopology
 
 The static shape of a whole project: which cells run, in which order, what
 each cell's status is, and which sheets must be included first.
+`analysis_cache` holds the per-cell parse and dependency results so a later
+analysis can reuse cells whose source did not change.
 """
 struct ProjectTopology
     topology::PlutoDependencyExplorer.NotebookTopology
@@ -505,6 +517,7 @@ struct ProjectTopology
     diagnostics::Dict{UUID,Exception}
     include_order::Vector{String}
     sheet_order::Vector{String}
+    analysis_cache::Dict{UUID,CellAnalysis}
 end
 
 function same_reactive_node(old::ExpressionExplorer.ReactiveNode,
@@ -626,20 +639,46 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
     # so keep its definitions in the graph and block its dependents.
     parsed = Dict{Cell,Expr}()
     parse_errors = Dict{Cell,Exception}()
+    symstates = Dict{Cell,ExpressionExplorer.SymbolsState}()
+    nodes = Dict{Cell,ExpressionExplorer.ReactiveNode}()
+    analysis_cache = Dict{UUID,CellAnalysis}()
     for cell in cells
         cell.disabled && continue
+        cached = previous === nothing ? nothing : get(previous.analysis_cache, cell.id, nothing)
+        if cached !== nothing && cached.code == cell.code && cached.sheet == cell.sheet
+            if cached.syntax_message !== nothing
+                parse_errors[cell] = CellParseError(cell, cached.syntax_message)
+            else
+                parsed[cell] = cached.parsed
+                cached.multiple_expressions &&
+                    (parse_errors[cell] = MultipleExpressionsError(cell))
+                symstates[cell] = cached.symbols
+                nodes[cell] = cached.node
+            end
+            analysis_cache[cell.id] = cached
+            continue
+        end
+
         expr = Meta.parseall(cell.code; filename=cell_filename(cell))
         broken = find_parse_error(expr)
         if broken !== nothing
-            parse_errors[cell] = CellParseError(cell, sprint(showerror, broken))
-        elseif top_level_expression_count(expr) > 1
-            # The cell parses, so its definitions still block dependents. Keep it
-            # in the graph but out of the run.
-            parse_errors[cell] = MultipleExpressionsError(cell)
-            parsed[cell] = expr
-        else
-            parsed[cell] = expr
+            message = sprint(showerror, broken)
+            parse_errors[cell] = CellParseError(cell, message)
+            analysis_cache[cell.id] = CellAnalysis(cell.code, cell.sheet, nothing,
+                message, false, nothing, nothing)
+            continue
         end
+        parsed[cell] = expr
+        multiple = top_level_expression_count(expr) > 1
+        # The cell parses, so its definitions still block dependents. Keep it
+        # in the graph but out of the run.
+        multiple && (parse_errors[cell] = MultipleExpressionsError(cell))
+        symstate = ExpressionExplorer.compute_symbols_state(expr)
+        symstates[cell] = symstate
+        node = ExpressionExplorer.ReactiveNode(symstate)
+        nodes[cell] = node
+        analysis_cache[cell.id] = CellAnalysis(cell.code, cell.sheet, expr,
+            nothing, multiple, symstate, node)
     end
 
     statuses = Dict{UUID,Symbol}()
@@ -656,12 +695,6 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
     end
 
     active = Cell[cell for cell in cells if !cell.disabled && haskey(parsed, cell)]
-    symstates = Dict{Cell,ExpressionExplorer.SymbolsState}(
-        cell => ExpressionExplorer.compute_symbols_state(parsed[cell]) for cell in active
-    )
-    nodes = Dict{Cell,ExpressionExplorer.ReactiveNode}(
-        cell => ExpressionExplorer.ReactiveNode(symstates[cell]) for cell in active
-    )
     topology = build_notebook_topology(active, parsed, nodes)
 
     # Check sheet-kind and layer rules before cycle detection so layer violations
@@ -740,6 +773,7 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
         diagnostics,
         include_order,
         sheets,
+        analysis_cache,
     )
 end
 

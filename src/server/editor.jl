@@ -1,6 +1,71 @@
 const MAX_DIAGNOSTIC_CHARS = 8_000
 const MAX_CATALOG_PREVIEW_BYTES = 120
 const RESTART_WAIT_REPORT_SECONDS = 0.25
+const OUTPUT_RENDERER_VERSION = 1
+const MAX_PAYLOAD_CACHE_ENTRIES = 1024
+
+struct RenderedOutputEntry
+    run_id::Int
+    key::Any
+    value::Any
+    output::Any
+end
+
+struct CatalogPreviewCacheEntry
+    cell::UUID
+    run_id::Int
+    value::Any
+    value_type::Any
+    type_preview::Union{Nothing,String}
+    preview::Union{Nothing,String}
+end
+
+"""
+    PayloadCache(; max_entries=MAX_PAYLOAD_CACHE_ENTRIES)
+
+Per-session memory cache for rendered outputs and catalog previews. Each map
+holds at most `max_entries` entries. The cache never reaches the project files
+or the saved payload.
+"""
+mutable struct PayloadCache
+    const rendered::Dict{UUID,RenderedOutputEntry}
+    const catalog::Dict{Symbol,CatalogPreviewCacheEntry}
+    const max_entries::Int
+end
+
+function PayloadCache(; max_entries::Int=MAX_PAYLOAD_CACHE_ENTRIES)
+    max_entries >= 0 || throw(ArgumentError("The payload cache bound cannot be negative."))
+    return PayloadCache(Dict{UUID,RenderedOutputEntry}(),
+        Dict{Symbol,CatalogPreviewCacheEntry}(), max_entries)
+end
+
+function Base.empty!(cache::PayloadCache)
+    empty!(cache.rendered)
+    empty!(cache.catalog)
+    return cache
+end
+
+function cache_put!(dict::AbstractDict, key, value, limit::Int)
+    limit <= 0 && return dict
+    if !haskey(dict, key) && length(dict) >= limit
+        delete!(dict, first(keys(dict)))
+    end
+    dict[key] = value
+    return dict
+end
+
+function output_render_key(table_rows::Int)
+    return (
+        OUTPUT_RENDERER_VERSION,
+        table_rows,
+        MAX_OUTPUT_BYTES,
+        TABLE_PAGE_ROWS,
+        TABLE_PREVIEW_COLUMNS,
+        TABLE_FIELD_BYTES,
+        get(ENV, "LANG", nothing),
+        get(ENV, "LC_ALL", nothing),
+    )
+end
 
 const EDITOR_MESSAGE_TYPES = Set((
     "subscribe",
@@ -123,24 +188,29 @@ function visible_cell_output(session::Session, cell::Cell)
 end
 
 function rendered_cell_output(session::Session, cell::Cell,
-    rendered_outputs::Union{Nothing,Dict{UUID,Tuple{Int,Any}}}=nothing,
+    cache::Union{Nothing,PayloadCache}=nothing; table_rows::Int=TABLE_PAGE_ROWS,
 )
     value = visible_cell_output(session, cell)
     value === nothing && return nothing
-    rendered_outputs === nothing && return render_cell_output(value)
+    cache === nothing && return render_cell_output(value; table_rows=table_rows)
 
     run_id = get(session.output_runs, cell.id, 0)
-    cached = get(rendered_outputs, cell.id, nothing)
-    cached !== nothing && cached[1] == run_id && return cached[2]
+    key = output_render_key(table_rows)
+    cached = get(cache.rendered, cell.id, nothing)
+    if cached !== nothing && cached.run_id == run_id && cached.key == key &&
+       cached.value === value
+        return cached.output
+    end
 
-    rendered = render_cell_output(value)
-    rendered_outputs[cell.id] = (run_id, rendered)
+    rendered = render_cell_output(value; table_rows=table_rows)
+    cache_put!(cache.rendered, cell.id,
+        RenderedOutputEntry(run_id, key, value, rendered), cache.max_entries)
     return rendered
 end
 
 function cell_state_payload(session::Session, cell::Cell;
     include_output::Bool=true,
-    rendered_outputs::Union{Nothing,Dict{UUID,Tuple{Int,Any}}}=nothing,
+    cache::Union{Nothing,PayloadCache}=nothing,
 )
     inspected = inspect(session, cell.id)
     runtime_ns = haskey(session.runtimes, cell.id) ? round(Int64, session.runtimes[cell.id] * 1e9) : nothing
@@ -168,7 +238,7 @@ function cell_state_payload(session::Session, cell::Cell;
         "error" => cell_error_payload(session, cell, inspected.status),
     )
     if include_output
-        payload["output"] = rendered_cell_output(session, cell, rendered_outputs)
+        payload["output"] = rendered_cell_output(session, cell, cache)
     end
     return payload
 end
@@ -183,16 +253,73 @@ function catalog_preview(value)
     end
 end
 
-function catalog_state_payload(session::Session)
-    return [Dict(
-        "name" => string(entry.name),
-        "cell" => string(entry.cell),
-        "sheet" => entry.sheet,
-        "layer" => string(entry.layer),
-        "status" => string(entry.status),
-        "value_type" => isnothing(entry.value_type) ? nothing : catalog_preview(entry.value_type),
-        "preview" => isnothing(entry.value_type) ? nothing : catalog_preview(value(session, entry.name)),
-    ) for entry in catalog(session)]
+function cached_catalog_preview(session::Session, entry::CatalogEntry,
+    cache::PayloadCache,
+)
+    bound_value = value(session, entry.name)
+    run_id = get(session.output_runs, entry.cell, 0)
+    cached = get(cache.catalog, entry.name, nothing)
+    if cached !== nothing && cached.cell == entry.cell && cached.run_id == run_id &&
+       cached.value === bound_value && cached.value_type === entry.value_type
+        return cached.type_preview, cached.preview
+    end
+
+    type_preview = catalog_preview(entry.value_type)
+    preview = catalog_preview(bound_value)
+    cache_put!(cache.catalog, entry.name,
+        CatalogPreviewCacheEntry(entry.cell, run_id, bound_value, entry.value_type,
+            type_preview, preview),
+        cache.max_entries)
+    return type_preview, preview
+end
+
+function catalog_state_payload(session::Session,
+    cache::Union{Nothing,PayloadCache}=nothing,
+)
+    entries = catalog(session)
+    payload = Dict{String,Any}[]
+    seen = Set{Symbol}()
+    for entry in entries
+        type_preview = nothing
+        preview = nothing
+        if entry.value_type !== nothing
+            push!(seen, entry.name)
+            if cache === nothing
+                type_preview = catalog_preview(entry.value_type)
+                preview = catalog_preview(value(session, entry.name))
+            else
+                type_preview, preview = cached_catalog_preview(session, entry, cache)
+            end
+        end
+        push!(payload, Dict(
+            "name" => string(entry.name),
+            "cell" => string(entry.cell),
+            "sheet" => entry.sheet,
+            "layer" => string(entry.layer),
+            "status" => string(entry.status),
+            "value_type" => type_preview,
+            "preview" => preview,
+        ))
+    end
+    cache === nothing || filter!(pair -> pair.first in seen, cache.catalog)
+    return payload
+end
+
+function prune_payload_cache!(cache::PayloadCache, session::Session)
+    filter!(cache.rendered) do pair
+        id, entry = pair
+        haskey(session.cells, id) || return false
+        entry.run_id == get(session.output_runs, id, 0) || return false
+        return entry.value === get(session.outputs, id, nothing)
+    end
+    filter!(cache.catalog) do pair
+        name, entry = pair
+        cell_id = get(session.symbol_links, name, nothing)
+        cell_id === nothing && return false
+        cell_id == entry.cell || return false
+        return entry.run_id == get(session.output_runs, cell_id, 0)
+    end
+    return cache
 end
 
 function session_sheets_payload(session::Session)
@@ -217,7 +344,7 @@ function session_stats_payload(session::Session)
 end
 
 function session_state_payload(id::UUID, session::Session;
-    rendered_outputs::Union{Nothing,Dict{UUID,Tuple{Int,Any}}}=nothing,
+    cache::Union{Nothing,PayloadCache}=nothing,
 )
     import_error = if session.import_error === nothing
         nothing
@@ -225,13 +352,11 @@ function session_state_payload(id::UUID, session::Session;
         truncate_text(Base.invokelatest(sprint, showerror, session.import_error))
     end
     cells = Dict{String,Any}(
-        string(cell.id) => cell_state_payload(session, cell; rendered_outputs=rendered_outputs)
+        string(cell.id) => cell_state_payload(session, cell; cache=cache)
         for cell in ordered_cells(session)
     )
-    if rendered_outputs !== nothing
-        # The worker removes cached renders for deleted cells to bound memory.
-        filter!(pair -> haskey(session.cells, pair.first), rendered_outputs)
-    end
+    catalog_payload = catalog_state_payload(session, cache)
+    cache === nothing || prune_payload_cache!(cache, session)
     return Dict(
         "id" => string(id),
         "name" => session.project.name,
@@ -243,7 +368,7 @@ function session_state_payload(id::UUID, session::Session;
         "include_order" => copy(session.project.includes),
         "sheets" => session_sheets_payload(session),
         "cells" => cells,
-        "catalog" => catalog_state_payload(session),
+        "catalog" => catalog_payload,
         "stats" => session_stats_payload(session),
     )
 end

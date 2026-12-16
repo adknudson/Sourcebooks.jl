@@ -1,16 +1,18 @@
-# Reactivity benchmark
+# Benchmarks
 
-`reactivity.jl` measures the cost of one project action. It prints latency,
-allocations, and the `inspect(s).stats` counters for each action.
+`reactivity.jl` measures the cost of one project action. `payload.jl` measures
+building and encoding a full session payload for the example project.
 
-## Run it
+## Run them
 
 ```sh
 julia --project=. benchmark/reactivity.jl
+julia --project=. benchmark/payload.jl
 ```
 
-The script builds a throwaway package in a temporary directory. It does not
-touch the repository or the example project.
+The reactivity script builds a throwaway package in a temporary directory. It
+does not touch the repository or the example project. The payload script opens
+`examples/reactive_project` read-only.
 
 ## Synthetic project
 
@@ -56,6 +58,44 @@ The warm branch edit meets the initial target of 50 ms p95. The topology pass
 is the main fixed cost of an edit. The engine can reuse the cell execution
 order when the cell graph stays the same. It recalculates the sheet include
 order because an edit can change which references run at load time.
+
+### After per-cell analysis cache
+
+Recorded on 2026-12-15 with Julia 1.13.4 on the same machine. The analysis now
+reuses the parse and dependency result for every cell whose source did not
+change. The topology column drops from about 20 ms to about 5 ms per edit.
+
+| Action | Samples | p50 | p95 | Allocations | Topology | Evaluate | Analyzed | Evaluated |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cold open | 5 | 795.8 ms | 826.5 ms | 410.1 MiB | 513.5 ms | 259.5 ms | 997 | 997 |
+| No-op code update | 20 | 6.0 ms | 7.1 ms | 7.5 MiB | 5.0 ms | 12.0 us | 997 | 0 |
+| Warm branch edit | 120 | 8.8 ms | 10.5 ms | 9.2 MiB | 5.0 ms | 1.1 ms | 997 | 3 |
+| Wide helper edit | 10 | 673.4 ms | 732.6 ms | 386.9 MiB | 5.8 ms | 245.3 ms | 997 | 985 |
+
+Cold open does not have a previous analysis, so it keeps parsing every cell.
+
+## Payload benchmark
+
+`payload.jl` builds a full session payload for `examples/reactive_project` and
+encodes it with MsgPack. It reports the uncached path and the path with one
+per-session `PayloadCache` reused across warmup and samples.
+
+Before the cache, on `main`, the payload path took about 2.6 ms p50 with
+632.4 KiB allocated per sample. The table records the run from 2026-12-15 with
+Julia 1.13.4 on the same machine.
+
+| Action | Samples | p50 | p95 | Allocations | Encoded |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Uncached snapshot | 30 | 2.5 ms | 3.6 ms | 649.4 KiB | 5485 B |
+| Cached snapshot | 30 | 185.5 us | 265.6 us | 122.1 KiB | 5485 B |
+| Cached after edit | 30 | 189.0 us | 284.8 us | 122.1 KiB | 5489 B |
+| Uncached after edit | 30 | 2.5 ms | 3.8 ms | 649.4 KiB | 5489 B |
+
+The cached update after a cell edit reuses rendered outputs and catalog
+previews for the unchanged cells. It keeps edge times below 300 us p95, and
+the uncached rows match the baseline. Render cache keys include the renderer
+version, table row limit, output limits, and locale. A cell edit changes the
+run counter, so the edited cell renders again.
 
 ## Reading the numbers
 
