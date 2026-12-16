@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="/assets/style.css">
   <link rel="stylesheet" href="/assets/editor.css">
   <link rel="stylesheet" href="/assets/print.css">
+  <link rel="sourcebooks-external-source" id="MathJax-script"
+    href="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg-full.js" type="text/javascript">
   <script type="importmap">
     {
       "imports": {
@@ -19,7 +21,7 @@
     }
   </script>
 </head>
-<body class="print-body">
+<body class="print-body no-MathJax">
   <div id="print-app"><p class="print-boot">Loading report…</p></div>
   <noscript>Sourcebooks needs JavaScript to print.</noscript>
   <script type="application/octet-stream" id="print-report">{{SOURCEBOOKS_PRINT_REPORT}}</script>

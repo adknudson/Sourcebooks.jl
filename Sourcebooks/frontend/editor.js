@@ -64,6 +64,7 @@ import { TextViewer } from "./components/TextViewer.js";
 import { VariableExplorer } from "./components/VariableExplorer.js";
 import { VisualValueEditor } from "./components/VisualValueEditor.js";
 import { ThemePicker } from "./components/ThemePicker.js";
+import { setupMathJax } from "./common/SetupMathJax.js";
 import { getThemePayload, initTheme, subscribeTheme } from "./theme.js";
 
 const html = htm.bind(h);
@@ -2065,6 +2066,7 @@ function EditorApp() {
   `;
 }
 
+setupMathJax();
 initTheme().finally(() => {
   const app = document.getElementById("app");
   app.replaceChildren();

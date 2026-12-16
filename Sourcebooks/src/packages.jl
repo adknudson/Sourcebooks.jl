@@ -48,6 +48,68 @@ function manifest_versions(root::AbstractString)
     return versions
 end
 
+"""
+    project_text_with_markdown_dependency(text, project_name)
+
+Return updated `Project.toml` text that declares Markdown as a dependency, or
+`nothing` when the file already has it or the workbook module is named
+`Markdown`. Other metadata and comments stay in place when possible.
+"""
+function project_text_with_markdown_dependency(text::AbstractString,
+    project_name::AbstractString,
+)
+    project_name == "Markdown" && return nothing
+    data = try
+        TOML.parse(text)
+    catch
+        return nothing
+    end
+    toml_name = get(data, "name", nothing)
+    toml_name isa AbstractString && toml_name == "Markdown" && return nothing
+
+    deps = get(data, "deps", nothing)
+    deps isa AbstractDict && haskey(deps, "Markdown") && return nothing
+
+    lines = split(String(text), '\n'; keepempty=true)
+    header = findfirst(line -> occursin(r"^\s*\[deps\]\s*(#.*)?$", line), lines)
+    dependency_line = "Markdown = \"$MARKDOWN_STDLIB_UUID\""
+    if header !== nothing
+        insert!(lines, header + 1, dependency_line)
+        return join(lines, '\n')
+    end
+
+    if deps isa AbstractDict
+        updated = Dict{String,Any}(data)
+        merged = Dict{String,Any}(String(name) => value for (name, value) in deps)
+        merged["Markdown"] = MARKDOWN_STDLIB_UUID
+        updated["deps"] = merged
+        return sprint(io -> TOML.print(io, updated; sorted=true))
+    end
+
+    base = String(text)
+    isempty(base) || endswith(base, "\n") || (base *= "\n")
+    separator = isempty(base) || endswith(base, "\n\n") ? "" : "\n"
+    return base * separator * "[deps]\n$dependency_line\n"
+end
+
+"""
+    ensure_project_markdown_dependency(root, project_name)
+
+Add Markdown to the `Project.toml` dependencies under `root` when needed. A
+missing `Project.toml` is left absent so export folders keep their layout.
+"""
+function ensure_project_markdown_dependency(root::AbstractString,
+    project_name::AbstractString,
+)
+    project_toml = joinpath(String(root), "Project.toml")
+    isfile(project_toml) || return false
+    original = read(project_toml, String)
+    updated = project_text_with_markdown_dependency(original, project_name)
+    updated === nothing && return false
+    replace_files([project_toml => updated])
+    return true
+end
+
 const REGISTRY_NAMES = Ref{Union{Nothing,Vector{String}}}(nothing)
 const REGISTRY_NAMES_LOCK = ReentrantLock()
 
@@ -246,7 +308,8 @@ function project_protected_dependencies(root::AbstractString)
     catch
         return Set{String}()
     end
-    protected = Set{String}()
+    # Markdown is a runtime dependency even without a user import line.
+    protected = Set{String}(("Markdown",))
     for section in ("extras", "weakdeps")
         entries = get(project, section, nothing)
         entries isa AbstractDict || continue
@@ -262,7 +325,8 @@ end
 
 Direct dependencies that nothing in the project references. A name in
 `[extras]` or `[weakdeps]` is never removed, because a test or a weak
-dependency target can need it without a sheet using it.
+dependency target can need it without a sheet using it. Markdown is never
+removed because every workbook uses it at runtime.
 """
 function unreferenced_dependencies(root::AbstractString, lines)
     dependencies = project_dependency_versions(root)
@@ -306,13 +370,16 @@ end
     package_inventory(root)
 
 Return the direct dependencies and the registry names that are not yet in the
-project. The result feeds the Imports pane completion list and its status icons.
+project. The result feeds the Imports pane completion list and its status
+icons. The automatic Markdown dependency is omitted because users do not manage
+it in the Imports pane.
 """
 function package_inventory(root::AbstractString)
     dependencies = project_dependency_versions(root)
     installed = [
         Dict{String,Any}("name" => name, "version" => dependencies[name])
         for name in sort!(collect(keys(dependencies)))
+        if name != "Markdown"
     ]
     available = String[]
     for name in registry_package_names()

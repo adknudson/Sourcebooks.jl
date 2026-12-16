@@ -47,6 +47,7 @@ export function ImportsPanel({
       <div class="sb-tool-intro">
         <p class="hint">
           Shared <code>using</code> and <code>import</code> lines in the project module.
+          <code>md"..."</code> is always available and needs no import line.
         </p>
         ${onClose
           ? html`

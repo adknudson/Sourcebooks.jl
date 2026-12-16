@@ -2,11 +2,25 @@
 
 julia_version = "1.13.4"
 manifest_format = "2.1"
-project_hash = "2f40c59820ea0d9d0d112ac6579d755d40e9dd0c"
+project_hash = "da3cf5ff310a39e1162b9dce7e82ca51f8a54554"
+
+[[deps.Base64]]
+uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
+version = "1.11.0"
 
 [[deps.Dates]]
 deps = ["Printf"]
 uuid = "ade2ca70-3891-5945-98fb-dc099432e06a"
+version = "1.11.0"
+
+[[deps.JuliaSyntaxHighlighting]]
+deps = ["StyledStrings"]
+uuid = "ac6e5ff7-fb65-4e79-a425-ec3bc9c03011"
+version = "1.12.0"
+
+[[deps.Markdown]]
+deps = ["Base64", "JuliaSyntaxHighlighting", "StyledStrings"]
+uuid = "d6f4376e-aef5-505a-96c1-9c027394607a"
 version = "1.11.0"
 
 [[deps.Printf]]
@@ -15,10 +29,14 @@ uuid = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 version = "1.11.0"
 
 [[deps.ReactiveProject]]
-deps = ["TOML"]
+deps = ["Markdown", "TOML"]
 path = "."
 uuid = "d4e81f20-9a3b-4f1c-8b52-61e0c4f8a901"
 version = "0.1.0"
+
+[[deps.StyledStrings]]
+uuid = "f489334b-da3d-4c2e-b8f0-e476e12c162b"
+version = "1.11.0"
 
 [[deps.TOML]]
 deps = ["Dates"]
