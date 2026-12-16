@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { positionPopover } from "../common/Popover.js";
 import {
+  moveListItem,
   parseDictRows,
   parseScalar,
   parseVectorRows,
@@ -98,6 +99,8 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
   );
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [dragIndex, setDragIndex] = useState(/** @type {number | null} */ (null));
+  const [dragOverIndex, setDragOverIndex] = useState(/** @type {number | null} */ (null));
 
   useEffect(() => {
     let cancelled = false;
@@ -197,13 +200,34 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
   };
 
   const moveItem = (index, delta) => {
-    setItems((current) => {
-      const nextIndex = index + delta;
-      if (nextIndex < 0 || nextIndex >= current.length) return current;
-      const next = [...current];
-      [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
-      return next;
-    });
+    setItems((current) => moveListItem(current, index, index + delta));
+  };
+
+  const handleDragStart = (event, index) => {
+    setDragIndex(index);
+    setDragOverIndex(index);
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", String(index));
+  };
+
+  const handleDragOver = (event, index) => {
+    if (dragIndex === null) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    if (dragOverIndex !== index) setDragOverIndex(index);
+  };
+
+  const handleDrop = (event, index) => {
+    if (dragIndex === null) return;
+    event.preventDefault();
+    setItems((current) => moveListItem(current, dragIndex, index));
+    setDragIndex(null);
+    setDragOverIndex(null);
+  };
+
+  const handleDragEnd = () => {
+    setDragIndex(null);
+    setDragOverIndex(null);
   };
 
   const updateDictRow = (index, field, value) => {
@@ -269,8 +293,20 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
           <span class="sb-value-grid-actions" role="columnheader"></span>
         </div>
         ${items.map((item, index) => html`
-          <div class="sb-value-grid-row" role="row" key=${item.id}>
-            <span class="sb-value-grid-index" role="rowheader">${index + 1}</span>
+          <div
+            class=${`sb-value-grid-row${dragIndex === index ? " dragging" : ""}${dragOverIndex === index && dragIndex !== index ? " drag-over" : ""}`}
+            role="row"
+            key=${item.id}
+            onDragOver=${(event) => handleDragOver(event, index)}
+            onDrop=${(event) => handleDrop(event, index)}
+          >
+            <span class="sb-value-grid-index" role="rowheader" draggable="true"
+              title="Drag to reorder"
+              onDragStart=${(event) => handleDragStart(event, index)}
+              onDragEnd=${handleDragEnd}>
+              <span class="sb-value-grid-drag" aria-hidden="true">⋮⋮</span>
+              <span>${index + 1}</span>
+            </span>
             <div class="sb-value-grid-cell" role="cell">
               <${ScalarField}
                 bare=${true}

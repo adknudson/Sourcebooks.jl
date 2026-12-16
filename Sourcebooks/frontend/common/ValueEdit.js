@@ -73,6 +73,26 @@ export function parseScalar(kind, input) {
 }
 
 /**
+ * Move one list item to another drag position, keeping the same array identity
+ * when the move is a no-op.
+ *
+ * @param {any[]} items
+ * @param {number} from
+ * @param {number} to
+ * @returns {any[]}
+ */
+export function moveListItem(items, from, to) {
+  if (!Number.isInteger(from) || !Number.isInteger(to)) return items;
+  if (from < 0 || from >= items.length || items.length === 0) return items;
+  const target = Math.min(Math.max(to, 0), items.length - 1);
+  if (target === from) return items;
+  const next = [...items];
+  const [moved] = next.splice(from, 1);
+  next.splice(target, 0, moved);
+  return next;
+}
+
+/**
  * Validate a list of vector rows against one element kind.
  *
  * @param {string} elementKind

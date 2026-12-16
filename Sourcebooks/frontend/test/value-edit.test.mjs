@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  moveListItem,
   parseDictRows,
   parseScalar,
   parseVectorRows,
@@ -54,6 +55,14 @@ test("parseVectorRows validates elements", () => {
   assert.deepEqual(invalid.value, [1.5]);
   assert.equal(invalid.errors[0], null);
   assert.match(invalid.errors[1], /number/i);
+});
+
+test("moveListItem reorders items by drag position", () => {
+  assert.deepEqual(moveListItem(["a", "b", "c"], 0, 2), ["b", "c", "a"]);
+  assert.deepEqual(moveListItem(["a", "b", "c"], 2, 0), ["c", "a", "b"]);
+  assert.deepEqual(moveListItem(["a", "b", "c"], 1, 1), ["a", "b", "c"]);
+  assert.deepEqual(moveListItem(["a", "b"], 0, 9), ["b", "a"]);
+  assert.deepEqual(moveListItem(["a", "b"], -1, 1), ["a", "b"]);
 });
 
 test("parseDictRows validates keys, values, and duplicate keys", () => {
