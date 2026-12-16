@@ -4,6 +4,7 @@
 @testsnippet CatalogSetup begin
     using UUIDs
     using TOML
+    using SourcebooksVisualEditorAPI
 
     # The workbook modules import Main.CatalogFixtures, so the fixtures must live in Main
     # rather than in the test item module.
@@ -18,11 +19,11 @@
             struct LateEditable end
             function editable_label end
         end))
+        Core.eval(SourcebooksVisualEditorAPI,
+            :(visual_editor(::Type{Main.CatalogFixtures.Editable}) = ScalarEditor()))
     end
 
     using Main: CatalogFixtures
-
-    Sourcebooks.has_visual_editor(::Type{CatalogFixtures.Editable}) = true
 
     const CATALOG_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
 
@@ -57,6 +58,20 @@
     end
 end
 
+@testsnippet PluginSetup begin
+    using TOML
+
+    const VISUAL_EDITOR_PLUGIN_ROOT = joinpath(@__DIR__, "fixtures", "VisualEditorPlugin")
+
+    if !isdefined(Main, :VisualEditorPlugin)
+        VISUAL_EDITOR_PLUGIN_ROOT in LOAD_PATH ||
+            push!(LOAD_PATH, VISUAL_EDITOR_PLUGIN_ROOT)
+        Core.eval(Main, :(import VisualEditorPlugin))
+    end
+
+    using Main: VisualEditorPlugin
+end
+
 @testitem "catalog: example catalog follows UI order and metadata" tags=[:catalog, :fast] setup=[CatalogSetup] begin
     s = open_project(CATALOG_EXAMPLE_ROOT)
     entries = catalog(s)
@@ -67,7 +82,7 @@ end
         :total, :left_sum, :right_sum, :weighted_sum,
     ]
     @test all(entry -> entry.status === :ok, entries)
-    @test all(entry -> !entry.has_visual_editor, entries)
+    @test all(entry -> entry.visual_editor === nothing, entries)
     @test inspect(s).stats.cells_evaluated == 9
 
     index = catalog_by_name(s)
@@ -216,9 +231,10 @@ end
 
     index = catalog_by_name(s)
     @test index[:editable_value].value_type === CatalogFixtures.Editable
-    @test index[:editable_value].has_visual_editor
+    @test index[:editable_value].visual_editor == ScalarEditor()
     @test index[:plain_value].value_type === CatalogFixtures.Plain
-    @test !index[:plain_value].has_visual_editor
+    @test index[:plain_value].visual_editor === nothing
+    @test Sourcebooks.has_visual_editor(CatalogFixtures.Editable)
     @test Sourcebooks.has_visual_editor(CatalogFixtures.Plain) == false
 end
 
@@ -227,10 +243,32 @@ end
         s = new_project(root; name="LateEditorCatalog",
             imports=["import Main.CatalogFixtures"])
         add_cell!(s, Cell("late_value = CatalogFixtures.LateEditable()"))
-        @test !only(catalog(s)).has_visual_editor
+        @test only(catalog(s)).visual_editor === nothing
 
-        @eval Sourcebooks.has_visual_editor(::Type{Main.CatalogFixtures.LateEditable}) = true
+        @eval SourcebooksVisualEditorAPI.visual_editor(::Type{Main.CatalogFixtures.LateEditable}) = DictEditor()
 
-        @test only(catalog(s)).has_visual_editor
+        @test only(catalog(s)).visual_editor == DictEditor()
+    end
+end
+
+@testitem "catalog: fixture plugin depends only on the visual editor API" tags=[:catalog, :fast] setup=[CatalogSetup, PluginSetup] begin
+    project = TOML.parsefile(joinpath(VISUAL_EDITOR_PLUGIN_ROOT, "Project.toml"))
+    @test collect(keys(project["deps"])) == ["SourcebooksVisualEditorAPI"]
+    @test project["sources"]["SourcebooksVisualEditorAPI"]["path"] ==
+          "../../../SourcebooksVisualEditorAPI"
+
+    mktempdir() do root
+        s = new_project(root; name="PluginCatalog",
+            imports=["import VisualEditorPlugin"])
+        add_cell!(s, Cell("widget = VisualEditorPlugin.Widget(3)"))
+        entry = only(catalog(s))
+        @test entry.value_type === VisualEditorPlugin.Widget
+        @test entry.visual_editor == ScalarEditor()
+        @test Sourcebooks.has_visual_editor(VisualEditorPlugin.Widget)
+
+        update_cell!(s, entry.cell, "mystery = VisualEditorPlugin.Mystery()")
+        mystery = only(catalog(s))
+        @test mystery.value_type === VisualEditorPlugin.Mystery
+        @test mystery.visual_editor == CustomEditor(:missing_widget)
     end
 end

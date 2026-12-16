@@ -133,6 +133,42 @@ SOURCEBOOKS_TEST_TAGS=format julia --startup-file=no --project=. -e 'using Pkg; 
 The Julia VS Code extension lists every item, and `juliati` from TestItemApp runs
 them in parallel.
 
+The visual editor contract is a separate package in `SourcebooksVisualEditorAPI/`.
+Run its tests on their own:
+
+```sh
+julia --startup-file=no --project=SourcebooksVisualEditorAPI -e 'using Pkg; Pkg.test()'
+```
+
+## Plugin visual editors
+
+A domain package can declare a visual editor without depending on Sourcebooks.
+Add `SourcebooksVisualEditorAPI` to the plugin project and define a
+`visual_editor` method for each type:
+
+```toml
+[deps]
+SourcebooksVisualEditorAPI = "ae15d604-d33b-4934-8a5a-9758843f1d41"
+```
+
+```julia
+module CasinoSlots
+
+import SourcebooksVisualEditorAPI: visual_editor, VectorEditor
+
+struct Reel end
+
+visual_editor(::Type{Reel}) = VectorEditor()
+
+end
+```
+
+The API package lives next to the main package in this repository. The root
+`Project.toml` points to it with a path source until it moves to its own
+repository. It has no dependency on Sourcebooks, HTTP, or the frontend. A
+workbook must list the plugin in its imports, because a trait method in a module
+that is not loaded is invisible to dispatch.
+
 ## Design
 
 ### Why not a spreadsheet

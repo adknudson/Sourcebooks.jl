@@ -9,6 +9,7 @@ using PlutoDependencyExplorer
 using PrecompileTools: @compile_workload
 using RelocatableFolders: @path
 using HypertextLiteral: @htl
+using SourcebooksVisualEditorAPI
 import Base64
 import HTTP
 import JSON
