@@ -33,10 +33,14 @@ import {
   placeholder,
   rectangularSelection,
   StateEffect,
+  StateField,
   Transaction,
+  ViewPlugin,
+  setDiagnostics,
   syntaxHighlighting,
   tags,
 } from "../imports/CodemirrorPlutoSetup.js";
+import { createDiagnosticsScheduler, normalizeDiagnostics } from "../common/Diagnostics.js";
 import { juliaCompletionSource } from "../common/JuliaCompletion.js";
 import { nameAtCursor } from "../common/JuliaNames.js";
 import { leavesCell } from "../common/CellNavigation.js";
@@ -49,6 +53,93 @@ const html = htm.bind(h);
 // drop the history.
 /** @type {Map<string, { code: string, state: EditorState }>} */
 const savedEditorStates = new Map();
+
+const setCellDiagnostics = StateEffect.define();
+const cellDiagnosticsField = StateField.define({
+  create: () => [],
+  update(value, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(setCellDiagnostics)) return effect.value;
+    }
+    return value;
+  },
+});
+
+function applyCellDiagnostics(view, diagnostics) {
+  const items = normalizeDiagnostics(diagnostics, view.state.doc.length);
+  const spec = setDiagnostics(view.state, items);
+  const lintEffects = Array.isArray(spec.effects)
+    ? spec.effects
+    : spec.effects
+      ? [spec.effects]
+      : [];
+  view.dispatch({
+    effects: [...lintEffects, setCellDiagnostics.of(items)],
+  });
+  return items;
+}
+
+function clearCellDiagnostics(view) {
+  applyCellDiagnostics(view, []);
+}
+
+class DiagnosticGutterMarkers {
+  constructor(view) {
+    this.view = view;
+    this.schedule();
+  }
+
+  update(update) {
+    const diagnosticsChanged = update.transactions.some((transaction) =>
+      transaction.effects.some((effect) => effect.is(setCellDiagnostics)));
+    if (update.docChanged || update.viewportChanged || update.geometryChanged || diagnosticsChanged) {
+      this.schedule();
+    }
+  }
+
+  schedule() {
+    this.view.requestMeasure({
+      write: () => this.sync(),
+    });
+  }
+
+  sync() {
+    const doc = this.view.state.doc;
+    const diagnostics = this.view.state.field(cellDiagnosticsField);
+    const byLine = new Map();
+    for (const diagnostic of diagnostics) {
+      const lineNumber = doc.lineAt(Math.min(diagnostic.from, doc.length)).number;
+      const previous = byLine.get(lineNumber);
+      if (!previous || (previous.severity !== "error" && diagnostic.severity === "error")) {
+        byLine.set(lineNumber, diagnostic);
+      }
+    }
+
+    const elements = this.view.dom.querySelectorAll(".cm-lineNumbers .cm-gutterElement");
+    for (const element of elements) {
+      const lineNumber = Number.parseInt(element.textContent ?? "", 10);
+      const diagnostic = byLine.get(lineNumber);
+      element.classList.toggle("sb-has-diagnostic", Boolean(diagnostic));
+      element.classList.toggle("sb-diagnostic-error", diagnostic?.severity === "error");
+      element.classList.toggle("sb-diagnostic-warning", diagnostic?.severity === "warning");
+      if (diagnostic) {
+        element.title = diagnostic.message;
+      } else {
+        element.removeAttribute("title");
+      }
+    }
+  }
+
+  destroy() {
+    const elements = this.view.dom.querySelectorAll(".cm-lineNumbers .cm-gutterElement");
+    for (const element of elements) {
+      element.classList.remove("sb-has-diagnostic", "sb-diagnostic-error", "sb-diagnostic-warning");
+      element.removeAttribute("title");
+    }
+  }
+}
+
+const diagnosticGutterPlugin = ViewPlugin.fromClass(DiagnosticGutterMarkers);
 
 // Match Pluto.jl's Julia syntax highlighting tag mapping.
 const plutoJuliaHighlight = HighlightStyle.define(
@@ -97,6 +188,7 @@ const plutoJuliaHighlight = HighlightStyle.define(
  *   onDelete: () => void,
  *   onComplete: (payload: { code: string, pos: number }) => Promise<any>,
  *   onCompleteSymbols: () => Promise<any>,
+ *   onDiagnose?: (payload: { code: string }) => Promise<any>,
  *   onFocusNeighbor: (delta: number, atEnd?: boolean) => void,
  *   onMoveCell: (delta: number) => void,
  *   onFold: (folded: boolean) => void,
@@ -117,6 +209,7 @@ export function CellInput({
   onDelete,
   onComplete,
   onCompleteSymbols,
+  onDiagnose = async () => ({ diagnostics: [] }),
   onFocusNeighbor,
   onMoveCell,
   onFold,
@@ -128,6 +221,7 @@ export function CellInput({
   const themeCompartmentRef = useRef(new Compartment());
   const readOnlyCompartmentRef = useRef(new Compartment());
   const syncingRef = useRef(false);
+  const diagnosticsSchedulerRef = useRef(null);
 
   const callbacksRef = useRef({
     onChange,
@@ -136,6 +230,7 @@ export function CellInput({
     onDelete,
     onComplete,
     onCompleteSymbols,
+    onDiagnose,
     onFocusNeighbor,
     onMoveCell,
     onFold,
@@ -149,6 +244,7 @@ export function CellInput({
     onDelete,
     onComplete,
     onCompleteSymbols,
+    onDiagnose,
     onFocusNeighbor,
     onMoveCell,
     onFold,
@@ -274,6 +370,8 @@ export function CellInput({
       syntaxHighlighting(plutoJuliaHighlight),
       julia(),
       lineNumbers(),
+      cellDiagnosticsField,
+      diagnosticGutterPlugin,
       highlightSpecialChars(),
       history(),
       drawSelection(),
@@ -298,8 +396,12 @@ export function CellInput({
       placeholder(placeholderText),
       keymap.of([...completionKeymap, ...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...foldKeymap]),
       EditorView.updateListener.of((update) => {
-        if (update.docChanged && !syncingRef.current) {
-          callbacksRef.current.onChange(update.state.doc.toString());
+        if (update.docChanged) {
+          if (!syncingRef.current) {
+            callbacksRef.current.onChange(update.state.doc.toString());
+          }
+          clearCellDiagnostics(update.view);
+          diagnosticsSchedulerRef.current?.schedule(update.state.doc.toString());
         }
         if (update.selectionSet || update.docChanged) {
           // The docs pane follows the cursor. The parent debounces the lookups.
@@ -323,6 +425,15 @@ export function CellInput({
       view.dispatch({ effects: StateEffect.reconfigure.of(extensions) });
     }
 
+    const diagnosticsScheduler = createDiagnosticsScheduler({
+      request: (payload) => callbacksRef.current.onDiagnose(payload),
+      onDiagnostics: (diagnostics) => {
+        const activeView = viewRef.current;
+        if (activeView) applyCellDiagnostics(activeView, diagnostics);
+      },
+    });
+    diagnosticsSchedulerRef.current = diagnosticsScheduler;
+
     const unsubscribeTheme = subscribeTheme(() => {
       view.dispatch({
         effects: themeCompartment.reconfigure(
@@ -332,6 +443,8 @@ export function CellInput({
     });
 
     return () => {
+      diagnosticsScheduler.cancel();
+      diagnosticsSchedulerRef.current = null;
       unsubscribeTheme();
       savedEditorStates.set(editorKey, {
         code: view.state.doc.toString(),

@@ -146,6 +146,7 @@ end
     @test s.statuses[broken_id] === :error
     @test s.statuses[blocked_id] === :blocked
     @test s.statuses[independent_id] === :ok
+    @test isempty(Sourcebooks.syntax_diagnostics("broken_value = error(\"boom\")"))
     @test value(s, :independent_value) == 2
     @test value(s, :base_value) == 1
 

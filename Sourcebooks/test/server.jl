@@ -455,6 +455,16 @@ end
             @test initial["session"]["id"] == session_id
             @test initial["session"]["status"] == "ready"
 
+            diagnostics = ws_send_action(ws, "diagnostics", Dict("code" => "α = (1 + 2"))
+            @test diagnostics["type"] == "diagnostics"
+            @test length(diagnostics["diagnostics"]) == 1
+            @test diagnostics["diagnostics"][1]["from"] == 10
+            @test diagnostics["diagnostics"][1]["to"] == 10
+            @test diagnostics["diagnostics"][1]["severity"] == "error"
+            @test occursin(")", diagnostics["diagnostics"][1]["message"])
+            @test isempty(ws_send_action(ws, "diagnostics", Dict("code" => "x = 1"))["diagnostics"])
+            @test isempty(ws_send_action(ws, "diagnostics", Dict("code" => ""))["diagnostics"])
+
             # Update a cell and confirm reactive recomputation and auto-save on disk.
             ack = ws_send_action(ws, "update_cell", Dict(
                 "cell_id" => "10000000-0000-4000-8000-000000000003",

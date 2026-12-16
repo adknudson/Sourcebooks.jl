@@ -419,6 +419,12 @@ function EditorApp() {
     [request],
   );
 
+  // Syntax diagnostics are read-only and stay outside the save indicator.
+  const requestDiagnostics = useCallback(
+    (payload) => request("diagnostics", payload),
+    [request],
+  );
+
   // Julia owns the LaTeX and emoji tables. Fetch them once per editor and share
   // the promise between cells.
   const requestCompletionSymbols = useCallback(() => {
@@ -1618,6 +1624,7 @@ function EditorApp() {
                             onRunAndAdd=${(id) => handleRunAndAdd(group.id, id)}
                             onComplete=${requestCompletion}
                             onCompleteSymbols=${requestCompletionSymbols}
+                            onDiagnose=${requestDiagnostics}
                             onCursorQuery=${handleCursorQuery}
                             onDocsKey=${handleDocsKey}
                             onAddBefore=${(id) => handleAddRelative(group.id, sheet, id, -1)}
