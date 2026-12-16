@@ -36,6 +36,11 @@ test("the default layout places the five built-in tools", () => {
   assert.deepEqual(layout.toolAreas.right[1].tools, ["docs", "process"]);
   assert.equal(layout.toolAreas.right[1].visible, false);
   assert.deepEqual(layout.toolAreas.bottom, []);
+  const ids = ["left", "right", "bottom"].flatMap((edge) =>
+    toolsForEdge(layout, edge).map((entry) => entry.toolId));
+  for (const id of ids) {
+    assert.ok(!["test", "tests", "debug", "debugger"].includes(id.toLowerCase()));
+  }
 });
 
 test("parse falls back with a warning on malformed JSON", () => {
@@ -63,6 +68,25 @@ test("parse restores a stored layout", () => {
   assert.equal(parsed.warning, "");
   assert.equal(parsed.layout.toolAreas.left[0].size, 340);
   assert.equal(parsed.layout.toolAreas.left[1].visible, true);
+});
+
+test("retired test and debug tool ids are dropped from stored layouts", () => {
+  const stored = defaultLayout();
+  stored.toolAreas.right[0].tools.push("test", "Tests", "debug");
+  stored.toolAreas.right[0].active = "debug";
+  const { layout } = parseLayout(serializeLayout(stored));
+  assert.deepEqual(layout.toolAreas.right[0].tools, ["variables"]);
+  assert.equal(layout.toolAreas.right[0].active, "variables");
+
+  const onlyTest = defaultLayout();
+  onlyTest.toolAreas.bottom = [
+    { tools: ["test"], active: "test", visible: true, size: 220 },
+  ];
+  const parsed = parseLayout(serializeLayout(onlyTest));
+  assert.deepEqual(parsed.layout.toolAreas.bottom[0].tools, []);
+  assert.equal(parsed.layout.toolAreas.bottom[0].active, null);
+  assert.equal(parsed.layout.toolAreas.bottom[0].visible, false);
+  assert.deepEqual(toolsForEdge(parsed.layout, "bottom"), []);
 });
 
 test("unknown tool ids and fields survive a round trip", () => {

@@ -15,9 +15,19 @@ export const MAX_LAYOUT_BYTES = 64 * 1024;
 export const EDGES = ["left", "right", "bottom"];
 
 /**
+ * Tool ids from retired test and debugging panes. Stored layouts drop these
+ * ids so old layouts do not keep showing unknown panes.
+ */
+const RETIRED_TOOL_IDS = new Set(["test", "tests", "debug", "debugger"]);
+
+function isRetiredToolId(toolId) {
+  return RETIRED_TOOL_IDS.has(String(toolId).toLowerCase());
+}
+
+/**
  * Static tool descriptors. A tool that is not in this list is unknown to the
  * shell, but the model still preserves it so a saved layout stays stable when
- * a tool is added or removed.
+ * a tool is added or removed. Retired test and debug ids are the exception.
  */
 export const TOOL_DEFINITIONS = [
   { id: "explorer", title: "Explorer", icon: "▤", edge: "left", slot: 0, size: 280 },
@@ -90,15 +100,17 @@ export function normalizeSize(size, fallback = 280) {
 function normalizeSlot(raw, fallback) {
   const slot = raw && typeof raw === "object" && !Array.isArray(raw) ? { ...raw } : {};
   const tools = Array.isArray(slot.tools)
-    ? slot.tools.filter((id) => typeof id === "string")
+    ? slot.tools.filter((id) => typeof id === "string" && !isRetiredToolId(id))
     : [];
   const uniqueTools = [...new Set(tools)];
   const active = typeof slot.active === "string" && uniqueTools.includes(slot.active)
     ? slot.active
     : uniqueTools[0] ?? null;
-  const visible = typeof slot.visible === "boolean"
-    ? slot.visible
-    : fallback?.visible ?? uniqueTools.length > 0;
+  const visible = uniqueTools.length === 0
+    ? false
+    : typeof slot.visible === "boolean"
+      ? slot.visible
+      : fallback?.visible ?? true;
   return {
     ...slot,
     size: normalizeSize(slot.size, fallback?.size ?? 280),
@@ -112,8 +124,8 @@ function normalizeSlot(raw, fallback) {
  * Merge a stored layout onto the current defaults.
  *
  * Known tools that the stored layout does not place appear at their default
- * position, which is how a newly added tool shows up. Unknown tool ids and
- * unknown fields stay in place.
+ * position, which is how a newly added tool shows up. Retired test and debug
+ * tool ids are dropped. Other unknown tool ids and unknown fields stay in place.
  */
 export function mergeLayout(raw, firstSheet = null) {
   const defaults = defaultLayout(firstSheet);
