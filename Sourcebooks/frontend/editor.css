@@ -1763,11 +1763,12 @@ button.sb-explorer-target > .sb-trace-tag {
 .sb-group-tab.drop-after::after {
   content: "";
   position: absolute;
-  top: 0.1rem;
+  top: 0;
   bottom: 0;
-  width: 2px;
-  border-radius: 999px;
+  width: 4px;
+  border-radius: 2px;
   background: var(--accent);
+  box-shadow: 0 0 0 1px var(--bg), 0 0 8px var(--accent);
   pointer-events: none;
   z-index: 2;
 }
@@ -1938,9 +1939,10 @@ button.sb-explorer-target > .sb-trace-tag {
   position: absolute;
   left: 0;
   right: 0;
-  height: 2px;
+  height: 3px;
   border-radius: 999px;
   background: var(--accent);
+  box-shadow: 0 0 0 1px var(--bg), 0 0 8px var(--accent);
   pointer-events: none;
   z-index: 2;
 }
