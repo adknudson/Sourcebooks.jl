@@ -19,6 +19,7 @@ function specForStyle(style) {
 }
 
 const cacheWithoutTheme = new Map();
+const cacheWithFallbackOnly = new WeakMap();
 const cacheWithoutFallback = new WeakMap();
 const cacheWithFallback = new WeakMap();
 
@@ -26,10 +27,17 @@ function languageCache() {
   return new Map();
 }
 
+function isObject(value) {
+  return Boolean(value) && typeof value === "object";
+}
+
 function readCache(language, theme, fallback) {
   const key = language ?? "";
-  if (!theme || typeof theme !== "object") return cacheWithoutTheme.get(key);
-  if (!fallback || typeof fallback !== "object") {
+  if (!isObject(theme)) {
+    if (!isObject(fallback)) return cacheWithoutTheme.get(key);
+    return cacheWithFallbackOnly.get(fallback)?.get(key);
+  }
+  if (!isObject(fallback)) {
     return cacheWithoutFallback.get(theme)?.get(key);
   }
   return cacheWithFallback.get(theme)?.get(fallback)?.get(key);
@@ -37,11 +45,20 @@ function readCache(language, theme, fallback) {
 
 function writeCache(language, theme, fallback, style) {
   const key = language ?? "";
-  if (!theme || typeof theme !== "object") {
-    cacheWithoutTheme.set(key, style);
+  if (!isObject(theme)) {
+    if (!isObject(fallback)) {
+      cacheWithoutTheme.set(key, style);
+      return;
+    }
+    let byLanguage = cacheWithFallbackOnly.get(fallback);
+    if (!byLanguage) {
+      byLanguage = languageCache();
+      cacheWithFallbackOnly.set(fallback, byLanguage);
+    }
+    byLanguage.set(key, style);
     return;
   }
-  if (!fallback || typeof fallback !== "object") {
+  if (!isObject(fallback)) {
     let byLanguage = cacheWithoutFallback.get(theme);
     if (!byLanguage) {
       byLanguage = languageCache();

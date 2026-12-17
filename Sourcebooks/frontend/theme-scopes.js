@@ -36,6 +36,7 @@ const julia = scoped("source.julia", {
   bitwiseOperator: ["keyword.operator.bitwise.julia"],
   updateOperator: ["keyword.operator.update.julia"],
   typeOperator: ["keyword.operator.isa.julia"],
+  derefOperator: ["keyword.operator.julia"],
 
   bracket: ["meta.bracket.julia"],
   paren: ["meta.bracket.julia"],
@@ -121,6 +122,8 @@ const markdown = scoped("text.html.markdown", {
   inserted: ["markup.inserted.markdown"],
   deleted: ["markup.deleted.markdown"],
   changed: ["markup.changed.markdown"],
+  string: ["string.quoted.markdown"],
+  character: ["constant.character.entity.markdown"],
   escape: ["constant.character.escape.markdown"],
   invalid: ["invalid.illegal.markdown"],
 });
@@ -153,6 +156,7 @@ const python = scoped("source.python", {
   self: ["variable.language.python"],
   "function(variableName)": ["support.function.python"],
   "function(definition(variableName))": ["entity.name.function.python"],
+  "function(propertyName)": ["entity.name.function.python"],
   meta: ["meta.function.decorator.python"],
 
   typeName: ["support.type.python"],
@@ -255,12 +259,16 @@ const javascript = scoped("source.js", {
   self: ["variable.language.this.js"],
   "function(variableName)": ["entity.name.function.js"],
   "function(definition(variableName))": ["entity.name.function.js"],
+  "function(propertyName)": ["entity.name.function.js"],
 
   typeName: ["support.type.js"],
   className: ["entity.name.class.js"],
   "definition(className)": ["entity.name.class.js"],
   namespace: ["entity.name.namespace.js"],
   labelName: ["entity.name.label.js"],
+  tagName: ["entity.name.tag.js"],
+  attributeName: ["entity.other.attribute-name.js"],
+  attributeValue: ["string.quoted.double.js"],
 
   string: ["string.quoted.double.js"],
   "special(string)": ["string.quoted.template.js"],
@@ -316,6 +324,8 @@ const css = scoped("source.css", {
   labelName: ["entity.other.attribute-name.id.css"],
   attributeName: ["entity.other.attribute-name.css"],
   propertyName: ["support.type.property-name.css"],
+  variableName: ["variable.other.css"],
+  namespace: ["entity.name.namespace.css"],
 
   string: ["string.quoted.double.css"],
   escape: ["constant.character.escape.css"],
