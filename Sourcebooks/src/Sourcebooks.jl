@@ -56,7 +56,8 @@ export CatalogEntry, catalog, has_visual_editor
 
 @compile_workload begin
     # Keep this workload free of side effects. It precompiles the parser, the
-    # topology analysis, and the wire format. Starting a server would bind a port.
+    # topology analysis, the wire format, and the first project open in a worker.
+    # Starting a server would bind a port.
     cells = [
         Cell("x = 1"; sheet="sheet1.jl"),
         Cell("y = x + 1"; sheet="sheet1.jl"),
@@ -89,7 +90,14 @@ export CatalogEntry, catalog, has_visual_editor
         ),
     ))
     example_root = joinpath(@__DIR__, "..", "..", "examples", "reactive_project")
-    isdir(example_root) && read_project_files(example_root)
+    if isdir(example_root)
+        for (dir, _, files) in walkdir(example_root), file in files
+            include_dependency(joinpath(dir, file))
+        end
+        session = open_project(read_project_files(example_root))
+        session_state_payload(UUID("00000000-0000-4000-8000-000000000000"), session;
+            cache=PayloadCache())
+    end
 end
 
 function maybe_show_welcome_banner()
