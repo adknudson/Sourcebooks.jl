@@ -273,6 +273,31 @@ export function splitGroup(editors, groupId, direction) {
   };
 }
 
+/**
+ * Reorder one tab within its group, before or after another tab.
+ * The active tab and the sheet order stay unchanged.
+ */
+export function reorderTab(editors, groupId, key, targetKey, position) {
+  const group = findGroup(editors.root, groupId);
+  if (!group) return editors;
+  const sourceIndex = group.tabs.findIndex((tab) => tabKey(tab) === key);
+  const targetIndex = group.tabs.findIndex((tab) => tabKey(tab) === targetKey);
+  if (sourceIndex === -1 || targetIndex === -1 || sourceIndex === targetIndex) {
+    return editors;
+  }
+  const targetAfter = sourceIndex < targetIndex ? targetIndex - 1 : targetIndex;
+  const insertIndex = position === "before" ? targetAfter : targetAfter + 1;
+  if (insertIndex === sourceIndex) return editors;
+
+  const tabs = group.tabs.slice();
+  const [tab] = tabs.splice(sourceIndex, 1);
+  tabs.splice(insertIndex, 0, tab);
+  return {
+    ...editors,
+    root: replaceNode(editors.root, groupId, { ...group, tabs }),
+  };
+}
+
 /** Move a tab to another group. The source group closes when it becomes empty. */
 export function moveTab(editors, fromGroupId, key, toGroupId) {
   const source = findGroup(editors.root, fromGroupId);

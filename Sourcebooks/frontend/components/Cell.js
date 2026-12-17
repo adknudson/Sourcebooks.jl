@@ -69,7 +69,7 @@ function FoldIcon({ folded }) {
  *   onFocusNeighbor: (cellId: string, delta: number, atEnd?: boolean) => void,
  *   onJump: (cellId: string) => void,
  *   onOutputPage: (cellId: string, page: number) => Promise<any>,
- *   onDragStart: (cellId: string, event: DragEvent) => void,
+ *   onDragStart: (cellId: string, event: DragEvent, code: string) => void,
  *   onDragEnd: () => void,
  * }} props
  */
@@ -294,7 +294,7 @@ export function Cell({
         class="sb-shoulder"
         draggable="true"
         title="Drag to move cell"
-        onDragStart=${(event) => onDragStart(cell.id, event)}
+        onDragStart=${(event) => onDragStart(cell.id, event, cell.code)}
         onDragEnd=${onDragEnd}
       >
         <button

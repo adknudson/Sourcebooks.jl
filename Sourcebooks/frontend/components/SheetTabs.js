@@ -2,6 +2,8 @@ import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { usePopoverPosition } from "../common/Popover.js";
+import { dropSide, setTransparentDragImage } from "../common/Drag.js";
+import { sheetMoveIndex } from "../common/SheetOrder.js";
 
 const html = htm.bind(h);
 
@@ -41,7 +43,9 @@ export function SheetTabs({
   const [renameName, setRenameName] = useState("");
   const [renamePending, setRenamePending] = useState(false);
   const [draggedSheet, setDraggedSheet] = useState(/** @type {string | null} */ (null));
-  const [dropTarget, setDropTarget] = useState(/** @type {string | null} */ (null));
+  const [dropTarget, setDropTarget] = useState(
+    /** @type {{ name: string, position: "before" | "after" } | null} */ (null),
+  );
 
   const addRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const inputRef = useRef(/** @type {HTMLInputElement | null} */ (null));
@@ -119,12 +123,21 @@ export function SheetTabs({
   function handleTabDrop(targetName, event) {
     event.preventDefault();
     const source = draggedSheet || event.dataTransfer?.getData("text/x-sb-sheet");
+    const rect = event.currentTarget.getBoundingClientRect();
+    const position = dropTarget?.name === targetName
+      ? dropTarget.position
+      : dropSide(event.clientY, rect.top, rect.height);
     setDraggedSheet(null);
     setDropTarget(null);
     if (!source || source === targetName) return;
-    const targetIdx = sheets.findIndex((sheet) => sheet.name === targetName);
-    if (targetIdx === -1) return;
-    onMoveSheet(source, targetIdx + 1);
+    const index = sheetMoveIndex(
+      sheets.map((sheet) => sheet.name),
+      source,
+      targetName,
+      position,
+    );
+    if (index === null) return;
+    onMoveSheet(source, index);
   }
 
   return html`
@@ -137,23 +150,39 @@ export function SheetTabs({
           const relations = new Set(sheet.display_order.map((id) => marks.get(id)));
           const upstream = relations.has("upstream") || relations.has("both");
           const downstream = relations.has("downstream") || relations.has("both");
+          const dropPosition = dropTarget?.name === sheet.name ? dropTarget.position : null;
+          const classes = [
+            "sb-tab-wrap",
+            active ? "active" : "",
+            isSummary ? "summary" : "calculation",
+            draggedSheet === sheet.name ? "dragging" : "",
+            dropPosition ? `drop-${dropPosition}` : "",
+          ].filter(Boolean).join(" ");
           return html`
             <div
               key=${sheet.name}
-              class="sb-tab-wrap ${active ? "active" : ""} ${isSummary ? "summary" : "calculation"} ${dropTarget === sheet.name ? "drop-target" : ""}"
+              class=${classes}
               draggable=${renamingSheet !== sheet.name}
               onDragStart=${(event) => {
                 setDraggedSheet(sheet.name);
                 event.dataTransfer?.setData("text/x-sb-sheet", sheet.name);
                 if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+                setTransparentDragImage(event.dataTransfer, event.currentTarget, event);
               }}
               onDragOver=${(event) => {
                 if (!draggedSheet || draggedSheet === sheet.name) return;
                 event.preventDefault();
-                setDropTarget(sheet.name);
+                if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+                const rect = event.currentTarget.getBoundingClientRect();
+                const position = dropSide(event.clientY, rect.top, rect.height);
+                setDropTarget((current) =>
+                  current?.name === sheet.name && current.position === position
+                    ? current
+                    : { name: sheet.name, position });
               }}
-              onDragLeave=${() => {
-                if (dropTarget === sheet.name) setDropTarget(null);
+              onDragLeave=${(event) => {
+                if (event.relatedTarget && event.currentTarget.contains(event.relatedTarget)) return;
+                setDropTarget((current) => current?.name === sheet.name ? null : current);
               }}
               onDrop=${(event) => handleTabDrop(sheet.name, event)}
               onDragEnd=${() => {

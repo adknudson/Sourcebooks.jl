@@ -13,6 +13,7 @@ import {
   mergeLayout,
   MIN_SLOT_FRACTION,
   moveTool,
+  moveToolRelative,
   parseLayout,
   resizeSlotBoundary,
   serializeLayout,
@@ -128,6 +129,37 @@ test("moveTool moves between slots and clears the source", () => {
   assert.deepEqual(moved.toolAreas.left[0].tools, []);
   assert.equal(moved.toolAreas.left[0].visible, false);
   assert.deepEqual(moved.toolAreas.left[1].tools, ["imports"]);
+});
+
+
+test("moveToolRelative reorders tools within a slot", () => {
+  const layout = defaultLayout();
+  const moved = moveToolRelative(layout, "process", "right", "docs", "before");
+  const slot = moved.toolAreas.right[1];
+  assert.deepEqual(slot.tools, ["process", "docs"]);
+  assert.equal(slot.visible, false);
+  assert.equal(slot.active, "process");
+});
+
+test("moveToolRelative moves a tool to another slot or edge", () => {
+  const layout = defaultLayout();
+  const moved = moveToolRelative(layout, "explorer", "left", "imports", "after");
+  assert.deepEqual(moved.toolAreas.left[0].tools, []);
+  assert.equal(moved.toolAreas.left[0].visible, false);
+  assert.deepEqual(moved.toolAreas.left[1].tools, ["imports", "explorer"]);
+  assert.equal(moved.toolAreas.left[1].active, "explorer");
+  assert.equal(moved.toolAreas.left[1].visible, true);
+
+  const crossEdge = moveToolRelative(layout, "imports", "right", "variables", "before");
+  assert.deepEqual(crossEdge.toolAreas.right[0].tools, ["imports", "variables"]);
+  assert.equal(crossEdge.toolAreas.right[0].active, "imports");
+});
+
+test("moveToolRelative ignores invalid targets", () => {
+  const layout = defaultLayout();
+  assert.equal(moveToolRelative(layout, "explorer", "left", "explorer", "before"), layout);
+  assert.equal(moveToolRelative(layout, "explorer", "right", "missing", "before"), layout);
+  assert.equal(moveToolRelative(layout, "explorer", "left", "imports", "inside"), layout);
 });
 
 test("drops onto a new slot create that slot", () => {
