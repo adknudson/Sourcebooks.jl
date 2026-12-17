@@ -19,6 +19,7 @@ import {
   pinTab,
   removeMissingSheets,
   renameSheetTabs,
+  reorderTab,
   setActiveTab,
   sheetTab,
   splitGroup,
@@ -117,6 +118,44 @@ test("moving the same tab within a group only activates it", () => {
   const moved = moveTab(editors, "g1", "sheet:sheet1.jl", "g1");
   assert.equal(findGroup(moved.root, "g1").active, "sheet:sheet1.jl");
   assert.equal(findGroup(moved.root, "g1").tabs.length, 2);
+});
+
+test("reorderTab moves a tab before or after another tab", () => {
+  const editors = withSheets(["calculations.jl", "inputs.jl", "summary.jl"]);
+  const before = reorderTab(
+    editors,
+    "g1",
+    "sheet:inputs.jl",
+    "sheet:calculations.jl",
+    "before",
+  );
+  const group = findGroup(before.root, "g1");
+  assert.deepEqual(group.tabs.map(tabKey), [
+    "sheet:inputs.jl",
+    "sheet:calculations.jl",
+    "sheet:summary.jl",
+  ]);
+  assert.equal(group.active, "sheet:summary.jl");
+
+  const after = reorderTab(before, "g1", "sheet:calculations.jl", "sheet:summary.jl", "after");
+  assert.deepEqual(findGroup(after.root, "g1").tabs.map(tabKey), [
+    "sheet:inputs.jl",
+    "sheet:summary.jl",
+    "sheet:calculations.jl",
+  ]);
+  assert.equal(findGroup(after.root, "g1").active, "sheet:summary.jl");
+});
+
+test("reorderTab ignores a drop that keeps the current position", () => {
+  const editors = withSheets(["calculations.jl", "inputs.jl"]);
+  assert.equal(
+    reorderTab(editors, "g1", "sheet:inputs.jl", "sheet:calculations.jl", "after"),
+    editors,
+  );
+  assert.equal(
+    reorderTab(editors, "g1", "sheet:calculations.jl", "sheet:calculations.jl", "before"),
+    editors,
+  );
 });
 
 test("preview tabs replace each other and hard opens pin them", () => {

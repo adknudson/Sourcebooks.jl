@@ -1743,6 +1743,7 @@ button.sb-explorer-target > .sb-trace-tag {
 }
 
 .sb-group-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
@@ -1751,6 +1752,32 @@ button.sb-explorer-target > .sb-trace-tag {
   border-radius: 7px 7px 0 0;
   background: var(--code-bg);
   color: var(--muted);
+  transition: opacity 120ms ease;
+}
+
+.sb-group-tab.dragging {
+  opacity: 0.45;
+}
+
+.sb-group-tab.drop-before::before,
+.sb-group-tab.drop-after::after {
+  content: "";
+  position: absolute;
+  top: 0.1rem;
+  bottom: 0;
+  width: 2px;
+  border-radius: 999px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.sb-group-tab.drop-before::before {
+  left: 0;
+}
+
+.sb-group-tab.drop-after::after {
+  right: 0;
 }
 
 .sb-group-tab.active {
