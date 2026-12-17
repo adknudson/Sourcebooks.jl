@@ -9,7 +9,6 @@ import { RunArea } from "./RunArea.js";
 import { dependencyLabels } from "../common/Dependencies.js";
 import { usePopoverPosition } from "../common/Popover.js";
 import { cellResult } from "../common/Session.js";
-import { SUMMARY_WIDTHS, summaryTitle, summaryWidth } from "../common/Summary.js";
 
 const html = htm.bind(h);
 
@@ -48,7 +47,6 @@ const html = htm.bind(h);
  *   onFocusNeighbor: (cellId: string, delta: number, atEnd?: boolean) => void,
  *   onJump: (cellId: string) => void,
  *   onOutputPage: (cellId: string, page: number) => Promise<any>,
- *   onSetWidth: (cellId: string, width: "full" | "half" | "third") => void,
  *   onDragStart: (cellId: string, event: DragEvent) => void,
  *   onDragEnd: () => void,
  * }} props
@@ -85,7 +83,6 @@ export function Cell({
   onFocusNeighbor,
   onJump,
   onOutputPage,
-  onSetWidth,
   onDragStart,
   onDragEnd,
 }) {
@@ -96,9 +93,11 @@ export function Cell({
   const result = cellResult(cell, localCode, lastResult.current);
   lastResult.current = result;
   const otherSheets = compatibleSheets.filter((sheet) => sheet.name !== cell.sheet);
-  const summary = cell.layer === "summary";
-  const width = summaryWidth(cell.metadata);
-  const title = summary ? summaryTitle(cell) : null;
+  const definitions = cell.definitions ?? [];
+  const hasOutput = Boolean(result?.output);
+  const richOutput = hasOutput &&
+    result.output.mime !== "text/plain" &&
+    result.output.mime !== "application/vnd.sourcebooks.tree";
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -125,29 +124,21 @@ export function Cell({
     cell.disabled ? "disabled" : "",
     codeDiffers ? "code-differs" : "",
     running ? "running" : "",
-    summary ? "summary-card" : "",
   ]
     .filter(Boolean)
     .join(" ");
 
   const header = html`
-    <div class=${summary ? "sb-cell-toolbar sb-summary-header" : "sb-cell-toolbar"}>
+    <div class="sb-cell-toolbar">
       <div class="sb-cell-meta">
-        ${summary
-          ? html`<h3 class="sb-summary-card-title" title=${title}>${title}</h3>`
-          : html`
-              ${dependency ? html`<span class="sb-trace-tag">${dependencyLabels[dependency]}</span>` : null}
-              ${cell.definitions?.length
-                ? html`<span class="sb-defs" title="Defined symbols">
-                    ${cell.definitions.join(", ")}
-                  </span>`
-                : null}
-              ${cell.disabled ? html`<span class="sb-pill-disabled">Disabled</span>` : null}
-              ${codeDiffers ? html`<span class="sb-pill-dirty">Unsaved edit</span>` : null}
-            `}
-        ${summary && dependency
-          ? html`<span class="sb-trace-tag">${dependencyLabels[dependency]}</span>`
+        ${dependency ? html`<span class="sb-trace-tag">${dependencyLabels[dependency]}</span>` : null}
+        ${!hasOutput && definitions.length
+          ? html`<span class="sb-defs" title="Defined symbols">
+              ${definitions.join(", ")}
+            </span>`
           : null}
+        ${cell.disabled ? html`<span class="sb-pill-disabled">Disabled</span>` : null}
+        ${codeDiffers ? html`<span class="sb-pill-dirty">Unsaved edit</span>` : null}
       </div>
 
       <div class="sb-cell-actions" ref=${menuRef}>
@@ -173,28 +164,6 @@ export function Cell({
         ${menuOpen
           ? html`
               <div class="sb-popover-menu" ref=${menuRef} role="menu">
-                ${summary
-                  ? html`
-                      <div class="sb-menu-label">Card width</div>
-                      <div class="sb-width-control">
-                        ${SUMMARY_WIDTHS.map((value) => html`
-                          <button
-                            type="button"
-                            key=${value}
-                            role="menuitemradio"
-                            aria-checked=${width === value}
-                            onClick=${() => {
-                              setMenuOpen(false);
-                              onSetWidth(cell.id, value);
-                            }}
-                          >
-                            ${value === "full" ? "Full" : value === "half" ? "Half" : "Third"}
-                          </button>
-                        `)}
-                      </div>
-                      <div class="sb-menu-divider"></div>
-                    `
-                  : null}
                 <button
                   type="button"
                   role="menuitem"
@@ -286,25 +255,6 @@ export function Cell({
     </div>
   `;
 
-  const footer = summary
-    ? html`
-        <div class="sb-summary-card-footer">
-          ${cell.definitions?.length
-            ? html`<span class="sb-defs" title="Defined symbols">${cell.definitions.join(", ")}</span>`
-            : null}
-          ${cell.disabled ? html`<span class="sb-pill-disabled">Disabled</span>` : null}
-          ${codeDiffers ? html`<span class="sb-pill-dirty">Unsaved edit</span>` : null}
-          <${RunArea}
-            runtimeNs=${result?.runtime_ns}
-            running=${running}
-            disabled=${cell.disabled}
-            codeDiffers=${codeDiffers}
-            onRun=${() => onRunCell(cell.id)}
-          />
-        </div>
-      `
-    : null;
-
   return html`
     <article class=${cardClasses} id=${group ? `cell-${group}-${cell.id}` : `cell-${cell.id}`} data-cell-id=${cell.id} data-group=${group} data-dependency=${dependency} tabIndex=${-1}>
       <button
@@ -339,16 +289,21 @@ export function Cell({
 
       <div class="sb-trafficlight" title=${`Cell status: ${cell.status}`}></div>
 
-      <div class=${summary ? "sb-cell-body sb-summary-card" : "sb-cell-body"}>
-        ${summary ? header : null}
-
-        ${result?.output
+      <div class="sb-cell-body">
+        ${hasOutput
           ? html`
-              <div class="sb-cell-output">
-                <${CellOutput}
-                  output=${result.output}
-                  onPage=${result.output === cell.output ? (page) => onOutputPage(cell.id, page) : undefined}
-                />
+              <div class=${richOutput ? "sb-cell-output rich-output" : "sb-cell-output"}>
+                ${definitions.length
+                  ? html`<span class="sb-output-name" title="Defined symbols">
+                      ${definitions.join(", ")}
+                    </span>`
+                  : null}
+                <div class="sb-output-body">
+                  <${CellOutput}
+                    output=${result.output}
+                    onPage=${result.output === cell.output ? (page) => onOutputPage(cell.id, page) : undefined}
+                  />
+                </div>
               </div>
             `
           : null}
@@ -365,7 +320,7 @@ export function Cell({
 
         <${CellLogs} logs=${result?.logs} />
 
-        ${summary ? null : header}
+        ${header}
 
         ${cell.folded
           ? html`
@@ -401,21 +356,15 @@ export function Cell({
                   onMoveCell=${(delta) => onMoveDelta(cell.id, delta)}
                   onFold=${(nextFolded) => onToggleFold(cell.id, nextFolded)}
                 />
-                ${summary
-                  ? null
-                  : html`
-                      <${RunArea}
-                        runtimeNs=${result?.runtime_ns}
-                        running=${running}
-                        disabled=${cell.disabled}
-                        codeDiffers=${codeDiffers}
-                        onRun=${() => onRunCell(cell.id)}
-                      />
-                    `}
+                <${RunArea}
+                  runtimeNs=${result?.runtime_ns}
+                  running=${running}
+                  disabled=${cell.disabled}
+                  codeDiffers=${codeDiffers}
+                  onRun=${() => onRunCell(cell.id)}
+                />
               </div>
             `}
-
-        ${footer}
       </div>
 
       <button

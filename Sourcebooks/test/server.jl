@@ -76,6 +76,10 @@
     Base.show(io::IO, ::MIME"image/svg+xml", ::ServerSVGPreview) = print(io, "<svg/>")
     Base.show(io::IO, ::MIME"image/png", ::ServerSVGPreview) = write(io, zeros(UInt8, 3))
 
+    struct ServerPlainStruct
+        x::Int
+    end
+
     function ws_receive_until(ws, predicate; limit::Int=20)
         for _ in 1:limit
             message = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
@@ -125,7 +129,32 @@ end
     @test block_math["mime"] == "text/html"
     @test occursin("<p class=\"tex\">\$\$x^2\$\$</p>", block_math["body"])
     @test render(ServerBrokenPreview())["body"] == "Error showing value: Cannot format preview"
-    @test render([1, 2, 3])["mime"] == "text/plain"
+
+    vector = render([1, 2, 3])
+    @test vector["mime"] == "application/vnd.sourcebooks.tree"
+    @test vector["body"]["type"] == "Array"
+    @test vector["body"]["prefix"] == "Int64"
+    @test vector["body"]["prefix_short"] == ""
+    @test vector["body"]["elements"][1] == Any[1, Dict("mime" => "text/plain", "body" => "1")]
+    nested = render([[1, 2], [3]])
+    @test nested["body"]["prefix"] == "Vector{Int64}"
+    @test nested["body"]["elements"][1][2]["mime"] == "application/vnd.sourcebooks.tree"
+    @test nested["body"]["elements"][1][2]["body"]["type"] == "Array"
+    @test render((1, :a))["body"]["type"] == "Tuple"
+    @test render((a=1, b=2))["body"]["type"] == "NamedTuple"
+    @test render(Set([1]))["body"]["type"] == "Set"
+    @test render(1 => 2)["body"]["type"] == "Pair"
+    @test render(Dict(:a => 5))["body"]["type"] == "Dict"
+    @test render(ServerPlainStruct(1))["body"]["type"] == "Struct"
+    @test render(1:3)["mime"] == "text/plain"
+    @test render([1 2; 3 4])["mime"] == "text/plain"
+
+    limited = render(collect(1:40))["body"]
+    @test length(limited["elements"]) == Sourcebooks.TREE_DISPLAY_LIMIT + 1
+    @test last(limited["elements"]) == "more"
+    cyclic = Any[]
+    push!(cyclic, cyclic)
+    @test render(cyclic)["body"]["elements"][1][2]["body"]["type"] == "circular"
 
     long_text = render(ServerPlainPreview())
     @test long_text["truncated"]

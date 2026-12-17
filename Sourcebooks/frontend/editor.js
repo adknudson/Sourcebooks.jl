@@ -10,7 +10,6 @@ import {
 import { mergeSession } from "./common/Session.js";
 import { dependencyGraph, dependencyMarks } from "./common/Dependencies.js";
 import { prettytime } from "./common/TimeFormat.js";
-import { summaryWidth } from "./common/Summary.js";
 import { usePopoverPosition } from "./common/Popover.js";
 import {
   EDGES,
@@ -881,14 +880,6 @@ function EditorApp() {
     [sendAction],
   );
 
-  const handleSetCellWidth = useCallback(
-    async (cellId, width) => {
-      if (!sessionRef.current?.cells?.[cellId]) return;
-      await sendAction("update_cell", { cell_id: cellId, metadata_patch: { width } });
-    },
-    [sendAction],
-  );
-
   const handlePrintSheet = useCallback((sheet) => {
     if (!session || !sheet || sheet.kind !== "summary") return;
     const params = new URLSearchParams({ sheet: sheet.name });
@@ -1604,7 +1595,7 @@ function EditorApp() {
           onFocusOut=${(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setFocusedCell(null);
           }}>
-          <div class="sb-canvas ${sheet.kind === "summary" ? "sheet-summary" : "sheet-calculation"}">
+          <div class="sb-canvas">
             <div class="sb-sheet-header">
               <div class="sb-sheet-heading">
                 <span class="sb-sheet-kind-badge ${sheet.kind}">
@@ -1637,11 +1628,7 @@ function EditorApp() {
                   <div class="sb-cell-list">
                     ${activeCells.map(
                       (cell, index) => html`
-                        <div
-                          key=${cell.id}
-                          class="sb-cell-slot"
-                          data-width=${sheet.kind === "summary" ? summaryWidth(cell.metadata) : undefined}
-                        >
+                        <div key=${cell.id} class="sb-cell-slot">
                           <div
                             class="sb-drop-zone ${dragCellId ? "dragging" : ""} ${dropSlot === index ? "active" : ""}"
                             onDragOver=${(event) => {
@@ -1687,7 +1674,6 @@ function EditorApp() {
                             onFocusNeighbor=${(id, delta, atEnd) => handleFocusNeighbor(group.id, sheet, id, delta, atEnd)}
                             onJump=${handleJumpToCell}
                             onOutputPage=${handleOutputPage}
-                            onSetWidth=${handleSetCellWidth}
                             onDragStart=${handleCellDragStart}
                             onDragEnd=${() => {
                               setDragCellId(null);
