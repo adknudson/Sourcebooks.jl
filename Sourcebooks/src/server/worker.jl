@@ -51,7 +51,7 @@ end
     start_project_worker()
 
 Start one Malt worker in the server's boot environment. The worker loads
-Sourcebooks there, then points itself at a workbook project.
+SourcebooksEngine there, then points itself at a workbook project.
 """
 function start_project_worker()
     boot = Base.active_project()
@@ -60,7 +60,7 @@ function start_project_worker()
     ))
     worker = Malt.Worker(exeflags=["--project=" * boot])
     try
-        Malt.remote_eval_fetch(worker, :(using Sourcebooks))
+        Malt.remote_eval_fetch(worker, :(using SourcebooksEngine))
     catch
         stop_project_worker(worker)
         rethrow()
@@ -104,7 +104,7 @@ end
 
 function call_worker_open(worker, id::UUID, root::AbstractString)
     result = try
-        Malt.remote_eval_fetch(worker, :(Sourcebooks.worker_open($(string(id)), $root)))
+        Malt.remote_eval_fetch(worker, :(SourcebooksEngine.worker_open($(string(id)), $root)))
     catch err
         throw(worker_call_error(err))
     end
@@ -115,23 +115,23 @@ end
 function call_worker_apply(worker, kind::AbstractString, data::AbstractDict)
     return Malt.remote_eval_fetch(
         worker,
-        :(Sourcebooks.worker_apply($(String(kind)), $data)),
+        :(SourcebooksEngine.worker_apply($(String(kind)), $data)),
     )
 end
 
 function call_worker_read(worker, kind::AbstractString, data::AbstractDict)
     return Malt.remote_eval_fetch(
         worker,
-        :(Sourcebooks.worker_read($(String(kind)), $data)),
+        :(SourcebooksEngine.worker_read($(String(kind)), $data)),
     )
 end
 
 function call_worker_ping(worker)
-    return Malt.remote_eval_fetch(worker, :(Sourcebooks.worker_ping()))
+    return Malt.remote_eval_fetch(worker, :(SourcebooksEngine.worker_ping()))
 end
 
 function call_worker_snapshot(worker)
-    return Malt.remote_eval_fetch(worker, :(Sourcebooks.worker_snapshot()))
+    return Malt.remote_eval_fetch(worker, :(SourcebooksEngine.worker_snapshot()))
 end
 
 function current_worker(running::RunningSession)
