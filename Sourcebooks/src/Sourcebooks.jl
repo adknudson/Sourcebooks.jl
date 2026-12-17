@@ -21,6 +21,7 @@ import MIMEs
 import MsgPack
 import Pkg
 import REPL
+import Runic
 import Tables
 
 include_dependency("../Project.toml")
@@ -32,6 +33,7 @@ include("diagnostics.jl")
 include("topology.jl")
 include("logs.jl")
 include("session.jl")
+include("formatting.jl")
 include("completions.jl")
 include("packages.jl")
 include("math.jl")
@@ -46,7 +48,8 @@ export ProjectTopology, analyze
 export CyclicReferenceError, MultipleDefinitionsError, LayerError, SheetLayerError, SheetCycleError, CellParseError, MultipleExpressionsError
 export Session, SessionStats, open_project, new_project, normalize_module_name, save_project, inspect, value
 export restart!
-export add_cell!, update_cell!, delete_cell!, move_cell!, set_disabled!, set_folded!
+export add_cell!, update_cell!, format_cell!, delete_cell!, move_cell!, set_disabled!, set_folded!
+export CellFormatError
 export add_sheet!, rename_sheet!, delete_sheet!, move_sheet!, set_imports!
 export ProjectInspection, CellInspection, SymbolInspection, ValueUnavailableError
 export CatalogEntry, catalog, has_visual_editor
@@ -61,6 +64,7 @@ export CatalogEntry, catalog, has_visual_editor
     ]
     analyze(cells; sheet_order=["sheet1.jl", "report.jl"])
     syntax_diagnostics("x = (1 + 2")
+    format_cell_code("x=1+2")
     pack_msgpack(Dict(
         "type" => "session",
         "session" => Dict(

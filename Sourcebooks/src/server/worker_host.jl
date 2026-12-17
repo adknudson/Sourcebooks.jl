@@ -101,6 +101,12 @@ function worker_error_payload(err)
             "kind" => "invalid_argument",
             "message" => err.msg,
         )
+    elseif err isa CellFormatError
+        return Dict{String,Any}(
+            "kind" => "format_error",
+            "message" => err.message,
+            "diagnostics" => [copy(diagnostic) for diagnostic in err.diagnostics],
+        )
     end
     return nothing
 end

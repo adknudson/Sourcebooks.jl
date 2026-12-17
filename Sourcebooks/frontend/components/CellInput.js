@@ -190,6 +190,8 @@ const plutoJuliaHighlight = HighlightStyle.define(
  *   onComplete: (payload: { code: string, pos: number }) => Promise<any>,
  *   onCompleteSymbols: () => Promise<any>,
  *   onDiagnose?: (payload: { code: string }) => Promise<any>,
+ *   onFormat?: () => void,
+ *   formatEdit?: { code: string, token: number } | null,
  *   onFocusNeighbor: (delta: number, atEnd?: boolean) => void,
  *   onMoveCell: (delta: number) => void,
  *   onFold: (folded: boolean) => void,
@@ -211,6 +213,8 @@ export function CellInput({
   onComplete,
   onCompleteSymbols,
   onDiagnose = async () => ({ diagnostics: [] }),
+  onFormat = () => {},
+  formatEdit = null,
   onFocusNeighbor,
   onMoveCell,
   onFold,
@@ -223,6 +227,7 @@ export function CellInput({
   const readOnlyCompartmentRef = useRef(new Compartment());
   const syncingRef = useRef(false);
   const diagnosticsSchedulerRef = useRef(null);
+  const appliedFormatTokenRef = useRef(0);
 
   const callbacksRef = useRef({
     onChange,
@@ -232,6 +237,7 @@ export function CellInput({
     onComplete,
     onCompleteSymbols,
     onDiagnose,
+    onFormat,
     onFocusNeighbor,
     onMoveCell,
     onFold,
@@ -246,6 +252,7 @@ export function CellInput({
     onComplete,
     onCompleteSymbols,
     onDiagnose,
+    onFormat,
     onFocusNeighbor,
     onMoveCell,
     onFold,
@@ -322,6 +329,12 @@ export function CellInput({
       return true;
     };
 
+    const keyMapFormat = (/** @type {EditorView} */ cm) => {
+      if (cm.state.readOnly) return false;
+      callbacksRef.current.onFormat();
+      return true;
+    };
+
     const keyMapMoveLineOrCell = (/** @type {EditorView} */ cm, direction) => {
       if (cm.state.readOnly) return false;
       const sel = cm.state.selection.main;
@@ -339,6 +352,7 @@ export function CellInput({
       { key: "Ctrl-Enter", run: keyMapRunAndAdd },
       { key: "Ctrl-Space", run: autocomplete.startCompletion },
       { key: "Mod-k", run: keyMapDocs },
+      { key: "Alt-Shift-f", run: keyMapFormat },
       { key: "Tab", run: keyMapTab, shift: indentLess },
       { key: "Delete", run: (cm) => keyMapDeleteEmpty(cm, +1) },
       { key: "Backspace", run: (cm) => keyMapDeleteEmpty(cm, -1) },
@@ -485,24 +499,28 @@ export function CellInput({
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    const pendingFormat = formatEdit && formatEdit.token !== appliedFormatTokenRef.current
+      ? formatEdit
+      : null;
+    const targetCode = pendingFormat ? pendingFormat.code : localCode;
     const current = view.state.doc.toString();
-    if (current !== localCode) {
-      const changes = merge.diff(current, localCode, { scanLimit: 512 }).map((change) => ({
+    if (current !== targetCode) {
+      const changes = merge.diff(current, targetCode, { scanLimit: 512 }).map((change) => ({
         from: change.fromA,
         to: change.toA,
-        insert: localCode.slice(change.fromB, change.toB),
+        insert: targetCode.slice(change.fromB, change.toB),
       }));
       syncingRef.current = true;
       try {
-        view.dispatch({
-          changes,
-          annotations: Transaction.addToHistory.of(false),
-        });
+        const spec = { changes };
+        if (!pendingFormat) spec.annotations = Transaction.addToHistory.of(false);
+        view.dispatch(spec);
       } finally {
         syncingRef.current = false;
       }
     }
-  }, [localCode]);
+    if (pendingFormat) appliedFormatTokenRef.current = pendingFormat.token;
+  }, [localCode, formatEdit]);
 
   useEffect(() => {
     const onFocusCell = (/** @type {CustomEvent} */ event) => {

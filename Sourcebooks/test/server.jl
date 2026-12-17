@@ -479,7 +479,7 @@ end
 
             added = ws_send_action(ws, "add_cell", Dict(
                 "sheet" => "calculations.jl",
-                "code" => "doubled = total * 2",
+                "code" => "doubled=total*2",
                 "index" => 1,
             ))
             @test added["type"] == "ack"
@@ -488,6 +488,24 @@ end
             @test added["session"]["cells"][new_id]["output"]["body"] == "44"
             calc_sheet = only(filter(s -> s["name"] == "calculations.jl", added["session"]["sheets"]))
             @test first(calc_sheet["display_order"]) == new_id
+
+            formatted = ws_send_action(ws, "format_cell", Dict("cell_id" => new_id))
+            @test formatted["type"] == "ack"
+            @test formatted["code"] == "doubled = total * 2"
+            @test formatted["changed"]
+            @test formatted["session"]["cells"][new_id]["code"] == "doubled = total * 2"
+            @test formatted["session"]["stats"]["cells_evaluated"] == 0
+            @test occursin("doubled = total * 2", read(joinpath(root, "src", "calculations.jl"), String))
+
+            refused = ws_send_action(ws, "format_cell", Dict(
+                "cell_id" => new_id,
+                "code" => "doubled = (total * 2",
+            ))
+            @test refused["type"] == "error"
+            @test refused["code"] == "format_error"
+            @test occursin("syntax error", refused["message"])
+            @test refused["diagnostics"][1]["severity"] == "error"
+            @test formatted["session"]["cells"][new_id]["code"] == "doubled = total * 2"
 
             deleted = ws_send_action(ws, "delete_cell", Dict("cell_id" => new_id))
             @test deleted["type"] == "ack"

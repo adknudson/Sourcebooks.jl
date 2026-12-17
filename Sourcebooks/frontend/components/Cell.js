@@ -34,6 +34,8 @@ const html = htm.bind(h);
  *   onComplete: (payload: { code: string, pos: number }) => Promise<any>,
  *   onCompleteSymbols: () => Promise<any>,
  *   onDiagnose: (payload: { code: string }) => Promise<any>,
+ *   onFormat: (cellId: string) => void,
+ *   formatEdit?: { code: string, token: number } | null,
  *   onCursorQuery: (query: string | null) => void,
  *   onDocsKey: (query: string) => void,
  *   onAddBefore: (cellId: string) => void,
@@ -69,6 +71,8 @@ export function Cell({
   onComplete,
   onCompleteSymbols,
   onDiagnose,
+  onFormat,
+  formatEdit = null,
   onCursorQuery,
   onDocsKey,
   onAddBefore,
@@ -191,6 +195,17 @@ export function Cell({
                       <div class="sb-menu-divider"></div>
                     `
                   : null}
+                <button
+                  type="button"
+                  role="menuitem"
+                  title="Format cell (Alt+Shift+F)"
+                  onClick=${() => {
+                    setMenuOpen(false);
+                    onFormat(cell.id);
+                  }}
+                >
+                  Format cell
+                </button>
                 <button
                   type="button"
                   role="menuitem"
@@ -378,6 +393,8 @@ export function Cell({
                   onComplete=${onComplete}
                   onCompleteSymbols=${onCompleteSymbols}
                   onDiagnose=${onDiagnose}
+                  onFormat=${() => onFormat(cell.id)}
+                  formatEdit=${formatEdit}
                   onCursorQuery=${onCursorQuery}
                   onDocsKey=${onDocsKey}
                   onFocusNeighbor=${(delta, atEnd) => onFocusNeighbor(cell.id, delta, atEnd)}

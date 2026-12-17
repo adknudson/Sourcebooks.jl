@@ -935,7 +935,18 @@ function apply_change!(s::Session;
     new_definitions = collect_definitions(ordered, new_topology)
     changed = changed_cell_ids(old_cells, new_cells)
     affected_seeds = Set{UUID}(seeds)
-    union!(affected_seeds, changed)
+    for id in changed
+        old_cell = get(old_cells, id, nothing)
+        new_cell = get(new_cells, id, nothing)
+        if old_cell !== nothing && new_cell !== nothing &&
+           old_cell.layer == new_cell.layer &&
+           old_cell.disabled == new_cell.disabled &&
+           old_cell.sheet == new_cell.sheet &&
+           same_code_semantics(old_cell.code, new_cell.code)
+            continue
+        end
+        push!(affected_seeds, id)
+    end
 
     # A cell that becomes runnable or blocked by a static rule needs a visit,
     # even when its own code did not change.
@@ -1185,6 +1196,8 @@ end
 Replace the named fields of one cell and rerun it with its dependents. Fields
 left as `nothing` keep their current value. A folded or metadata-only change
 runs no cells. Changing `sheet` appends the cell to that sheet's display order.
+Set `force_run=true` to rerun a runnable cell even when only formatting changed
+its source.
 """
 function update_cell!(s::Session, id::UUID;
     code::Union{Nothing,AbstractString}=nothing,
@@ -1193,6 +1206,7 @@ function update_cell!(s::Session, id::UUID;
     disabled::Union{Nothing,Bool}=nothing,
     metadata::Union{Nothing,AbstractDict}=nothing,
     sheet::Union{Nothing,AbstractString}=nothing,
+    force_run::Bool=false,
 )
     cell = get_cell(s, id)
     new_cell = copy_cell(cell;
@@ -1218,7 +1232,7 @@ function update_cell!(s::Session, id::UUID;
         moved_cell_sheets(s, new_cell, target, length(target.display_order) + 1)
     end
     retry = code !== nothing && get(s.diagnostics, id, nothing) isa InterruptException
-    seeds = retry ? Set([id]) : Set{UUID}()
+    seeds = retry || (force_run && !new_cell.disabled) ? Set([id]) : Set{UUID}()
     return apply_change!(s; sheets, seeds)
 end
 
