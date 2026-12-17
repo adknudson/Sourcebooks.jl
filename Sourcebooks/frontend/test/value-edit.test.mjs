@@ -12,6 +12,7 @@ import {
   parseVectorRows,
   removeMatrixColumn,
   removeMatrixRow,
+  scalarAffixes,
   scalarText,
 } from "../common/ValueEdit.js";
 
@@ -23,6 +24,13 @@ test("scalarText formats each scalar kind", () => {
   assert.equal(scalarText("string", "alpha"), "alpha");
   assert.equal(scalarText("symbol", "left"), "left");
   assert.equal(scalarText("char", "a"), "a");
+});
+
+test("scalarAffixes mark strings, chars, and symbols", () => {
+  assert.deepEqual(scalarAffixes("string"), { prefix: "\"", suffix: "\"" });
+  assert.deepEqual(scalarAffixes("char"), { prefix: "'", suffix: "'" });
+  assert.deepEqual(scalarAffixes("symbol"), { prefix: ":", suffix: "" });
+  assert.deepEqual(scalarAffixes("integer"), { prefix: "", suffix: "" });
 });
 
 test("parseScalar accepts valid values for each kind", () => {

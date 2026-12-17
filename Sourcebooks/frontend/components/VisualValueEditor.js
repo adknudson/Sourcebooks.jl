@@ -14,6 +14,7 @@ import {
   parseVectorRows,
   removeMatrixColumn,
   removeMatrixRow,
+  scalarAffixes,
   scalarText,
 } from "../common/ValueEdit.js";
 
@@ -118,39 +119,47 @@ function ScalarField({
   const inputMode = kind === "integer"
     ? "numeric"
     : kind === "float" ? "decimal" : null;
+  const affixes = scalarAffixes(kind);
+  const delimited = affixes.prefix !== "" || affixes.suffix !== "";
   const onInput = (event) => {
     cycleRef.current = null;
     onChange(event.currentTarget.value);
   };
+  const input = html`
+    <input
+      ref=${inputRef}
+      class=${bare ? "sb-value-grid-input" : undefined}
+      type="text"
+      inputmode=${inputMode ?? undefined}
+      value=${value ?? ""}
+      placeholder=${placeholder}
+      aria-label=${bare ? (label || undefined) : undefined}
+      aria-invalid=${invalid ? "true" : undefined}
+      onKeyDown=${handleKeyDown}
+      onInput=${onInput}
+    />
+  `;
+  const affixPrefix = affixes.prefix
+    ? html`<span class="sb-value-affix" aria-hidden="true">${affixes.prefix}</span>`
+    : null;
+  const affixSuffix = affixes.suffix
+    ? html`<span class="sb-value-affix" aria-hidden="true">${affixes.suffix}</span>`
+    : null;
   if (bare) {
-    return html`
-      <input
-        ref=${inputRef}
-        class="sb-value-grid-input"
-        type="text"
-        inputmode=${inputMode ?? undefined}
-        value=${value ?? ""}
-        placeholder=${placeholder}
-        aria-label=${label || undefined}
-        aria-invalid=${invalid ? "true" : undefined}
-        onKeyDown=${handleKeyDown}
-        onInput=${onInput}
-      />
-    `;
+    return delimited
+      ? html`<span class="sb-value-delimited bare">
+          ${affixPrefix}${input}${affixSuffix}
+        </span>`
+      : input;
   }
   return html`
     <label class="sb-value-field">
       ${label ? html`<span class="sb-value-label">${label}</span>` : null}
-      <input
-        ref=${inputRef}
-        type="text"
-        inputmode=${inputMode ?? undefined}
-        value=${value ?? ""}
-        placeholder=${placeholder}
-        aria-invalid=${invalid ? "true" : undefined}
-        onKeyDown=${handleKeyDown}
-        onInput=${onInput}
-      />
+      ${delimited
+        ? html`<span class=${`sb-value-delimited${invalid ? " invalid" : ""}`}>
+            ${affixPrefix}${input}${affixSuffix}
+          </span>`
+        : input}
     </label>
   `;
 }

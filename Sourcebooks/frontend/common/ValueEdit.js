@@ -74,6 +74,19 @@ function parseCharInput(raw) {
 }
 
 /**
+ * Return the decorative prefix and suffix shown around one edit field.
+ *
+ * @param {string} kind
+ * @returns {{ prefix: string, suffix: string }}
+ */
+export function scalarAffixes(kind) {
+  if (kind === "string") return { prefix: "\"", suffix: "\"" };
+  if (kind === "char") return { prefix: "'", suffix: "'" };
+  if (kind === "symbol") return { prefix: ":", suffix: "" };
+  return { prefix: "", suffix: "" };
+}
+
+/**
  * Validate one edit field and convert it to the wire value sent to the server.
  *
  * @param {string} kind
