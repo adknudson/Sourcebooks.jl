@@ -287,7 +287,8 @@ export function CellInput({
     const keyMapLeaveCell = (/** @type {EditorView} */ cm, direction) => {
       if (cm.state.readOnly) return false;
       // An open completion owns the arrow keys, so the list can scroll.
-      if (autocomplete.completionStatus(cm.state)?.open) return false;
+      // completionStatus returns "active", "pending", or null, not an object.
+      if (autocomplete.completionStatus(cm.state) === "active") return false;
       const selection = cm.state.selection.main;
       if (!leavesCell(selection, cm.state.doc, direction)) return false;
       callbacksRef.current.onFocusNeighbor(direction, direction < 0);
