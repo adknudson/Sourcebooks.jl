@@ -117,12 +117,17 @@ julia --startup-file=no --project=examples/reactive_project -e 'using ReactivePr
 
 ## Development
 
-The repository holds two packages:
+The repository holds three packages:
 
 ```text
 Sourcebooks/
+SourcebooksEngine/
 SourcebooksVisualEditorInterface/
 ```
+
+`Sourcebooks` is the public package and server process. `SourcebooksEngine` holds
+the workbook engine and the worker-facing code. `Sourcebooks` loads the engine
+for its own API, and project workers load only `SourcebooksEngine`.
 
 Run the package tests from the repository root:
 

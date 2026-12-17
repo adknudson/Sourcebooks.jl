@@ -742,3 +742,65 @@ function write_project_files(source::ProjectSource, root::AbstractString=source.
     end
     return target
 end
+
+"""
+    project_text_with_markdown_dependency(text, project_name)
+
+Return updated `Project.toml` text that declares Markdown as a dependency, or
+`nothing` when the file already has it or the workbook module is named
+`Markdown`. Other metadata and comments stay in place when possible.
+"""
+function project_text_with_markdown_dependency(text::AbstractString,
+    project_name::AbstractString,
+)
+    project_name == "Markdown" && return nothing
+    data = try
+        TOML.parse(text)
+    catch
+        return nothing
+    end
+    toml_name = get(data, "name", nothing)
+    toml_name isa AbstractString && toml_name == "Markdown" && return nothing
+
+    deps = get(data, "deps", nothing)
+    deps isa AbstractDict && haskey(deps, "Markdown") && return nothing
+
+    lines = split(String(text), '\n'; keepempty=true)
+    header = findfirst(line -> occursin(r"^\s*\[deps\]\s*(#.*)?$", line), lines)
+    dependency_line = "Markdown = \"$MARKDOWN_STDLIB_UUID\""
+    if header !== nothing
+        insert!(lines, header + 1, dependency_line)
+        return join(lines, '\n')
+    end
+
+    if deps isa AbstractDict
+        updated = Dict{String,Any}(data)
+        merged = Dict{String,Any}(String(name) => value for (name, value) in deps)
+        merged["Markdown"] = MARKDOWN_STDLIB_UUID
+        updated["deps"] = merged
+        return sprint(io -> TOML.print(io, updated; sorted=true))
+    end
+
+    base = String(text)
+    isempty(base) || endswith(base, "\n") || (base *= "\n")
+    separator = isempty(base) || endswith(base, "\n\n") ? "" : "\n"
+    return base * separator * "[deps]\n$dependency_line\n"
+end
+
+"""
+    ensure_project_markdown_dependency(root, project_name)
+
+Add Markdown to the `Project.toml` dependencies under `root` when needed. A
+missing `Project.toml` is left absent so export folders keep their layout.
+"""
+function ensure_project_markdown_dependency(root::AbstractString,
+    project_name::AbstractString,
+)
+    project_toml = joinpath(String(root), "Project.toml")
+    isfile(project_toml) || return false
+    original = read(project_toml, String)
+    updated = project_text_with_markdown_dependency(original, project_name)
+    updated === nothing && return false
+    replace_files([project_toml => updated])
+    return true
+end

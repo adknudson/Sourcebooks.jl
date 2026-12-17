@@ -134,13 +134,6 @@ function read_msgpack_body(req::HTTP.Request)
     return value
 end
 
-function required_string(payload, key::AbstractString)
-    value = get(payload, key, nothing)
-    value isa AbstractString || throw(ArgumentError("Missing text field $(repr(key))."))
-    isempty(strip(value)) && throw(ArgumentError("The field $(repr(key)) cannot be empty."))
-    return String(value)
-end
-
 function asset_file(state::ServerState, name::AbstractString)
     decoded = try
         HTTP.unescapeuri(String(name))
@@ -184,20 +177,6 @@ function html_escape(text::AbstractString)
         '<' => "&lt;",
         '>' => "&gt;",
         '"' => "&quot;",
-    )
-end
-
-const PRINT_TABLE_ROWS = 501 * TABLE_PAGE_ROWS
-
-function print_card_payload(session::Session, id::UUID)
-    cell = get_cell(session, id)
-    status = get(session.statuses, id, :error)
-    return Dict(
-        "id" => string(id),
-        "metadata" => Dict(key => cell.metadata[key] for key in ("title", "width") if haskey(cell.metadata, key)),
-        "definitions" => [string(sym) for sym in inspect(session, id).definitions],
-        "output" => render_cell_output(visible_cell_output(session, cell); table_rows=PRINT_TABLE_ROWS),
-        "error" => cell_error_payload(session, cell, status),
     )
 end
 

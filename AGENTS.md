@@ -16,8 +16,9 @@ deprecation paths, compatibility shims, or migrations unless the task asks.
 | --- | --- |
 | `README.md` | Project design and basic usage. |
 | `PLUTO_MODEL.md` | Pluto.jl internals and parity notes. |
-| `Sourcebooks/src/` | Engine code. Entry point: `Sourcebooks/src/Sourcebooks.jl`. |
+| `Sourcebooks/src/` | Public package and server code. Entry point: `Sourcebooks/src/Sourcebooks.jl`. |
 | `Sourcebooks/src/server/` | Local HTTP and WebSocket launcher. |
+| `SourcebooksEngine/src/` | Workbook engine and worker-facing code. Entry point: `SourcebooksEngine/src/SourcebooksEngine.jl`. |
 | `Sourcebooks/frontend/` | Buildless browser assets. |
 | `Sourcebooks/test/` | Test items and `runtests.jl`. |
 | `examples/reactive_project/` | Reference multi-sheet package. |
