@@ -148,16 +148,21 @@ function ScalarField({
   const text = String(value ?? "");
   const sizedInput = delimited
     ? html`<span class="sb-value-input-wrap">
-        <span class="sb-value-mirror" aria-hidden="true">${text || " "}</span>
+        <span class="sb-value-mirror" aria-hidden="true">${text}</span>
         ${input}
       </span>`
     : input;
   const focusInput = (event) => {
-    if (event.target !== inputRef.current) inputRef.current?.focus();
+    const field = inputRef.current;
+    if (!field || event.target === field) return;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
   };
   if (bare) {
     return delimited
-      ? html`<span class="sb-value-delimited bare" onClick=${focusInput}>
+      ? html`<span
+          class=${`sb-value-delimited bare${invalid ? " invalid" : ""}`}
+          onClick=${focusInput}>
           ${affixPrefix}${sizedInput}${affixSuffix}
         </span>`
       : input;

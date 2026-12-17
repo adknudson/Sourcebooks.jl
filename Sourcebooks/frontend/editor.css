@@ -2876,11 +2876,23 @@ button.sb-explorer-target > .sb-trace-tag {
 .sb-value-delimited {
   display: flex;
   align-items: center;
+  gap: 0.08rem;
   min-width: 0;
+  cursor: text;
+  box-sizing: border-box;
 }
 
 .sb-value-delimited.bare {
   width: 100%;
+  padding: 0.34rem 0.5rem;
+}
+
+.sb-value-delimited.bare:focus-within {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.sb-value-delimited.bare.invalid {
+  box-shadow: inset 0 0 0 1px var(--error);
 }
 
 .sb-value-affix {
@@ -2888,6 +2900,7 @@ button.sb-explorer-target > .sb-trace-tag {
   color: var(--muted);
   font-family: var(--mono);
   line-height: 1;
+  pointer-events: none;
   user-select: none;
 }
 
@@ -2895,8 +2908,9 @@ button.sb-explorer-target > .sb-trace-tag {
   position: relative;
   display: inline-block;
   flex: 0 1 auto;
-  min-width: 1ch;
+  min-width: 1px;
   max-width: 100%;
+  overflow: hidden;
 }
 
 .sb-value-mirror {
@@ -2907,6 +2921,7 @@ button.sb-explorer-target > .sb-trace-tag {
 }
 
 .sb-value-field .sb-value-delimited {
+  padding: 0.35rem 0.45rem;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--sb-input-bg);
@@ -2920,7 +2935,7 @@ button.sb-explorer-target > .sb-trace-tag {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
-.sb-value-field .sb-value-delimited .sb-value-input-wrap input {
+.sb-value-delimited .sb-value-input-wrap input {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -2929,46 +2944,27 @@ button.sb-explorer-target > .sb-trace-tag {
   border: 0;
   border-radius: 0;
   background: transparent;
-  padding: 0.35rem;
+  padding: 0;
+  font: inherit;
+  line-height: inherit;
   box-sizing: border-box;
 }
 
-.sb-value-field .sb-value-delimited .sb-value-mirror {
-  padding: 0.35rem;
+.sb-value-delimited .sb-value-mirror {
+  font: inherit;
+  line-height: inherit;
 }
 
-.sb-value-field .sb-value-delimited input:focus {
+.sb-value-delimited input:focus {
   outline: 0;
 }
 
-.sb-value-field .sb-value-delimited .sb-value-affix:first-child {
-  padding-left: 0.45rem;
+.sb-value-delimited.bare .sb-value-input-wrap .sb-value-grid-input:focus {
+  box-shadow: none;
 }
 
-.sb-value-field .sb-value-delimited .sb-value-affix:last-child {
-  padding-right: 0.45rem;
-}
-
-.sb-value-delimited.bare .sb-value-affix:first-child {
-  padding-left: 0.5rem;
-}
-
-.sb-value-delimited.bare .sb-value-affix:last-child {
-  padding-right: 0.5rem;
-}
-
-.sb-value-delimited.bare .sb-value-input-wrap .sb-value-grid-input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  padding: 0.34rem 0.2rem;
-  box-sizing: border-box;
-}
-
-.sb-value-delimited.bare .sb-value-mirror {
-  padding: 0.34rem 0.2rem;
+.sb-value-delimited.bare .sb-value-input-wrap .sb-value-grid-input[aria-invalid="true"] {
+  box-shadow: none;
 }
 
 .sb-value-checkbox {
