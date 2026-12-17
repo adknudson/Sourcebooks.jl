@@ -1642,6 +1642,15 @@ function EditorApp() {
               ? html`
                   <div class="sb-empty-sheet">
                     <p>No cells in <code>${sheet.name}</code> yet.</p>
+                    <button
+                      type="button"
+                      class="sb-add-cell inline"
+                      title="Add cell"
+                      aria-label="Add cell"
+                      onClick=${() => handleAddCell(sheet.name, undefined, group.id)}
+                    >
+                      <span aria-hidden="true">+</span>
+                    </button>
                   </div>
                 `
               : html`
@@ -1700,16 +1709,6 @@ function EditorApp() {
                     ></div>
                   </div>
                 `}
-
-            <div class="sb-add-bar">
-              <button
-                type="button"
-                class="secondary"
-                onClick=${() => handleAddCell(sheet.name, undefined, group.id)}
-              >
-                + Add cell
-              </button>
-            </div>
           </div>
         </main>
       `;

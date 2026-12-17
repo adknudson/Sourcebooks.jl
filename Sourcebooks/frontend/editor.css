@@ -1474,7 +1474,7 @@ button.sb-explorer-target > .sb-trace-tag {
 /* Add cell hover controls (Pluto style) */
 .sb-add-cell {
   position: absolute;
-  left: 0;
+  left: 1px;
   width: 22px;
   height: 22px;
   padding: 0;
@@ -1492,11 +1492,16 @@ button.sb-explorer-target > .sb-trace-tag {
 }
 
 .sb-add-cell.before {
-  top: -11px;
+  top: -18px;
 }
 
 .sb-add-cell.after {
-  bottom: -11px;
+  bottom: -18px;
+}
+
+.sb-add-cell.inline {
+  position: static;
+  opacity: 1;
 }
 
 .sb-cell:hover .sb-add-cell,
@@ -1511,15 +1516,6 @@ button.sb-explorer-target > .sb-trace-tag {
   border-color: var(--accent);
 }
 
-.sb-add-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  flex-wrap: wrap;
-  margin-top: 1rem;
-  padding-left: 28px;
-}
-
 .sb-empty-sheet {
   margin-left: 28px;
   padding: 1.5rem;
@@ -1530,11 +1526,6 @@ button.sb-explorer-target > .sb-trace-tag {
 
 .sb-empty-sheet p {
   margin: 0 0 0.75rem;
-}
-
-.sb-empty-sheet .sb-add-bar {
-  padding-left: 0;
-  margin-top: 0;
 }
 
 /* Imports drawer */
@@ -3188,8 +3179,7 @@ button.sb-explorer-target > .sb-trace-tag {
     border-bottom: 1px solid var(--line);
   }
 
-  .sb-sheet-header,
-  .sb-add-bar {
+  .sb-sheet-header {
     padding-left: 0;
   }
 
