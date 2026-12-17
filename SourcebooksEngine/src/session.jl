@@ -257,12 +257,19 @@ function install_workspace_markdown!(workspace::Module, name::String)
 end
 
 function new_workspace(name::String)
-    workspace = Module(Symbol(name))
-    Core.eval(workspace, quote
-        eval(expr) = Core.eval($workspace, expr)
-        include(path) = Base.include($workspace, path)
-        include(mapexpr::Function, path) = Base.include(mapexpr, $workspace, path)
-    end)
+    # Package precompilation closes Main, so the precompile workload must create
+    # its temporary workspace as a submodule of this open module.
+    workspace = if Base.generating_output()
+        Core.eval(@__MODULE__, Expr(:module, true, gensym(Symbol(name)), Expr(:block)))
+    else
+        workspace = Module(Symbol(name))
+        Core.eval(workspace, quote
+            eval(expr) = Core.eval($workspace, expr)
+            include(path) = Base.include($workspace, path)
+            include(mapexpr::Function, path) = Base.include(mapexpr, $workspace, path)
+        end)
+        workspace
+    end
     install_workspace_markdown!(workspace, name)
     return workspace
 end

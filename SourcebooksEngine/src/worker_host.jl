@@ -17,13 +17,13 @@ const BOOT_PROJECT = Ref{Union{Nothing,String}}(nothing)
 """
     worker_boot_project()
 
-The project that loaded Sourcebooks in this process. The worker keeps it on
-`LOAD_PATH` behind the workbook project, so Sourcebooks' own dependencies stay
+The project that loaded SourcebooksEngine in this process. The worker keeps it
+on `LOAD_PATH` behind the workbook project, so the engine dependencies stay
 loadable after the switch.
 """
 function worker_boot_project()
     if BOOT_PROJECT[] === nothing
-        # Sourcebooks is already loaded, so its project cannot change under us.
+        # SourcebooksEngine is already loaded, so its project cannot change under us.
         BOOT_PROJECT[] = Base.active_project()
     end
     return BOOT_PROJECT[]
