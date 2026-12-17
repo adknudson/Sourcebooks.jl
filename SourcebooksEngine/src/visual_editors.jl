@@ -454,8 +454,18 @@ function safe_convert(::Type{Char}, value)
     if value isa Char
         return value
     elseif value isa AbstractString
-        length(value) == 1 || throw(ArgumentError("Expected one character for Char."))
-        return only(value)
+        text = String(value)
+        length(text) == 1 && return only(text)
+        text == "\\'" && return '\''
+        decoded = try
+            Base.unescape_string(text)
+        catch err
+            err isa ArgumentError || rethrow()
+            throw(ArgumentError("Invalid escape sequence for Char."))
+        end
+        length(decoded) == 1 ||
+            throw(ArgumentError("Expected one character for Char."))
+        return only(decoded)
     end
     throw(ArgumentError("Expected one character for Char."))
 end
@@ -727,7 +737,7 @@ end
 visual_wire_value(value, ::Type{Bool}) = value
 visual_wire_value(value, ::Type{String}) = String(value)
 visual_wire_value(value, ::Type{Symbol}) = string(value)
-visual_wire_value(value, ::Type{Char}) = string(value)
+visual_wire_value(value, ::Type{Char}) = Base.escape_string(string(value))
 visual_wire_value(value, ::Type) = value
 
 function find_catalog_entry(s::Session, name::Symbol)

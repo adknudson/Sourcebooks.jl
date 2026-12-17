@@ -41,6 +41,10 @@ test("parseScalar accepts valid values for each kind", () => {
   assert.deepEqual(parseScalar("string", " a b "), { ok: true, value: " a b ", error: null });
   assert.deepEqual(parseScalar("symbol", " left "), { ok: true, value: "left", error: null });
   assert.deepEqual(parseScalar("char", "z"), { ok: true, value: "z", error: null });
+  assert.deepEqual(parseScalar("char", "\\n"), { ok: true, value: "\n", error: null });
+  assert.deepEqual(parseScalar("char", "\\x41"), { ok: true, value: "A", error: null });
+  assert.deepEqual(parseScalar("char", "\\u0041"), { ok: true, value: "A", error: null });
+  assert.deepEqual(parseScalar("char", "\\'"), { ok: true, value: "'", error: null });
 });
 
 test("parseScalar rejects invalid values", () => {
@@ -52,6 +56,9 @@ test("parseScalar rejects invalid values", () => {
   assert.equal(parseScalar("bool", "maybe").ok, false);
   assert.equal(parseScalar("symbol", "two words").ok, false);
   assert.equal(parseScalar("char", "ab").ok, false);
+  assert.equal(parseScalar("char", "\\q").ok, false);
+  assert.equal(parseScalar("char", "\\n\\t").ok, false);
+  assert.equal(parseScalar("char", "\\u12").ok, false);
   assert.equal(parseScalar("nothing", "nothing").ok, false);
   assert.equal(parseScalar("missing", "missing").ok, false);
   assert.equal(parseScalar("unknown", "x").ok, false);

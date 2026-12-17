@@ -350,6 +350,25 @@ end
         UInt128[340282366920938463463374607431768211455]
     @test mv_check(s, :uint128).editable
 
+    Sourcebooks.set_visual_value!(s, :chars, ["\\n", "\\'"])
+    @test value(s, :chars) == ['\n', '\'']
+    @test mv_code(s, :chars) ==
+        "chars = Char[" * repr('\n') * ", " * repr('\'') * "]"
+    @test mv_check(s, :chars).editable
+    char_data = Sourcebooks.session_read(s, "visual_edit_data",
+        Dict("name" => "chars"))
+    @test char_data["items"] == Any["\\n", "'"]
+
+    err = try
+        Sourcebooks.set_visual_value!(s, :chars, ["\\q"])
+        nothing
+    catch error
+        error
+    end
+    @test err isa ArgumentError
+    @test occursin("escape", lowercase(sprint(showerror, err)))
+    @test value(s, :chars) == ['\n', '\'']
+
     err = try
         Sourcebooks.set_visual_value!(s, :values, ["129"])
         nothing
