@@ -1,4 +1,4 @@
-import { h } from "preact";
+import { Fragment, h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { setTransparentDragImage } from "../common/Drag.js";
@@ -49,6 +49,51 @@ function ScalarField({
   const inputRef = useRef(null);
   const pendingSelectionRef = useRef(null);
   const cycleRef = useRef(null);
+  const [completions, setCompletions] = useState(null);
+  const [completionIndex, setCompletionIndex] = useState(0);
+
+  const popupLocation = (input) => {
+    const rect = input.getBoundingClientRect();
+    const width = Math.max(120, rect.width);
+    const maxLeft = Math.max(8, window.innerWidth - width - 8);
+    const above = window.innerHeight - rect.bottom < 180 && rect.top > 180;
+    return {
+      left: Math.max(8, Math.min(rect.left, maxLeft)),
+      top: above ? rect.top - 2 : rect.bottom + 2,
+      minWidth: width,
+      above,
+    };
+  };
+
+  const updateCompletions = (text, cursor, sourceSymbols) => {
+    const completion = unicodeTabCompletion(text, cursor, sourceSymbols);
+    if (!completion) {
+      setCompletions(null);
+      setCompletionIndex(0);
+      return null;
+    }
+    const input = inputRef.current;
+    if (!input) return completion;
+    setCompletions({ ...completion, ...popupLocation(input) });
+    setCompletionIndex(0);
+    return completion;
+  };
+
+  const applyCompletion = (completion, option, index) => {
+    const input = inputRef.current;
+    const text = input ? input.value : String(value ?? "");
+    const nextText = text.slice(0, completion.from) + option.apply +
+      text.slice(completion.to);
+    const nextCursor = completion.from + option.apply.length;
+    cycleRef.current = completion.options.length > 1
+      ? { from: completion.from, cursorAfter: nextCursor,
+          options: completion.options, index }
+      : null;
+    pendingSelectionRef.current = nextCursor;
+    setCompletions(null);
+    setCompletionIndex(0);
+    onChange(nextText);
+  };
 
   useEffect(() => {
     const input = inputRef.current;
@@ -59,8 +104,54 @@ function ScalarField({
     input.setSelectionRange(position, position);
   });
 
+  useEffect(() => {
+    if (kind !== "string") return;
+    const input = inputRef.current;
+    if (!input || document.activeElement !== input) return;
+    const cursor = input.selectionStart ?? input.value.length;
+    updateCompletions(input.value, cursor, symbols);
+  }, [kind, symbols]);
+
+  const completionOpen = completions !== null;
+  useEffect(() => {
+    if (!completionOpen) return;
+    const reposition = () => {
+      const input = inputRef.current;
+      if (!input) return;
+      setCompletions((current) => current
+        ? { ...current, ...popupLocation(input) }
+        : current);
+    };
+    window.addEventListener("resize", reposition);
+    window.addEventListener("scroll", reposition, true);
+    return () => {
+      window.removeEventListener("resize", reposition);
+      window.removeEventListener("scroll", reposition, true);
+    };
+  }, [completionOpen]);
+
   const handleKeyDown = async (event) => {
     if (kind !== "string") return;
+    if (completions && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setCompletionIndex((current) =>
+        (current + step + completions.options.length) %
+        completions.options.length);
+      return;
+    }
+    if (completions && event.key === "Enter") {
+      event.preventDefault();
+      const option = completions.options[completionIndex] ?? completions.options[0];
+      if (option) applyCompletion(completions, option, completionIndex);
+      return;
+    }
+    if (completions && event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setCompletions(null);
+      return;
+    }
     if (event.key !== "Tab" || event.shiftKey || event.ctrlKey ||
         event.altKey || event.metaKey) {
       return;
@@ -69,6 +160,12 @@ function ScalarField({
     const text = input.value;
     if (input.selectionStart !== input.selectionEnd) return;
     const cursor = input.selectionStart ?? text.length;
+    if (completions) {
+      event.preventDefault();
+      const option = completions.options[completionIndex] ?? completions.options[0];
+      if (option) applyCompletion(completions, option, completionIndex);
+      return;
+    }
     const cycle = cycleRef.current;
     if (cycle && cursor === cycle.cursorAfter &&
         text.slice(cycle.from, cycle.cursorAfter) ===
@@ -82,6 +179,7 @@ function ScalarField({
       const nextCursor = cycle.from + option.apply.length;
       cycleRef.current = { ...cycle, index: nextIndex, cursorAfter: nextCursor };
       pendingSelectionRef.current = nextCursor;
+      setCompletions(null);
       onChange(nextText);
       return;
     }
@@ -99,19 +197,11 @@ function ScalarField({
     }
     if (!completion) {
       cycleRef.current = null;
+      setCompletions(null);
       return;
     }
     event.preventDefault();
-    const option = completion.options[0];
-    const nextText = text.slice(0, completion.from) + option.apply +
-      text.slice(completion.to);
-    const nextCursor = completion.from + option.apply.length;
-    cycleRef.current = completion.options.length > 1
-      ? { from: completion.from, cursorAfter: nextCursor,
-          options: completion.options, index: 0 }
-      : null;
-    pendingSelectionRef.current = nextCursor;
-    onChange(nextText);
+    applyCompletion(completion, completion.options[0], 0);
   };
 
   if (kind === "bool") {
@@ -135,38 +225,65 @@ function ScalarField({
     : kind === "float" ? "decimal" : null;
   const onInput = (event) => {
     cycleRef.current = null;
-    onChange(event.currentTarget.value);
+    const nextValue = event.currentTarget.value;
+    const cursor = event.currentTarget.selectionStart ?? nextValue.length;
+    onChange(nextValue);
+    if (kind === "string") {
+      updateCompletions(nextValue, cursor, symbols);
+    } else {
+      setCompletions(null);
+    }
   };
+  const onBlur = () => setCompletions(null);
+  const input = html`
+    <input
+      ref=${inputRef}
+      class=${bare ? "sb-value-grid-input" : undefined}
+      type="text"
+      inputmode=${inputMode ?? undefined}
+      value=${value ?? ""}
+      placeholder=${placeholder}
+      aria-label=${bare ? (label || undefined) : undefined}
+      aria-invalid=${invalid ? "true" : undefined}
+      onKeyDown=${handleKeyDown}
+      onInput=${onInput}
+      onBlur=${onBlur}
+    />
+  `;
+  const popup = completions
+    ? html`
+      <div
+        class=${`sb-value-completion-popup${completions.above ? " above" : ""}`}
+        role="listbox"
+        style=${`left:${completions.left}px; top:${completions.top}px; min-width:${completions.minWidth}px;`}>
+        ${completions.options.slice(0, 50).map((option, index) => html`
+          <button
+            type="button"
+            role="option"
+            key=${`${option.label}:${index}`}
+            class=${`sb-value-completion-option${index === completionIndex ? " selected" : ""}`}
+            aria-selected=${index === completionIndex ? "true" : "false"}
+            onMouseDown=${(event) => event.preventDefault()}
+            onMouseEnter=${() => setCompletionIndex(index)}
+            onClick=${() => applyCompletion(completions, option, index)}>
+            <span class="sb-value-completion-label">${option.label}</span>
+            <span class="sb-value-completion-detail">${option.detail}</span>
+          </button>
+        `)}
+      </div>
+    `
+    : null;
   if (bare) {
-    return html`
-      <input
-        ref=${inputRef}
-        class="sb-value-grid-input"
-        type="text"
-        inputmode=${inputMode ?? undefined}
-        value=${value ?? ""}
-        placeholder=${placeholder}
-        aria-label=${label || undefined}
-        aria-invalid=${invalid ? "true" : undefined}
-        onKeyDown=${handleKeyDown}
-        onInput=${onInput}
-      />
-    `;
+    return html`<${Fragment}>${input}${popup}</${Fragment}>`;
   }
   return html`
-    <label class="sb-value-field">
-      ${label ? html`<span class="sb-value-label">${label}</span>` : null}
-      <input
-        ref=${inputRef}
-        type="text"
-        inputmode=${inputMode ?? undefined}
-        value=${value ?? ""}
-        placeholder=${placeholder}
-        aria-invalid=${invalid ? "true" : undefined}
-        onKeyDown=${handleKeyDown}
-        onInput=${onInput}
-      />
-    </label>
+    <${Fragment}>
+      <label class="sb-value-field">
+        ${label ? html`<span class="sb-value-label">${label}</span>` : null}
+        ${input}
+      </label>
+      ${popup}
+    </${Fragment}>
   `;
 }
 
