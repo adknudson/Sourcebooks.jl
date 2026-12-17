@@ -8,6 +8,7 @@ import {
   undoDeletePayload,
 } from "./common/UndoDelete.js";
 import { mergeSession } from "./common/Session.js";
+import { dropSlotForY } from "./common/CellDrop.js";
 import { dependencyGraph, dependencyMarks } from "./common/Dependencies.js";
 import { prettytime } from "./common/TimeFormat.js";
 import { usePopoverPosition } from "./common/Popover.js";
@@ -86,6 +87,12 @@ const MAX_PKG_LINES = 2000;
 
 function fileViewKey(groupId, path) {
   return JSON.stringify([groupId, path]);
+}
+
+function cellDropSlot(event) {
+  const cells = event.currentTarget.querySelectorAll(".sb-cell-slot > .sb-cell");
+  const rects = Array.from(cells, (cell) => cell.getBoundingClientRect());
+  return dropSlotForY(rects, event.clientY);
 }
 
 function formatActionError(err) {
@@ -1594,6 +1601,19 @@ function EditorApp() {
           onFocusIn=${(event) => setFocusedCell(event.target.closest(".sb-cell")?.dataset.cellId ?? null)}
           onFocusOut=${(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setFocusedCell(null);
+          }}
+          onDragOver=${(event) => {
+            if (!dragCellId) return;
+            event.preventDefault();
+            if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+            setDropSlot(cellDropSlot(event));
+          }}
+          onDragLeave=${(event) => {
+            if (dragCellId && !event.currentTarget.contains(event.relatedTarget)) setDropSlot(null);
+          }}
+          onDrop=${(event) => {
+            if (!dragCellId) return;
+            handleCellDrop(group.id, sheet, cellDropSlot(event), event);
           }}>
           <div class="sb-canvas">
             <div class="sb-sheet-header">
@@ -1631,15 +1651,6 @@ function EditorApp() {
                         <div key=${cell.id} class="sb-cell-slot">
                           <div
                             class="sb-drop-zone ${dragCellId ? "dragging" : ""} ${dropSlot === index ? "active" : ""}"
-                            onDragOver=${(event) => {
-                              if (!dragCellId) return;
-                              event.preventDefault();
-                              setDropSlot(index);
-                            }}
-                            onDragLeave=${() => {
-                              if (dropSlot === index) setDropSlot(null);
-                            }}
-                            onDrop=${(event) => handleCellDrop(group.id, sheet, index, event)}
                           ></div>
 
                           <${Cell}
@@ -1685,16 +1696,7 @@ function EditorApp() {
                     )}
 
                     <div
-                      class="sb-drop-zone tail ${dragCellId ? "dragging" : ""} ${dropSlot === activeCells.length ? "active" : ""}"
-                      onDragOver=${(event) => {
-                        if (!dragCellId) return;
-                        event.preventDefault();
-                        setDropSlot(activeCells.length);
-                      }}
-                      onDragLeave=${() => {
-                        if (dropSlot === activeCells.length) setDropSlot(null);
-                      }}
-                      onDrop=${(event) => handleCellDrop(group.id, sheet, activeCells.length, event)}
+                      class=${`sb-drop-zone tail ${dragCellId ? "dragging" : ""} ${dropSlot === activeCells.length ? "active" : ""}`}
                     ></div>
                   </div>
                 `}

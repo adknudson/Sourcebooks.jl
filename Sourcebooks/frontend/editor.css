@@ -474,14 +474,19 @@
 }
 
 .sb-canvas-scroll {
+  --sb-canvas-pad-x: 1.25rem;
+  --sb-canvas-max-width: 780px;
+  --sb-canvas-half-width: 390px;
+  --sb-cell-left-column: 24px;
   flex: 1;
   min-width: 0;
   overflow: auto;
-  padding: 1.25rem 1.25rem 8rem;
+  padding: 1.25rem var(--sb-canvas-pad-x) 8rem;
+  container-type: inline-size;
 }
 
 .sb-canvas {
-  max-width: 780px;
+  max-width: var(--sb-canvas-max-width, 780px);
   margin: 0 auto;
 }
 
@@ -743,7 +748,7 @@ button.sb-explorer-target > .sb-trace-tag {
 .sb-cell {
   position: relative;
   display: grid;
-  grid-template-columns: 24px 4px minmax(0, 1fr);
+  grid-template-columns: var(--sb-cell-left-column, 24px) 4px minmax(0, 1fr);
   align-items: stretch;
   margin: 2px 0;
 }
@@ -754,14 +759,23 @@ button.sb-explorer-target > .sb-trace-tag {
 }
 
 .sb-shoulder {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: calc(100% - var(--sb-cell-left-column, 24px));
+  width: max(
+    calc(var(--sb-canvas-pad-x, 1.25rem) + var(--sb-cell-left-column, 24px)),
+    calc(50cqw + var(--sb-canvas-pad-x, 1.25rem) - var(--sb-canvas-half-width, 390px) + var(--sb-cell-left-column, 24px))
+  );
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-end;
   justify-content: flex-start;
   gap: 0.25rem;
   padding-top: 0.4rem;
+  padding-right: 0.15rem;
   border-radius: 6px 0 0 6px;
-  cursor: grab;
+  cursor: move;
   user-select: none;
   opacity: 0.45;
   transition: opacity 120ms ease, background 120ms ease;
@@ -775,14 +789,17 @@ button.sb-explorer-target > .sb-trace-tag {
 
 .sb-shoulder:hover {
   background: var(--sb-shoulder-hover);
+  background-clip: padding-box;
 }
 
 .sb-fold-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: transparent;
   border: 0;
   color: var(--muted);
-  padding: 0.1rem 0.2rem;
-  font-size: 0.8rem;
+  padding: 0.1rem;
   line-height: 1;
 }
 
@@ -791,14 +808,14 @@ button.sb-explorer-target > .sb-trace-tag {
   color: var(--ink);
 }
 
-.sb-drag-grip {
-  color: var(--muted);
-  font-size: 0.75rem;
-  letter-spacing: -2px;
-  line-height: 1;
+.sb-fold-icon {
+  display: block;
+  width: 1rem;
+  height: 1rem;
 }
 
 .sb-trafficlight {
+  grid-column: 2;
   border-radius: 3px 0 0 3px;
   background: var(--line);
   transition: background 140ms ease;
@@ -829,6 +846,7 @@ button.sb-explorer-target > .sb-trace-tag {
 }
 
 .sb-cell-body {
+  grid-column: 3;
   background: var(--sb-cell-bg);
   border: 1px solid var(--line);
   border-left: 0;
@@ -1323,26 +1341,6 @@ button.sb-explorer-target > .sb-trace-tag {
   filter: none;
   color: var(--ink);
   background: var(--code-bg);
-}
-
-.sb-folded-stub {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  background: var(--sb-input-bg);
-  color: var(--muted);
-  border: 0;
-  border-radius: 0 0 9px 0;
-  padding: 0.4rem 0.75rem;
-  font-size: 0.8rem;
-  text-align: left;
-}
-
-.sb-folded-stub:hover:not(:disabled) {
-  filter: none;
-  color: var(--ink);
 }
 
 /* CodeMirror host & RunArea */
@@ -3174,7 +3172,8 @@ button.sb-explorer-target > .sb-trace-tag {
   }
 
   .sb-canvas-scroll {
-    padding: 0.9rem 0.6rem 5rem;
+    --sb-canvas-pad-x: 0.6rem;
+    padding: 0.9rem var(--sb-canvas-pad-x) 5rem;
   }
 
   .sb-workspace {
