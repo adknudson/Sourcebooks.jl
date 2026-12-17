@@ -1506,7 +1506,39 @@ function EditorApp() {
                 if (Date.now() < suppressStripClickRef.current) return;
                 toggleToolById(toolId);
               }}
-            >${definition?.icon ?? "◆"}</button>
+            >${toolId === "explorer"
+              ? html`
+                  <svg class="sb-tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
+                  </svg>
+                `
+              : toolId === "process"
+                ? html`
+                    <svg class="sb-tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                      stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M4 7l5 5-5 5"/>
+                      <path d="M12 17h8"/>
+                    </svg>
+                  `
+                : toolId === "imports"
+                  ? html`
+                      <svg class="sb-tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 3v11"/>
+                        <path d="m8 10 4 4 4-4"/>
+                        <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
+                      </svg>
+                    `
+                  : toolId === "variables"
+                    ? html`
+                        <span class="sb-tool-icon-braces" aria-hidden="true">
+                          <span>{</span>
+                          <span class="sb-tool-icon-variable">𝑥</span>
+                          <span>}</span>
+                        </span>
+                      `
+                    : definition?.icon ?? "◆"}</button>
           `;
         })}
       </div>
@@ -1638,28 +1670,6 @@ function EditorApp() {
             handleCellDrop(group.id, sheet, cellDropSlot(event), event);
           }}>
           <div class="sb-canvas">
-            <div class="sb-sheet-header">
-              <div class="sb-sheet-heading">
-                <span class="sb-sheet-kind-badge ${sheet.kind}">
-                  ${sheet.kind === "summary" ? "Summary Sheet" : "Calculation Sheet"}
-                </span>
-                <span class="muted">
-                  ${sheet.kind === "summary"
-                    ? "Summary cells only. Summary code never feeds calculations."
-                    : "Define inputs and Transform calculations. Press Shift+Enter to run, Ctrl+Enter to run and add below."}
-                </span>
-              </div>
-              ${sheet.kind === "summary"
-                ? html`
-                    <div class="sb-sheet-actions">
-                      <button type="button" class="secondary sb-print-btn" onClick=${() => handlePrintSheet(sheet)}>
-                        Print
-                      </button>
-                    </div>
-                  `
-                : null}
-            </div>
-
             ${activeCells.length === 0
               ? html`
                   <div class="sb-empty-sheet">
@@ -1759,6 +1769,10 @@ function EditorApp() {
             ${group.tabs.map((groupTab) => {
               const key = tabKey(groupTab);
               const active = group.active === key;
+              const groupSheet = groupTab.kind === "sheet"
+                ? (session.sheets || []).find((candidate) => candidate.name === groupTab.id)
+                : null;
+              const summaryTab = groupSheet?.kind === "summary";
               return html`
                 <div
                   key=${key}
@@ -1782,7 +1796,14 @@ function EditorApp() {
                     onClick=${() => openTabFromGroup(group.id, key)}
                     title=${groupTab.kind === "sheet" ? `${groupTab.id} (sheet)` : groupTab.id}
                   >
-                    <span class="sb-group-tab-kind" aria-hidden="true">${groupTab.kind === "sheet" ? "▤" : "▥"}</span>
+                    ${groupTab.kind === "sheet"
+                      ? html`
+                          <span
+                            class=${`sb-tab-kind-icon ${summaryTab ? "" : "calc"}`}
+                            aria-label=${summaryTab ? "Summary sheet" : "Calculation sheet"}
+                          >${summaryTab ? "¶" : "ƒ"}</span>
+                        `
+                      : html`<span class="sb-group-tab-kind" aria-hidden="true">▥</span>`}
                     <span class="sb-group-tab-name">${tabLabel(groupTab)}</span>
                   </button>
                   <button
@@ -1800,6 +1821,16 @@ function EditorApp() {
             })}
           </div>
           <div class="sb-group-actions">
+            ${sheet?.kind === "summary"
+              ? html`
+                  <button
+                    type="button"
+                    class="secondary sb-group-action sb-print-btn"
+                    title="Print summary sheet"
+                    onClick=${() => handlePrintSheet(sheet)}
+                  >Print</button>
+                `
+              : null}
             <button
               type="button"
               class="secondary sb-group-action"

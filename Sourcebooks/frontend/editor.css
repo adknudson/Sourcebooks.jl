@@ -695,49 +695,9 @@ button.sb-explorer-target > .sb-trace-tag {
   box-shadow: 0 0 0 1px var(--sb-dependency-ink);
 }
 
-.sb-sheet-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 0.9rem;
-  padding-left: 28px;
-}
-
-.sb-sheet-heading {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  flex-wrap: wrap;
-}
-
-.sb-sheet-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-
 .sb-print-btn {
   padding: 0.3rem 0.7rem;
   font-size: 0.8rem;
-}
-
-.sb-sheet-kind-badge {
-  font-size: 0.74rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  padding: 0.16rem 0.5rem;
-  border-radius: 999px;
-}
-
-.sb-sheet-kind-badge.calculation {
-  background: var(--sb-calculation-bg);
-  color: var(--sb-calculation-ink);
-}
-
-.sb-sheet-kind-badge.summary {
-  background: var(--sb-summary-bg);
-  color: var(--sb-summary-ink);
 }
 
 .sb-cell-list {
@@ -2327,6 +2287,24 @@ button.sb-explorer-target > .sb-trace-tag {
   background: var(--code-bg);
 }
 
+.sb-tool-icon {
+  display: block;
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.sb-tool-icon-braces {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.12rem;
+  font-size: 0.92rem;
+  line-height: 1;
+}
+
+.sb-tool-icon-variable {
+  margin-right: -0.06rem;
+}
+
 .sb-strip-btn.active {
   color: var(--accent);
   border-color: var(--line);
@@ -3199,10 +3177,6 @@ button.sb-explorer-target > .sb-trace-tag {
     max-height: 50dvh;
     border-left: 0;
     border-bottom: 1px solid var(--line);
-  }
-
-  .sb-sheet-header {
-    padding-left: 0;
   }
 
 }

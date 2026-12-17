@@ -168,7 +168,7 @@ export function SheetTabs({
                 title=${isSummary ? `${sheet.name} (Summary Sheet)` : `${sheet.name} (Calculation Sheet)`}
               >
                 ${isSummary
-                  ? html`<span class="sb-tab-kind-icon" aria-label="Summary sheet">▤</span>`
+                  ? html`<span class="sb-tab-kind-icon" aria-label="Summary sheet">¶</span>`
                   : html`<span class="sb-tab-kind-icon calc" aria-label="Calculation sheet">ƒ</span>`}
                 <span class="sb-tab-name">${sheet.name}</span>
                 ${upstream ? html`<span class="sb-trace-tag" data-dependency="upstream" title="Has upstream cells">↑</span>` : null}
@@ -351,7 +351,7 @@ export function SheetTabs({
                             setNewName("");
                           }}
                         >
-                          <span class="sb-tab-kind-icon">▤</span>
+                          <span class="sb-tab-kind-icon">¶</span>
                           Add Summary Sheet
                         </button>
                       </div>
