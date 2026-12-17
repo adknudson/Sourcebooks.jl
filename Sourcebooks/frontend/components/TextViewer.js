@@ -9,6 +9,7 @@ import {
   css,
   defaultHighlightStyle,
   drawSelection,
+  HighlightStyle,
   html as htmlLanguage,
   javascript,
   julia,
@@ -19,12 +20,38 @@ import {
   searchKeymap,
   sql,
   syntaxHighlighting,
+  tags,
   toml,
 } from "../imports/CodemirrorPlutoSetup.js";
 import { isDarkTheme, subscribeTheme } from "../theme.js";
 
 const html = htm.bind(h);
 const tomlLanguage = StreamLanguage.define(toml);
+
+const fileViewerHighlight = HighlightStyle.define(
+  [
+    { tag: tags.comment, color: "var(--cm-color-comment)", fontStyle: "italic" },
+    { tag: [tags.keyword, tags.controlKeyword], color: "var(--cm-color-keyword)" },
+    { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "var(--cm-color-string)" },
+    { tag: [tags.number, tags.bool, tags.atom, tags.literal, tags.null], color: "var(--cm-color-literal)" },
+    { tag: [tags.propertyName, tags.attributeName], color: "var(--cm-color-symbol)" },
+    {
+      tag: [tags.definition(tags.variableName), tags.variableName, tags.name],
+      color: "var(--cm-color-variable)",
+    },
+    { tag: [tags.typeName, tags.className, tags.namespace], color: "var(--cm-color-command)" },
+    { tag: tags.tagName, color: "var(--cm-color-keyword)" },
+    { tag: tags.macroName, color: "var(--cm-color-macro)" },
+    { tag: tags.heading, color: "var(--cm-color-keyword)", fontWeight: "700" },
+    { tag: tags.strong, fontWeight: "700" },
+    { tag: tags.emphasis, fontStyle: "italic" },
+    { tag: [tags.link, tags.url], color: "var(--cm-color-command)", textDecoration: "underline" },
+    { tag: tags.meta, color: "var(--cm-color-comment)" },
+    { tag: tags.invalid, color: "var(--error)" },
+    { tag: tags.self, color: "var(--cm-color-keyword)" },
+  ],
+  { all: { color: "var(--cm-color-editor-text)" } },
+);
 
 function languageForPath(path) {
   const extension = (path.split(".").pop() || "").toLowerCase();
@@ -76,6 +103,7 @@ export function TextViewer({ path, viewKey, viewStates, entry, onReload, onAccep
       EditorState.readOnly.of(true),
       drawSelection(),
       EditorView.lineWrapping,
+      syntaxHighlighting(fileViewerHighlight),
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       keymap.of(searchKeymap),
       themeCompartment.of(EditorView.theme({}, { dark: isDarkTheme() })),

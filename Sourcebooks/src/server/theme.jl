@@ -1,30 +1,40 @@
-"""
-    BUILTIN_THEMES
-
-The built-in VS Code theme files. The picker labels use the familiar Visual
-Studio names.
-"""
-const BUILTIN_THEMES = Dict(
-    "light" => (file="light_vs.json", label="Light (Visual Studio)", type="light"),
-    "dark" => (file="dark_vs.json", label="Dark (Visual Studio)", type="dark"),
-)
-
 const THEME_SYSTEM = "system"
 
-builtin_theme_dir(state::ServerState) = joinpath(state.frontend_dir, "themes")
+builtin_theme_dir(frontend_dir::AbstractString) = joinpath(String(frontend_dir), "themes")
+builtin_theme_dir(state::ServerState) = builtin_theme_dir(state.frontend_dir)
 themes_dir(state::ServerState) = joinpath(dirname(state.config_path), "themes")
 
+function builtin_theme_id(filename::AbstractString)
+    stem = filename[1:end-5]
+    return stem == "light_vs" ? "light" : stem == "dark_vs" ? "dark" : stem
+end
+
+function builtin_theme_files(frontend_dir::AbstractString)
+    directory = builtin_theme_dir(frontend_dir)
+    isdir(directory) || return Dict{String,String}()
+    files = Dict{String,String}()
+    for name in readdir(directory)
+        endswith(name, ".json") || continue
+        isfile(joinpath(directory, name)) || continue
+        files[builtin_theme_id(name)] = name
+    end
+    return files
+end
+
+builtin_theme_files(state::ServerState) = builtin_theme_files(state.frontend_dir)
+
 """
-    valid_theme_selection(value)
+    valid_theme_selection(value, frontend_dir=default_frontend_dir())
 
 Check a theme selection before it enters the config. The value is `system`,
-one of the built-in theme ids, or a flat `.json` file name in the themes
-directory.
+one of the discovered built-in theme ids, or a flat `.json` file name in the
+themes directory.
 """
-function valid_theme_selection(value::AbstractString)
+function valid_theme_selection(value::AbstractString,
+    frontend_dir::AbstractString=default_frontend_dir())
     value = String(value)
     value == THEME_SYSTEM && return true
-    haskey(BUILTIN_THEMES, value) && return true
+    haskey(builtin_theme_files(frontend_dir), value) && return true
     return endswith(value, ".json") && basename(value) == value && value != ".json"
 end
 
@@ -330,22 +340,33 @@ function load_theme_file(
     return merge_theme_documents(parent, document; fallback_type)
 end
 
+function builtin_theme_fallback_type(filename::AbstractString)
+    lower = lowercase(filename)
+    return startswith(lower, "dark") || startswith(lower, "hc_black") ? "dark" : "light"
+end
+
 function load_builtin_theme(
     state::ServerState,
     id::AbstractString,
     errors::Vector{String},
 )
-    info = BUILTIN_THEMES[id]
-    path = joinpath(builtin_theme_dir(state), info.file)
-    theme = try
-        load_theme_file(path, theme_roots(state), Set{String}(), info.type)
-    catch err
-        err isa InterruptException && rethrow()
-        push!(errors, "Could not load the $(info.label) theme: $(sprint(showerror, err))")
+    filename = get(builtin_theme_files(state), id, nothing)
+    if filename === nothing
+        push!(errors, "Built-in theme $(repr(id)) was not found.")
         return nothing
     end
-    theme["id"] = id
-    theme["label"] = info.label
+    path = joinpath(builtin_theme_dir(state), filename)
+    theme = try
+        load_theme_file(path, theme_roots(state), Set{String}(),
+            builtin_theme_fallback_type(filename))
+    catch err
+        err isa InterruptException && rethrow()
+        push!(errors, "Could not load the $(id) theme: $(sprint(showerror, err))")
+        return nothing
+    end
+    theme["id"] = String(id)
+    label = theme["name"]
+    theme["label"] = isempty(label) ? String(id) : label
     return theme
 end
 
@@ -369,21 +390,25 @@ end
 """
     theme_payload(state)
 
-The active theme, both built-ins, the picker choices, and any load error. For
-`system`, `theme` is `nothing` and the client picks light or dark.
+The active theme, the discovered built-ins, the picker choices, and any load
+error. For `system`, `theme` is `nothing` and the client picks light or dark.
 """
 function theme_payload(state::ServerState)
     mode = state.options.theme
     errors = String[]
-    light = load_builtin_theme(state, "light", errors)
-    dark = load_builtin_theme(state, "dark", errors)
+    files = builtin_theme_files(state)
+    loaded = Dict{String,Any}()
+    for id in sort!(collect(keys(files)))
+        theme = load_builtin_theme(state, id, errors)
+        theme === nothing || (loaded[id] = theme)
+    end
+    light = get(loaded, "light", nothing)
+    dark = get(loaded, "dark", nothing)
 
-    active = if mode == "light"
-        light
-    elseif mode == "dark"
-        dark
-    elseif mode == THEME_SYSTEM
+    active = if mode == THEME_SYSTEM
         nothing
+    elseif haskey(files, mode)
+        get(loaded, mode, nothing)
     else
         try
             load_custom_theme(state, mode)
@@ -394,15 +419,16 @@ function theme_payload(state::ServerState)
         end
     end
 
+    builtins = sort!([
+        Dict("id" => id, "label" => theme["label"], "type" => theme["type"])
+        for (id, theme) in loaded
+    ], by=entry -> lowercase(entry["label"]))
     return Dict{String,Any}(
         "mode" => mode,
         "theme" => active,
         "light" => light,
         "dark" => dark,
-        "builtins" => [
-            Dict("id" => "light", "label" => BUILTIN_THEMES["light"].label),
-            Dict("id" => "dark", "label" => BUILTIN_THEMES["dark"].label),
-        ],
+        "builtins" => builtins,
         "imported" => imported_theme_names(state),
         "error" => isempty(errors) ? nothing : join(errors, " "),
     )
@@ -434,12 +460,16 @@ before the config changes, so the previous theme stays active.
 """
 function set_theme!(state::ServerState, selection::AbstractString)
     value = String(selection)
-    valid_theme_selection(value) ||
+    valid_theme_selection(value, state.frontend_dir) ||
         throw(ArgumentError("Unknown theme $(repr(value))."))
     # Recent project updates use the same lock because both actions write config.toml.
     lock(state.load_lock) do
-        if value != THEME_SYSTEM && !haskey(BUILTIN_THEMES, value)
-            load_custom_theme(state, value)
+        if value != THEME_SYSTEM
+            if haskey(builtin_theme_files(state), value)
+                load_builtin_theme(state, value, String[])
+            else
+                load_custom_theme(state, value)
+            end
         end
         persist_theme!(state, value)
     end

@@ -15,11 +15,8 @@ const html = htm.bind(h);
 function themeLabel(payload) {
   if (!payload) return "Theme";
   if (payload.mode === "system") return "Follow system";
-  if (payload.mode === "light" || payload.mode === "dark") {
-    const match = (payload.builtins || []).find((entry) => entry.id === payload.mode);
-    return match?.label || payload.mode;
-  }
-  return payload.mode;
+  const match = (payload.builtins || []).find((entry) => entry.id === payload.mode);
+  return match?.label || payload.mode;
 }
 
 /**
@@ -115,8 +112,25 @@ export function ThemePicker({ buttonClass = "secondary", align = "end" } = {}) {
 
   const mode = payload?.mode ?? null;
   const builtins = payload?.builtins || [];
+  const darkBuiltins = builtins.filter((entry) => entry.type === "dark");
+  const lightBuiltins = builtins.filter((entry) => entry.type !== "dark");
   const imported = payload?.imported || [];
   const label = themeLabel(payload);
+
+  const builtinOption = (entry) => html`
+    <button
+      type="button"
+      key=${entry.id}
+      role="menuitemradio"
+      aria-checked=${mode === entry.id}
+      class="theme-option"
+      disabled=${busy !== ""}
+      onClick=${() => choose(entry.id)}
+    >
+      <span>${entry.label}</span>
+      <span class="theme-check" aria-hidden="true">${mode === entry.id ? "✓" : ""}</span>
+    </button>
+  `;
 
   return html`
     <div class="theme-picker" ref=${rootRef}>
@@ -145,20 +159,14 @@ export function ThemePicker({ buttonClass = "secondary", align = "end" } = {}) {
                 <span>Follow system</span>
                 <span class="theme-check" aria-hidden="true">${mode === "system" ? "✓" : ""}</span>
               </button>
-              ${builtins.map((entry) => html`
-                <button
-                  type="button"
-                  key=${entry.id}
-                  role="menuitemradio"
-                  aria-checked=${mode === entry.id}
-                  class="theme-option"
-                  disabled=${busy !== ""}
-                  onClick=${() => choose(entry.id)}
-                >
-                  <span>${entry.label}</span>
-                  <span class="theme-check" aria-hidden="true">${mode === entry.id ? "✓" : ""}</span>
-                </button>
-              `)}
+              ${builtins.length
+                ? html`<div class="theme-menu-divider"></div>`
+                : null}
+              ${darkBuiltins.map(builtinOption)}
+              ${darkBuiltins.length && lightBuiltins.length
+                ? html`<div class="theme-menu-divider"></div>`
+                : null}
+              ${lightBuiltins.map(builtinOption)}
 
               ${imported.length
                 ? html`
