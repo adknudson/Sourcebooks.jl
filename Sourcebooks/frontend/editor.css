@@ -1739,6 +1739,7 @@ button.sb-explorer-target > .sb-trace-tag {
   flex: 1;
   min-width: 0;
   gap: 0.25rem;
+  padding: 0 0.2rem;
   overflow-x: auto;
 }
 
@@ -1759,6 +1760,11 @@ button.sb-explorer-target > .sb-trace-tag {
   opacity: 0.45;
 }
 
+.sb-group-tab.drop-before,
+.sb-group-tab.drop-after {
+  z-index: 3;
+}
+
 .sb-group-tab.drop-before::before,
 .sb-group-tab.drop-after::after {
   content: "";
@@ -1770,15 +1776,15 @@ button.sb-explorer-target > .sb-trace-tag {
   background: var(--accent);
   box-shadow: 0 0 0 1px var(--bg), 0 0 8px var(--accent);
   pointer-events: none;
-  z-index: 2;
+  z-index: 4;
 }
 
 .sb-group-tab.drop-before::before {
-  left: 0;
+  left: -0.17rem;
 }
 
 .sb-group-tab.drop-after::after {
-  right: 0;
+  right: -0.17rem;
 }
 
 .sb-group-tab.active {

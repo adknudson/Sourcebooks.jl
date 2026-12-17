@@ -97,6 +97,13 @@ function cellDropSlot(event) {
   return dropSlotForY(rects, event.clientY);
 }
 
+function closestGroupTab(event) {
+  const target = event.target;
+  return target && typeof target.closest === "function"
+    ? target.closest(".sb-group-tab")
+    : null;
+}
+
 function tabDropZone(event) {
   const group = event.currentTarget;
   const rect = group.getBoundingClientRect();
@@ -1797,6 +1804,23 @@ function EditorApp() {
           if (!draggedTab) return;
           event.preventDefault();
           if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+          const tabElement = closestGroupTab(event);
+          if (draggedTab.groupId === group.id && tabElement &&
+              event.currentTarget.contains(tabElement)) {
+            const targetKey = tabElement.getAttribute("data-tab-key");
+            if (targetKey && targetKey !== draggedTab.key) {
+              const rect = tabElement.getBoundingClientRect();
+              const position = event.clientX < rect.left + rect.width / 2 ? "before" : "after";
+              setTabDropTarget(null);
+              setTabReorderTarget((current) =>
+                current?.groupId === group.id && current.key === targetKey &&
+                  current.position === position
+                  ? current
+                  : { groupId: group.id, key: targetKey, position });
+              return;
+            }
+            setTabReorderTarget(null);
+          }
           const zone = tabDropZone(event);
           if (zone === "center" && draggedTab.groupId === group.id) {
             setTabDropTarget(null);
@@ -1811,7 +1835,27 @@ function EditorApp() {
           if (tabDropTarget?.groupId === group.id) setTabDropTarget(null);
           if (tabReorderTarget?.groupId === group.id) setTabReorderTarget(null);
         }}
-        onDrop=${(event) => handleTabDrop(group.id, tabDropZone(event), event)}
+        onDrop=${(event) => {
+          const tabElement = closestGroupTab(event);
+          const targetKey = tabElement?.getAttribute("data-tab-key");
+          if (draggedTab && draggedTab.groupId === group.id && targetKey &&
+              targetKey !== draggedTab.key) {
+            event.preventDefault();
+            const rect = tabElement.getBoundingClientRect();
+            const position = tabReorderTarget?.groupId === group.id &&
+                tabReorderTarget.key === targetKey
+              ? tabReorderTarget.position
+              : event.clientX < rect.left + rect.width / 2 ? "before" : "after";
+            const sourceKey = draggedTab.key;
+            setDraggedTab(null);
+            setTabDropTarget(null);
+            setTabReorderTarget(null);
+            updateEditors((current) =>
+              reorderTab(current, group.id, sourceKey, targetKey, position));
+            return;
+          }
+          handleTabDrop(group.id, tabDropZone(event), event);
+        }}
       >
         ${tabDropTarget?.groupId === group.id
           ? html`<div class=${`sb-tab-drop-overlay ${tabDropTarget.zone}`} aria-hidden="true"></div>`
@@ -1840,6 +1884,7 @@ function EditorApp() {
                 <div
                   key=${key}
                   class=${tabClasses}
+                  data-tab-key=${key}
                   draggable="true"
                   onDragStart=${(event) => {
                     setDraggedTab({ groupId: group.id, key });
@@ -1847,39 +1892,6 @@ function EditorApp() {
                     setTabReorderTarget(null);
                     event.dataTransfer?.setData("text/x-sb-tab", JSON.stringify({ groupId: group.id, key }));
                     if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
-                  }}
-                  onDragOver=${(event) => {
-                    if (!draggedTab || draggedTab.groupId !== group.id || draggedTab.key === key) return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    const position = event.clientX < rect.left + rect.width / 2 ? "before" : "after";
-                    setTabDropTarget(null);
-                    setTabReorderTarget((current) =>
-                      current?.groupId === group.id && current.key === key && current.position === position
-                        ? current
-                        : { groupId: group.id, key, position });
-                  }}
-                  onDragLeave=${(event) => {
-                    if (event.relatedTarget && event.currentTarget.contains(event.relatedTarget)) return;
-                    setTabReorderTarget((current) =>
-                      current?.groupId === group.id && current.key === key ? null : current);
-                  }}
-                  onDrop=${(event) => {
-                    if (!draggedTab || draggedTab.groupId !== group.id || draggedTab.key === key) return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    const position = tabReorderTarget?.groupId === group.id && tabReorderTarget.key === key
-                      ? tabReorderTarget.position
-                      : event.clientX < rect.left + rect.width / 2 ? "before" : "after";
-                    const sourceKey = draggedTab.key;
-                    setDraggedTab(null);
-                    setTabDropTarget(null);
-                    setTabReorderTarget(null);
-                    updateEditors((current) =>
-                      reorderTab(current, group.id, sourceKey, key, position));
                   }}
                   onDragEnd=${() => {
                     setDraggedTab(null);
