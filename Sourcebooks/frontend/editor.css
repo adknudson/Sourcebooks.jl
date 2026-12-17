@@ -2908,7 +2908,27 @@ button.sb-explorer-target > .sb-trace-tag {
 }
 
 .sb-value-matrix-drag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 0.18rem;
+  padding: 0.1rem 0.18rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--muted);
   cursor: grab;
+  font-size: 0.74rem;
+  line-height: 1;
+  letter-spacing: -0.06em;
+  vertical-align: middle;
+  user-select: none;
+}
+
+.sb-value-matrix-drag:hover {
+  border-color: var(--accent);
+  background: var(--code-bg);
+  color: var(--ink);
 }
 
 .sb-value-matrix-drag:active {
