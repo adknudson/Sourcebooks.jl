@@ -20,6 +20,7 @@ const TEST_FILES = [
     "session_open.jl",
     "server.jl",
     "topology.jl",
+    "visual_editors.jl",
 ]
 
 # Including each file catches syntax errors before the runner starts. The

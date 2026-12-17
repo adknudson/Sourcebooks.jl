@@ -2,9 +2,14 @@ import { h } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import htm from "htm";
 import {
+  addMatrixColumn,
+  addMatrixRow,
   moveListItem,
   parseDictRows,
+  parseMatrixRows,
   parseVectorRows,
+  removeMatrixColumn,
+  removeMatrixRow,
   scalarText,
 } from "../common/ValueEdit.js";
 
@@ -79,7 +84,7 @@ function ScalarField({
 }
 
 /**
- * Edit one eligible vector or dictionary value in a modal.
+ * Edit one eligible vector, dictionary, or matrix value in a modal.
  *
  * @param {{
  *   target: { name: string, kind: string, anchor: Element | null },
@@ -96,6 +101,8 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
   const [dictRows, setDictRows] = useState(
     /** @type {{ id: number, key: any, value: any }[]} */ ([]),
   );
+  const [matrixRows, setMatrixRows] = useState(/** @type {any[][]} */ ([]));
+  const [matrixColumns, setMatrixColumns] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [dragIndex, setDragIndex] = useState(/** @type {number | null} */ (null));
@@ -109,6 +116,8 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
     setData(null);
     setItems([]);
     setDictRows([]);
+    setMatrixRows([]);
+    setMatrixColumns(0);
     setDragIndex(null);
     setDragOverIndex(null);
     request("visual_edit_data", { name: target.name })
@@ -126,6 +135,15 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
             key: scalarText(payload.key_kind, key),
             value: scalarText(payload.value_kind, value),
           })));
+        } else if (payload.editor_kind === "matrix") {
+          const itemRows = Array.isArray(payload.items) ? payload.items : [];
+          setMatrixRows(itemRows.map((row) =>
+            (Array.isArray(row) ? row : []).map((value) =>
+              scalarText(payload.element_kind, value))));
+          const columnCount = typeof payload.columns === "number"
+            ? payload.columns
+            : (itemRows[0]?.length ?? 0);
+          setMatrixColumns(columnCount);
         }
         setLoading(false);
       })
@@ -155,6 +173,9 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
     : null;
   const dictCheck = data?.editor_kind === "dict"
     ? parseDictRows(data.key_kind, data.value_kind, dictRows)
+    : null;
+  const matrixCheck = data?.editor_kind === "matrix"
+    ? parseMatrixRows(data.element_kind, matrixRows)
     : null;
 
   const updateItem = (index, value) => {
@@ -194,6 +215,47 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
       position === index ? { ...row, [field]: value } : row));
   };
 
+  const updateMatrixCell = (rowIndex, columnIndex, value) => {
+    setMatrixRows((current) => current.map((row, rowPosition) =>
+      rowPosition === rowIndex
+        ? row.map((cell, columnPosition) =>
+            columnPosition === columnIndex ? value : cell)
+        : row));
+  };
+
+  const handleAddMatrixRow = () => {
+    if (!data) return;
+    const fill = emptyFieldValue(data.element_kind);
+    if (matrixRows.length === 0 && matrixColumns === 0) {
+      setMatrixColumns(1);
+      setMatrixRows([[fill]]);
+      return;
+    }
+    setMatrixRows(addMatrixRow(matrixRows, matrixColumns, fill));
+  };
+
+  const handleRemoveMatrixRow = (index) => {
+    setMatrixRows((current) => removeMatrixRow(current, index));
+  };
+
+  const handleAddMatrixColumn = () => {
+    if (!data) return;
+    const fill = emptyFieldValue(data.element_kind);
+    if (matrixRows.length === 0 && matrixColumns === 0) {
+      setMatrixColumns(1);
+      setMatrixRows([[fill]]);
+      return;
+    }
+    setMatrixColumns((current) => current + 1);
+    setMatrixRows((current) => addMatrixColumn(current, fill));
+  };
+
+  const handleRemoveMatrixColumn = (index) => {
+    setMatrixColumns((current) =>
+      (index >= 0 && index < current ? current - 1 : current));
+    setMatrixRows((current) => removeMatrixColumn(current, index));
+  };
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     if (!data || saving) return;
@@ -204,6 +266,11 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
     } else if (data.editor_kind === "dict") {
       if (!dictCheck?.ok) return;
       payloadValue = dictCheck.value;
+    } else if (data.editor_kind === "matrix") {
+      if (!matrixCheck?.ok) return;
+      payloadValue = matrixRows.length === 0 && matrixColumns > 0
+        ? { rows: 0, columns: matrixColumns, items: [] }
+        : matrixCheck.value;
     } else {
       return;
     }
@@ -329,8 +396,77 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
       }])}>Add row</button>
   ` : null;
 
+  const matrixFields = data?.editor_kind === "matrix" ? html`
+    <div class="sb-value-type-line">Element type: ${data.element_type}</div>
+    <div class="sb-value-matrix">
+      <div class="sb-value-grid-scroll">
+        <table class="sb-value-matrix-grid" role="grid" aria-label="Matrix values">
+          <thead>
+            <tr>
+              <th scope="col" class="sb-value-matrix-corner">#</th>
+              ${Array.from({ length: matrixColumns }, (_, columnIndex) => html`
+                <th scope="col" class="sb-value-matrix-col-head"
+                  key=${`matrix-col-${columnIndex}`}>
+                  <span>${columnIndex + 1}</span>
+                  <button type="button" class="sb-grid-action-btn danger"
+                    title="Remove column"
+                    aria-label=${`Remove column ${columnIndex + 1}`}
+                    onClick=${() => handleRemoveMatrixColumn(columnIndex)}>×</button>
+                </th>
+              `)}
+            </tr>
+          </thead>
+          <tbody>
+            ${matrixRows.map((row, rowIndex) => html`
+              <tr key=${`matrix-row-${rowIndex}`}>
+                <th scope="row" class="sb-value-matrix-row-head">
+                  <span>${rowIndex + 1}</span>
+                  <button type="button" class="sb-grid-action-btn danger"
+                    title="Remove row"
+                    aria-label=${`Remove row ${rowIndex + 1}`}
+                    onClick=${() => handleRemoveMatrixRow(rowIndex)}>×</button>
+                </th>
+                ${row.map((cell, columnIndex) => html`
+                  <td class="sb-value-matrix-cell" role="gridcell"
+                    key=${`matrix-cell-${rowIndex}-${columnIndex}`}>
+                    <${ScalarField}
+                      bare=${true}
+                      kind=${data.element_kind}
+                      value=${cell}
+                      label=${`Row ${rowIndex + 1}, column ${columnIndex + 1}`}
+                      invalid=${Boolean(matrixCheck?.errors?.[rowIndex]?.[columnIndex])}
+                      onChange=${(value) =>
+                        updateMatrixCell(rowIndex, columnIndex, value)}
+                    />
+                    ${matrixCheck?.errors?.[rowIndex]?.[columnIndex]
+                      ? html`<p class="sb-value-grid-error" role="alert">
+                          ${matrixCheck.errors[rowIndex][columnIndex]}
+                        </p>`
+                      : null}
+                  </td>
+                `)}
+              </tr>
+            `)}
+          </tbody>
+        </table>
+        ${matrixRows.length === 0
+          ? html`<p class="sb-value-grid-empty">
+              The matrix is empty${matrixColumns > 0 ? ` (${matrixColumns} columns)` : ""}.
+            </p>`
+          : null}
+      </div>
+      <div class="sb-value-matrix-actions">
+        <button type="button" class="secondary" title="Add row"
+          onClick=${handleAddMatrixRow}>Add row</button>
+        <button type="button" class="secondary" title="Add column"
+          onClick=${handleAddMatrixColumn}>Add column</button>
+      </div>
+    </div>
+  ` : null;
+
   const unsupported = data?.editable &&
-    data.editor_kind !== "vector" && data.editor_kind !== "dict";
+    data.editor_kind !== "vector" && data.editor_kind !== "dict" &&
+    data.editor_kind !== "matrix";
 
   const form = html`
     <form
@@ -377,6 +513,7 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
                   <div class="sb-value-body">
                     ${vectorFields}
                     ${dictFields}
+                    ${matrixFields}
                     ${saveError
                       ? html`<p class="sb-value-error" role="alert">${saveError}</p>`
                       : null}

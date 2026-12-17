@@ -1,10 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  addMatrixColumn,
+  addMatrixRow,
   moveListItem,
   parseDictRows,
+  parseMatrixRows,
   parseScalar,
   parseVectorRows,
+  removeMatrixColumn,
+  removeMatrixRow,
   scalarText,
 } from "../common/ValueEdit.js";
 
@@ -55,6 +60,45 @@ test("parseVectorRows validates elements", () => {
   assert.deepEqual(invalid.value, [1.5]);
   assert.equal(invalid.errors[0], null);
   assert.match(invalid.errors[1], /number/i);
+});
+
+test("parseMatrixRows validates rectangular rows and cells", () => {
+  const valid = parseMatrixRows("integer", [["1", " 2"], ["-3", "4"]]);
+  assert.equal(valid.ok, true);
+  assert.deepEqual(valid.value, [[1, 2], [-3, 4]]);
+  assert.deepEqual(valid.errors, [[null, null], [null, null]]);
+  assert.equal(valid.error, null);
+
+  const empty = parseMatrixRows("float", []);
+  assert.equal(empty.ok, true);
+  assert.deepEqual(empty.value, []);
+  assert.equal(empty.error, null);
+
+  const invalid = parseMatrixRows("float", [["1.5", "nope"], ["2", "3"]]);
+  assert.equal(invalid.ok, false);
+  assert.match(invalid.errors[0][1], /number/i);
+  assert.equal(invalid.errors[1][0], null);
+
+  const ragged = parseMatrixRows("integer", [["1", "2"], ["3"]]);
+  assert.equal(ragged.ok, false);
+  assert.match(ragged.error, /same length/i);
+
+  const missingRow = parseMatrixRows("integer", [["1"], "2"]);
+  assert.equal(missingRow.ok, false);
+  assert.match(missingRow.error, /list/i);
+});
+
+test("matrix row and column helpers keep the grid rectangular", () => {
+  const rows = [["1", "2"], ["3", "4"]];
+  assert.deepEqual(addMatrixRow(rows, "x"), [["1", "2"], ["3", "4"], ["x", "x"]]);
+  assert.deepEqual(addMatrixRow([], 2, "x"), [["x", "x"]]);
+  assert.deepEqual(removeMatrixRow(rows, 0), [["3", "4"]]);
+  assert.equal(removeMatrixRow(rows, 9), rows);
+
+  assert.deepEqual(addMatrixColumn(rows, "x"), [["1", "2", "x"], ["3", "4", "x"]]);
+  assert.deepEqual(removeMatrixColumn(rows, 1), [["1"], ["3"]]);
+  assert.equal(removeMatrixColumn(rows, 9), rows);
+  assert.equal(addMatrixColumn([], "x").length, 0);
 });
 
 test("moveListItem reorders items by drag position", () => {

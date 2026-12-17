@@ -18,6 +18,7 @@ SourcebooksVisualEditorInterface.visual_editor(::Type{TestValue}) = ScalarEditor
     @test ScalarEditor() isa VisualEditorKind
     @test VectorEditor() isa VisualEditorKind
     @test DictEditor() isa VisualEditorKind
+    @test MatrixEditor() isa VisualEditorKind
     @test TableEditor() isa VisualEditorKind
 
     custom = CustomEditor(:missing_widget)
