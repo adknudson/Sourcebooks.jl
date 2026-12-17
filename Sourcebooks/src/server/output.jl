@@ -3,10 +3,17 @@ const TABLE_MIME = "application/vnd.sourcebooks.table"
 const TABLE_PAGE_ROWS = 10
 const TABLE_PREVIEW_COLUMNS = 8
 const TABLE_FIELD_BYTES = 80
+const TREE_MIME = "application/vnd.sourcebooks.tree"
+const TREE_DISPLAY_LIMIT = 30
+const TREE_MAX_DEPTH = 3
+const TREE_FIELD_BYTES = 120
 const OUTPUT_MIMES = (MIME"text/html"(), MIME"image/svg+xml"(), MIME"image/png"(),
     MIME"text/markdown"(), MIME"text/plain"())
 
 struct OutputLimitReached <: Exception end
+struct TreeViewerProbe end
+const TREE_VIEWER_SHOW = which(show, (IO, TreeViewerProbe))
+const TREE_VIEWER_SHOW_MIME = which(show, (IO, MIME"text/plain", TreeViewerProbe))
 
 struct OutputPreviewIO <: IO
     buffer::IOBuffer
@@ -84,6 +91,248 @@ function table_output(value, page::Int; max_rows::Int=TABLE_PAGE_ROWS)
     ))
 end
 
+function tree_eligible(value)
+    return use_tree_viewer_for_struct(value)
+end
+
+tree_eligible(::AbstractRange) = false
+function tree_eligible(value::AbstractVector)
+    return try
+        eltype(eachindex(value)) === Int
+    catch
+        false
+    end
+end
+tree_eligible(::AbstractSet) = true
+tree_eligible(::AbstractDict) = true
+tree_eligible(::Tuple) = true
+tree_eligible(::NamedTuple) = true
+tree_eligible(::Pair) = true
+
+function use_tree_viewer_for_struct(value)
+    t = typeof(value)
+    isstruct = try
+        t isa DataType &&
+            which(show, (IO, MIME"text/plain", t)) === TREE_VIEWER_SHOW_MIME &&
+            which(show, (IO, t)) === TREE_VIEWER_SHOW
+    catch
+        false
+    end
+    isstruct || return false
+    return nfields(value) != 0 || sizeof(value) == 0
+end
+
+tree_short_type_name(value) = try
+    string(nameof(typeof(value)))
+catch
+    ""
+end
+
+tree_array_prefix(value::Vector) = string(eltype(value))
+function tree_array_prefix(value)
+    original = try
+        sprint(Base.showarg, value, false; context=(:limit => true))
+    catch
+        string(typeof(value))
+    end
+    return string(lstrip(original, ':'))
+end
+
+function tree_text_output(value, limit::Int=TREE_FIELD_BYTES)
+    bytes, truncated = try
+        capture_preview(io -> show(io, MIME"text/plain"(), value), limit)
+    catch err
+        err isa InterruptException && rethrow()
+        return try
+            error_bytes, error_truncated = capture_preview(MAX_OUTPUT_BYTES) do io
+                print(io, "Error showing value: ")
+                showerror(io, err)
+            end
+            text = preview_text(error_bytes)
+            Dict("mime" => "text/plain", "body" => error_truncated ? text * "…" : text)
+        catch display_err
+            display_err isa InterruptException && rethrow()
+            Dict("mime" => "text/plain", "body" => "Error showing value.")
+        end
+    end
+    text = preview_text(bytes)
+    return Dict("mime" => "text/plain", "body" => truncated ? text * "…" : text)
+end
+
+function tree_limit(depth::Int)
+    return depth < 3 ? TREE_DISPLAY_LIMIT ÷ (1 + 2 * depth) : 0
+end
+
+function collect_tree_elements(make_element, items, limit::Int)
+    elements = Any[]
+    has_more = false
+    for item in items
+        if length(elements) < limit
+            push!(elements, make_element(item))
+        else
+            has_more = true
+            break
+        end
+    end
+    has_more && push!(elements, "more")
+    return elements
+end
+
+function tree_value(value, seen::Vector{Any}, depth::Int)
+    if depth < TREE_MAX_DEPTH && tree_eligible(value)
+        if any(item -> item === value, seen)
+            return Dict("mime" => TREE_MIME, "body" => Dict("type" => "circular"))
+        end
+        return Dict("mime" => TREE_MIME, "body" => tree_data(value, seen, depth))
+    end
+    return tree_text_output(value)
+end
+
+function tree_array_element(value, index, seen::Vector{Any}, depth::Int)
+    assigned = try
+        isassigned(value, index)
+    catch
+        true
+    end
+    assigned || return Any[index, Dict("mime" => "text/plain", "body" => Base.undef_ref_str)]
+    return Any[index, tree_value(value[index], seen, depth + 1)]
+end
+
+function tree_data(value::AbstractVector, seen::Vector{Any}, depth::Int)
+    push!(seen, value)
+    try
+        limit = tree_limit(depth)
+        elements = collect_tree_elements(eachindex(value), limit) do index
+            tree_array_element(value, index, seen, depth)
+        end
+        prefix = tree_array_prefix(value)
+        prefix_short = value isa Vector ? "" : prefix
+        return Dict{String,Any}(
+            "type" => "Array",
+            "prefix" => prefix,
+            "prefix_short" => prefix_short,
+            "elements" => elements,
+        )
+    finally
+        pop!(seen)
+    end
+end
+
+function tree_data(value::AbstractSet, seen::Vector{Any}, depth::Int)
+    push!(seen, value)
+    try
+        limit = tree_limit(depth)
+        elements = Any[]
+        index = 0
+        has_more = false
+        for item in value
+            if index < limit
+                index += 1
+                push!(elements, Any[index, tree_value(item, seen, depth + 1)])
+            else
+                has_more = true
+                break
+            end
+        end
+        has_more && push!(elements, "more")
+        return Dict{String,Any}(
+            "type" => "Set",
+            "prefix" => string(typeof(value)),
+            "prefix_short" => tree_short_type_name(value),
+            "elements" => elements,
+        )
+    finally
+        pop!(seen)
+    end
+end
+
+function tree_data(value::NamedTuple, seen::Vector{Any}, depth::Int)
+    limit = tree_limit(depth)
+    elements = collect_tree_elements(keys(value), limit) do key
+        Any[string(key), tree_value(getfield(value, key), seen, depth + 1)]
+    end
+    return Dict{String,Any}(
+        "type" => "NamedTuple",
+        "prefix" => "",
+        "prefix_short" => "",
+        "elements" => elements,
+    )
+end
+
+function tree_data(value::Tuple, seen::Vector{Any}, depth::Int)
+    limit = tree_limit(depth)
+    elements = collect_tree_elements(enumerate(value), limit) do item
+        index, entry = item
+        Any[index, tree_value(entry, seen, depth + 1)]
+    end
+    return Dict{String,Any}(
+        "type" => "Tuple",
+        "prefix" => "",
+        "prefix_short" => "",
+        "elements" => elements,
+    )
+end
+
+function tree_data(value::AbstractDict, seen::Vector{Any}, depth::Int)
+    push!(seen, value)
+    try
+        limit = tree_limit(depth)
+        elements = collect_tree_elements(value, limit) do entry
+            key, item = entry
+            Any[tree_value(key, seen, depth + 1), tree_value(item, seen, depth + 1)]
+        end
+        return Dict{String,Any}(
+            "type" => "Dict",
+            "prefix" => string(typeof(value)),
+            "prefix_short" => tree_short_type_name(value),
+            "elements" => elements,
+        )
+    finally
+        pop!(seen)
+    end
+end
+
+function tree_data(value::Pair, seen::Vector{Any}, depth::Int)
+    return Dict{String,Any}(
+        "type" => "Pair",
+        "key_value" => Any[tree_value(first(value), seen, depth + 1),
+            tree_value(last(value), seen, depth + 1)],
+    )
+end
+
+function tree_data(value, seen::Vector{Any}, depth::Int)
+    push!(seen, value)
+    try
+        t = typeof(value)
+        limit = tree_limit(depth)
+        elements = collect_tree_elements(1:nfields(value), limit) do index
+            field = fieldname(t, index)
+            defined = try
+                isdefined(value, field)
+            catch
+                false
+            end
+            item = defined ?
+                tree_value(getfield(value, index), seen, depth + 1) :
+                Dict("mime" => "text/plain", "body" => Base.undef_ref_str)
+            return Any[string(field), item]
+        end
+        return Dict{String,Any}(
+            "type" => "Struct",
+            "prefix" => string(t),
+            "prefix_short" => tree_short_type_name(value),
+            "elements" => elements,
+        )
+    finally
+        pop!(seen)
+    end
+end
+
+tree_output(value) = Dict(
+    "mime" => TREE_MIME,
+    "body" => tree_data(value, Any[], 0),
+)
+
 function render_mime(value, mime::MIME)
     name = string(mime)
     is_image = mime isa Union{MIME"image/svg+xml", MIME"image/png"}
@@ -117,6 +366,15 @@ function render_cell_output(value; table_rows::Int=TABLE_PAGE_ROWS)
         rich_truncated = false
         for mime in OUTPUT_MIMES
             try
+                if mime isa MIME"text/plain" && !rich_truncated && tree_eligible(value)
+                    tree = try
+                        tree_output(value)
+                    catch err
+                        err isa InterruptException && rethrow()
+                        nothing
+                    end
+                    tree === nothing || return tree
+                end
                 showable(mime, value) || continue
                 output = render_mime(value, mime)
                 if output === nothing

@@ -197,6 +197,7 @@ const plutoJuliaHighlight = HighlightStyle.define(
  *   onFold: (folded: boolean) => void,
  *   onCursorQuery: (query: string | null) => void,
  *   onDocsKey: (query: string) => void,
+ *   onFocus?: () => void,
  * }} props
  */
 export function CellInput({
@@ -206,6 +207,7 @@ export function CellInput({
   readOnly = false,
   focusAfterCreation = false,
   placeholderText = "Enter Julia code…",
+  onFocus = () => {},
   onChange,
   onSubmit,
   onRunAndAdd,
@@ -539,5 +541,5 @@ export function CellInput({
     return () => window.removeEventListener("sb-focus-cell", onFocusCell);
   }, [cellId, group]);
 
-  return html`<div class="sb-cm-host" ref=${hostRef}></div>`;
+  return html`<div class="sb-cm-host" ref=${hostRef} onFocusIn=${() => onFocus()}></div>`;
 }

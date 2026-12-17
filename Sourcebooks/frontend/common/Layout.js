@@ -33,7 +33,7 @@ function isRetiredToolId(toolId) {
 export const TOOL_DEFINITIONS = [
   { id: "explorer", title: "Explorer", icon: "▤", edge: "left", slot: 0, size: 280 },
   { id: "imports", title: "Imports", icon: "⇥", edge: "left", slot: 1, size: 220 },
-  { id: "variables", title: "Variables", icon: "𝑥", edge: "right", slot: 0, size: 320 },
+  { id: "variables", title: "Variables", icon: "{𝑥}", edge: "right", slot: 0, size: 320 },
   { id: "docs", title: "Docs", icon: "?", edge: "right", slot: 1, size: 260 },
   { id: "process", title: "Process", icon: "❯", edge: "right", slot: 1, size: 260 },
 ];

@@ -1,8 +1,8 @@
 """
     open_browser(url)
 
-Open one URL in the default browser. A missing browser command only warns,
-because the server still works.
+Open one URL in the default browser and report whether the browser command ran.
+A missing browser command only warns, because the server still works.
 """
 function open_browser(url::AbstractString)
     try
@@ -14,10 +14,11 @@ function open_browser(url::AbstractString)
         else
             Base.run(pipeline(`xdg-open $url`; stdin=devnull, stdout=devnull, stderr=devnull); wait=false)
         end
+        return true
     catch err
         @warn "Could not open the default browser. Open the URL by hand." url exception=err
+        return false
     end
-    return nothing
 end
 
 """
@@ -60,7 +61,7 @@ config file, and the config file overrides the defaults.
 port to try when `port` is `nothing`. `launch_browser` opens the default
 browser. `recent_limit` caps the recent projects list.
 
-The function prints the local URL, opens the default browser, and returns after
+The function logs the local URL, opens the default browser, and returns after
 the server closes. Press `Ctrl+C` in the Julia session to stop the server.
 """
 function run(;
@@ -73,18 +74,25 @@ function run(;
     config_path::AbstractString=default_config_path(),
     frontend_dir::AbstractString=default_frontend_dir(),
 )
+    @info "Loading..."
     options = resolve_options(; host, port, port_hint, launch_browser, recent_limit, config_path)
     state = start_server(; options, token, config_path, frontend_dir)
     url = server_url(state)
-    println("Sourcebooks is running at $url")
-    options.launch_browser && open_browser(url)
+    opened = options.launch_browser && open_browser(url)
+    if opened
+        @info "\nOpening $url in your default browser\n\n"
+    else
+        @info "\nGo to $url\n\n"
+    end
+    @info "\nPress Ctrl+C in this terminal to stop Sourcebooks\n\n"
 
     try
         wait(state.http)
     catch err
         err isa InterruptException || rethrow()
     finally
+        @info "\nClosing Sourcebooks... Restart Julia for a fresh session. \n\nHave a nice day! 🦊\n\n"
         stop_server!(state)
     end
-    return state
+    return nothing
 end

@@ -19,8 +19,8 @@ const TIMESTAMP_FORMAT = dateformat"yyyy-mm-ddTHH:MM:SS"
 
 Typed launcher options. `port` is an exact port, and `nothing` lets the server
 choose one. `port_hint` is the first port to try when `port` is `nothing`.
-`recent_limit` caps the recent projects list. `theme` is `system`, `light`,
-`dark`, or an imported theme file name. Options come from the config file, and
+`recent_limit` caps the recent projects list. `theme` is `system`, a discovered
+built-in theme id, or an imported theme file name. Options come from the config file, and
 a `run` keyword overrides the matching option.
 """
 Base.@kwdef struct SourcebooksOptions
@@ -119,7 +119,7 @@ function load_options(config_path::AbstractString=default_config_path())
         value -> value isa Signed && value >= 1, "an integer of at least 1")
     theme = config_option(data, config_path, "theme", defaults.theme,
         value -> value isa AbstractString && valid_theme_selection(String(value)),
-        "system, light, dark, or a theme file name")
+        "system, a built-in theme id, or a theme file name")
 
     return SourcebooksOptions(;
         host=String(host),

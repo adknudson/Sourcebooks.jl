@@ -155,29 +155,140 @@ function RunningSessions({ sessions, onClose, onReopen, busy }) {
   `;
 }
 
-function OpenProject({ onOpened, busy, setBusy, setError }) {
-  const [path, setPath] = useState("");
+function pathSuggestionName(path) {
+  const trimmed = String(path).replace(/[\\/]+$/, "");
+  const parts = trimmed.split(/[\\/]/).filter(Boolean);
+  const name = parts[parts.length - 1];
+  return name ? `${name}/` : String(path);
+}
+
+function PathField({ id, value, onChange, placeholder }) {
   const [suggestions, setSuggestions] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const timer = useRef(null);
   const requestSeq = useRef(0);
+  const fieldRef = useRef(null);
+  const listId = `${id}-suggestions`;
 
   useEffect(() => {
     return () => clearTimeout(timer.current);
   }, []);
 
-  function changed(value) {
-    setPath(value);
-    clearTimeout(timer.current);
+  useEffect(() => {
+    function onOutside(event) {
+      if (fieldRef.current && !fieldRef.current.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener("mousedown", onOutside);
+    return () => document.removeEventListener("mousedown", onOutside);
+  }, []);
+
+  async function loadSuggestions(nextValue) {
     const seq = ++requestSeq.current;
-    timer.current = setTimeout(async () => {
-      try {
-        const result = await requestMsgPack(`/api/paths?path=${encodeURIComponent(value)}`);
-        if (seq === requestSeq.current) setSuggestions(result.matches || []);
-      } catch {
-        if (seq === requestSeq.current) setSuggestions([]);
+    try {
+      const result = await requestMsgPack(`/api/paths?path=${encodeURIComponent(nextValue)}`);
+      if (seq === requestSeq.current) {
+        setSuggestions(result.matches || []);
+        setActiveIndex(-1);
       }
-    }, 120);
+    } catch {
+      if (seq === requestSeq.current) {
+        setSuggestions([]);
+        setActiveIndex(-1);
+      }
+    }
   }
+
+  function changed(nextValue) {
+    onChange(nextValue);
+    setOpen(true);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => loadSuggestions(nextValue), 120);
+  }
+
+  function choose(suggestion) {
+    clearTimeout(timer.current);
+    onChange(suggestion);
+    setOpen(true);
+    setActiveIndex(-1);
+    loadSuggestions(suggestion);
+  }
+
+  function onKeyDown(event) {
+    if (!open) {
+      if (event.key === "ArrowDown" && suggestions.length) setOpen(true);
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActiveIndex((index) => suggestions.length ? (index + 1) % suggestions.length : -1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveIndex((index) => suggestions.length ? (index <= 0 ? suggestions.length - 1 : index - 1) : -1);
+    } else if (event.key === "Escape") {
+      setOpen(false);
+      setActiveIndex(-1);
+    } else if (event.key === "Enter" && activeIndex >= 0 && suggestions[activeIndex]) {
+      event.preventDefault();
+      choose(suggestions[activeIndex]);
+    }
+  }
+
+  return html`
+    <div
+      class="path-field"
+      ref=${fieldRef}
+      onFocusOut=${(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+    >
+      <input
+        id=${id}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded=${open && suggestions.length > 0}
+        aria-controls=${listId}
+        placeholder=${placeholder}
+        value=${value}
+        onInput=${(event) => changed(event.currentTarget.value)}
+        onFocus=${() => {
+          setOpen(true);
+          loadSuggestions(value);
+        }}
+        onKeyDown=${onKeyDown}
+        autocomplete="off"
+      />
+      ${open && suggestions.length > 0
+        ? html`
+            <ul class="path-suggestions" id=${listId} role="listbox">
+              ${suggestions.map(
+                (match, index) => html`
+                  <li key=${match} role="none">
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected=${index === activeIndex}
+                      tabIndex=${-1}
+                      class=${`path-suggestion ${index === activeIndex ? "active" : ""}`}
+                      title=${match}
+                      onMouseDown=${(event) => event.preventDefault()}
+                      onClick=${() => choose(match)}
+                    >
+                      <span class="path-suggestion-icon" aria-hidden="true">📁</span>
+                      <span class="path-suggestion-name">${pathSuggestionName(match)}</span>
+                    </button>
+                  </li>
+                `,
+              )}
+            </ul>
+          `
+        : null}
+    </div>
+  `;
+}
+
+function OpenProject({ onOpened, busy, setBusy, setError }) {
+  const [path, setPath] = useState("");
 
   async function submit(event) {
     event.preventDefault();
@@ -201,19 +312,14 @@ function OpenProject({ onOpened, busy, setBusy, setError }) {
     <form class="stack" onSubmit=${submit}>
       <label for="open-path">Open a project directory</label>
       <div class="input-row">
-        <input
+        <${PathField}
           id="open-path"
-          list="path-suggestions"
-          placeholder="/path/to/MyWorkbook"
           value=${path}
-          onInput=${(event) => changed(event.currentTarget.value)}
-          autocomplete="off"
+          onChange=${setPath}
+          placeholder="/path/to/MyWorkbook"
         />
         <button type="submit" disabled=${busy !== "" || !path.trim()}>Open project</button>
       </div>
-      <datalist id="path-suggestions">
-        ${suggestions.map((match) => html`<option value=${match} key=${match}></option>`)}
-      </datalist>
       <p class="hint">The directory must hold a Sourcebooks package with Project.toml.</p>
     </form>
   `;
@@ -282,12 +388,11 @@ function NewProject({ home, onOpened, busy, setBusy, setError }) {
           autocomplete="off"
         />
         <label for="project-root">Parent directory</label>
-        <input
+        <${PathField}
           id="project-root"
-          placeholder="/path/to/dir"
           value=${root}
-          onInput=${(event) => setRoot(event.currentTarget.value)}
-          autocomplete="off"
+          onChange=${setRoot}
+          placeholder="/path/to/dir"
         />
         ${target ? html`<p class="hint">The project will be created in '${target}'.</p>` : null}
         <p class="hint">The project starts with one calculation sheet, <code>sheet1.jl</code>.</p>

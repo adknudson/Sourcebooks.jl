@@ -3,12 +3,14 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import DOMPurify from "../imports/DOMPurify.js";
 import { typesetMath } from "../common/SetupMathJax.js";
+import { TreeOutput } from "./TreeOutput.js";
 
 const html = htm.bind(h);
 
 /**
  * @typedef {{ columns: string[], rows: string[][], page: number, has_more: boolean, columns_truncated: boolean }} TablePage
  * @typedef {{ mime: "application/vnd.sourcebooks.table", body: TablePage }} TablePreview
+ * @typedef {{ mime: "application/vnd.sourcebooks.tree", body: any }} TreePreview
  * @typedef {{ mime: "text/html" | "image/svg+xml" | "image/png" | "text/plain", body: string, truncated?: boolean }} MIMEPreview
  */
 
@@ -68,7 +70,7 @@ function TableOutput({ output, onPage }) {
   `;
 }
 
-/** @param {{ output: TablePreview | MIMEPreview, onPage?: (page: number) => Promise<TablePage> }} props */
+/** @param {{ output: TablePreview | TreePreview | MIMEPreview, onPage?: (page: number) => Promise<TablePage> }} props */
 export function CellOutput({ output, onPage }) {
   const { mime, body } = output;
   switch (mime) {
@@ -79,6 +81,8 @@ export function CellOutput({ output, onPage }) {
       return html`<img class="sb-output-image" src=${body} alt="Cell output" />`;
     case "application/vnd.sourcebooks.table":
       return html`<${TableOutput} output=${output} onPage=${onPage} />`;
+    case "application/vnd.sourcebooks.tree":
+      return html`<${TreeOutput} output=${output} />`;
     default:
       return html`
         <pre class="sb-output-plain">${body}</pre>

@@ -5,7 +5,7 @@ const PRESETS = {
   dark: {
     background: "#1e1e1e",
     foreground: "#d4d4d4",
-    accent: "#007acc",
+    accent: "#8ab4f8",
     error: "#f44747",
     notice: "#89d185",
     warning: "#cca700",
@@ -13,7 +13,7 @@ const PRESETS = {
   light: {
     background: "#ffffff",
     foreground: "#000000",
-    accent: "#007acc",
+    accent: "#1d4ed8",
     error: "#cd3131",
     notice: "#388a34",
     warning: "#bf8803",
@@ -102,7 +102,7 @@ function relativeLuminance(color) {
 }
 
 function contrastInk(color) {
-  return relativeLuminance(color) > 0.45 ? "#111111" : "#ffffff";
+  return relativeLuminance(color) > 0.18 ? "#111111" : "#ffffff";
 }
 
 /**
@@ -288,9 +288,6 @@ export function themeVariables(theme, fallbackTheme = null) {
     "--sb-calculation-ink": toCss(accent),
     "--sb-summary-bg": toCss(mix(accent, background, dark ? 0.16 : 0.09)),
     "--sb-summary-ink": toCss(accent),
-    "--sb-summary-surface": toCss(mix(accent, background, dark ? 0.07 : 0.04)),
-    "--sb-summary-card-bg": toCss(panel),
-    "--sb-summary-card-border": toCss(line),
     "--sb-ok": toCss(notice),
     "--sb-warn": toCss(warning),
     "--sb-err": toCss(error),

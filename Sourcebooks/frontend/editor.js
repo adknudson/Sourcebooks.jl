@@ -8,9 +8,9 @@ import {
   undoDeletePayload,
 } from "./common/UndoDelete.js";
 import { mergeSession } from "./common/Session.js";
+import { dropSlotForY } from "./common/CellDrop.js";
 import { dependencyGraph, dependencyMarks } from "./common/Dependencies.js";
 import { prettytime } from "./common/TimeFormat.js";
-import { summaryWidth } from "./common/Summary.js";
 import { usePopoverPosition } from "./common/Popover.js";
 import {
   EDGES,
@@ -37,22 +37,23 @@ import {
   visibleSlotFractions,
 } from "./common/Layout.js";
 import {
-  MAX_GROUPS,
   activeGroupOf,
   activeTabOf,
   allGroups,
   closeGroup,
   closeSheetTabs,
   closeTab,
+  findGroup,
   focusGroup,
   groupCount,
   moveTab,
+  moveTabSplit,
   openDocument,
+  pinTab,
   removeMissingSheets,
   renameSheetTabs,
   setActiveTab,
   sheetTab,
-  splitGroup,
   tabKey,
 } from "./common/Editors.js";
 import { SheetTabs } from "./components/SheetTabs.js";
@@ -87,6 +88,28 @@ const MAX_PKG_LINES = 2000;
 
 function fileViewKey(groupId, path) {
   return JSON.stringify([groupId, path]);
+}
+
+function cellDropSlot(event) {
+  const cells = event.currentTarget.querySelectorAll(".sb-cell-slot > .sb-cell");
+  const rects = Array.from(cells, (cell) => cell.getBoundingClientRect());
+  return dropSlotForY(rects, event.clientY);
+}
+
+function tabDropZone(event) {
+  const group = event.currentTarget;
+  const rect = group.getBoundingClientRect();
+  const header = group.querySelector(":scope > .sb-group-header");
+  const headerBottom = header ? header.getBoundingClientRect().bottom : rect.top;
+  if (event.clientY <= headerBottom) return "center";
+  const x = (event.clientX - rect.left) / Math.max(1, rect.width);
+  const y = (event.clientY - headerBottom) / Math.max(1, rect.bottom - headerBottom);
+  const edge = 0.25;
+  if (x < edge) return "left";
+  if (x > 1 - edge) return "right";
+  if (y < edge) return "top";
+  if (y > 1 - edge) return "bottom";
+  return "center";
 }
 
 function formatActionError(err) {
@@ -136,7 +159,9 @@ function EditorApp() {
   const [dragCellId, setDragCellId] = useState(/** @type {string | null} */ (null));
   const [dropSlot, setDropSlot] = useState(/** @type {number | null} */ (null));
   const [draggedTab, setDraggedTab] = useState(/** @type {{ groupId: string, key: string } | null} */ (null));
-  const [tabDropTarget, setTabDropTarget] = useState(/** @type {string | null} */ (null));
+  const [tabDropTarget, setTabDropTarget] = useState(
+    /** @type {{ groupId: string, zone: string } | null} */ (null),
+  );
   const [focusedCell, setFocusedCell] = useState(/** @type {string | null} */ (null));
   const [traceCell, setTraceCell] = useState(/** @type {string | null} */ (null));
   const [valueEditTarget, setValueEditTarget] = useState(/** @type {{ name: string, kind: string, anchor: Element | null } | null} */ (null));
@@ -193,7 +218,29 @@ function EditorApp() {
   const fileViewStates = useRef(new Map());
   const suppressStripClickRef = useRef(0);
   const viewWrapRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const workspaceRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const dropOverlayRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const viewMenuRef = usePopoverPosition(viewMenuOpen, "start");
+
+  const draggingTool = Boolean(toolDrag?.active);
+
+  useLayoutEffect(() => {
+    if (!draggingTool) return;
+    const overlay = dropOverlayRef.current;
+    const workspace = workspaceRef.current;
+    if (!overlay || !workspace) return;
+
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const leftWidth = workspace.querySelector(".sb-side-left")?.getBoundingClientRect().width ?? 0;
+    const rightWidth = workspace.querySelector(".sb-side-right")?.getBoundingClientRect().width ?? 0;
+    const gap = rem;
+    const leftEdge = Math.max(18 * rem, leftWidth);
+    const rightEdge = Math.max(18 * rem, rightWidth);
+    overlay.style.setProperty("--sb-left-drop-width", `${Math.max(15 * rem, leftEdge - 3 * rem)}px`);
+    overlay.style.setProperty("--sb-right-drop-width", `${Math.max(15 * rem, rightEdge - 3 * rem)}px`);
+    overlay.style.setProperty("--sb-bottom-drop-left", `${leftEdge + gap}px`);
+    overlay.style.setProperty("--sb-bottom-drop-right", `${rightEdge + gap}px`);
+  }, [draggingTool, layout, narrow]);
 
   const applyLayout = useCallback((next) => {
     layoutRef.current = next;
@@ -881,14 +928,6 @@ function EditorApp() {
     [sendAction],
   );
 
-  const handleSetCellWidth = useCallback(
-    async (cellId, width) => {
-      if (!sessionRef.current?.cells?.[cellId]) return;
-      await sendAction("update_cell", { cell_id: cellId, metadata_patch: { width } });
-    },
-    [sendAction],
-  );
-
   const handlePrintSheet = useCallback((sheet) => {
     if (!session || !sheet || sheet.kind !== "summary") return;
     const params = new URLSearchParams({ sheet: sheet.name });
@@ -992,11 +1031,29 @@ function EditorApp() {
     [sendAction],
   );
 
-  const selectSheet = useCallback((name) => {
+  const pinSheet = useCallback((name) => {
     setFocusCell(null);
     setNarrowTool(null);
     const groupId = layoutRef.current.editors.activeGroup;
     updateEditors((current) => openDocument(current, groupId, sheetTab(name)));
+  }, [updateEditors]);
+
+  const selectSheet = useCallback((name) => {
+    setFocusCell(null);
+    setNarrowTool(null);
+    const groupId = layoutRef.current.editors.activeGroup;
+    updateEditors((current) => openDocument(current, groupId, sheetTab(name), { preview: true }));
+  }, [updateEditors]);
+
+  const pinActiveTab = useCallback((groupId) => {
+    const current = layoutRef.current.editors;
+    const group = findGroup(current.root, groupId);
+    if (!group?.active) return;
+    updateEditors((editors) => pinTab(editors, groupId, group.active));
+  }, [updateEditors]);
+
+  const pinTabInGroup = useCallback((groupId, key) => {
+    updateEditors((current) => pinTab(current, groupId, key));
   }, [updateEditors]);
 
   const openFile = useCallback((path) => {
@@ -1015,15 +1072,6 @@ function EditorApp() {
 
   const focusEditorGroup = useCallback((groupId) => {
     updateEditors((current) => focusGroup(current, groupId));
-  }, [updateEditors]);
-
-  const splitEditorGroup = useCallback((groupId, direction) => {
-    const current = layoutRef.current.editors;
-    if (groupCount(current) >= MAX_GROUPS) {
-      setBanner({ kind: "notice", message: `The editor supports at most ${MAX_GROUPS} groups.` });
-      return;
-    }
-    updateEditors((editors) => splitGroup(editors, groupId, direction));
   }, [updateEditors]);
 
   const closeEditorGroup = useCallback((groupId) => {
@@ -1345,6 +1393,7 @@ function EditorApp() {
               activeSheet=${activeSheet}
               marks=${marks}
               onSelectSheet=${selectSheet}
+              onPinSheet=${pinSheet}
               onAddSheet=${handleAddSheet}
               onRenameSheet=${handleRenameSheet}
               onDeleteSheet=${handleDeleteSheet}
@@ -1359,7 +1408,8 @@ function EditorApp() {
             sheetNames=${session.sheet_order || []}
             onRefresh=${refreshProjectTree}
             onOpenFile=${openFile}
-            onOpenSheet=${selectSheet}
+            onPreviewSheet=${selectSheet}
+            onOpenSheet=${pinSheet}
           />
         </div>
       `;
@@ -1486,7 +1536,39 @@ function EditorApp() {
                 if (Date.now() < suppressStripClickRef.current) return;
                 toggleToolById(toolId);
               }}
-            >${definition?.icon ?? "◆"}</button>
+            >${toolId === "explorer"
+              ? html`
+                  <svg class="sb-tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
+                  </svg>
+                `
+              : toolId === "process"
+                ? html`
+                    <svg class="sb-tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                      stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M4 7l5 5-5 5"/>
+                      <path d="M12 17h8"/>
+                    </svg>
+                  `
+                : toolId === "imports"
+                  ? html`
+                      <svg class="sb-tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 3v11"/>
+                        <path d="m8 10 4 4 4-4"/>
+                        <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
+                      </svg>
+                    `
+                  : toolId === "variables"
+                    ? html`
+                        <span class="sb-tool-icon-braces" aria-hidden="true">
+                          <span>{</span>
+                          <span class="sb-tool-icon-variable">𝑥</span>
+                          <span>}</span>
+                        </span>
+                      `
+                    : definition?.icon ?? "◆"}</button>
           `;
         })}
       </div>
@@ -1530,7 +1612,7 @@ function EditorApp() {
     `;
   };
 
-  const handleTabDrop = (targetGroupId, event) => {
+  const handleTabDrop = (targetGroupId, zone, event) => {
     event.preventDefault();
     let data = draggedTab;
     if (!data) {
@@ -1543,8 +1625,11 @@ function EditorApp() {
     setDraggedTab(null);
     setTabDropTarget(null);
     if (!data || typeof data.groupId !== "string" || typeof data.key !== "string") return;
-    if (data.groupId === targetGroupId) return;
-    moveEditorTab(data.groupId, data.key, targetGroupId);
+    if (zone === "center") {
+      if (data.groupId !== targetGroupId) moveEditorTab(data.groupId, data.key, targetGroupId);
+      return;
+    }
+    updateEditors((current) => moveTabSplit(current, data.groupId, data.key, targetGroupId, zone));
   };
 
   const renderEditorGroup = (group) => {
@@ -1603,56 +1688,43 @@ function EditorApp() {
           onFocusIn=${(event) => setFocusedCell(event.target.closest(".sb-cell")?.dataset.cellId ?? null)}
           onFocusOut=${(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setFocusedCell(null);
+          }}
+          onDragOver=${(event) => {
+            if (!dragCellId) return;
+            event.preventDefault();
+            if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+            setDropSlot(cellDropSlot(event));
+          }}
+          onDragLeave=${(event) => {
+            if (dragCellId && !event.currentTarget.contains(event.relatedTarget)) setDropSlot(null);
+          }}
+          onDrop=${(event) => {
+            if (!dragCellId) return;
+            handleCellDrop(group.id, sheet, cellDropSlot(event), event);
           }}>
-          <div class="sb-canvas ${sheet.kind === "summary" ? "sheet-summary" : "sheet-calculation"}">
-            <div class="sb-sheet-header">
-              <div class="sb-sheet-heading">
-                <span class="sb-sheet-kind-badge ${sheet.kind}">
-                  ${sheet.kind === "summary" ? "Summary Sheet" : "Calculation Sheet"}
-                </span>
-                <span class="muted">
-                  ${sheet.kind === "summary"
-                    ? "Summary cells only. Summary code never feeds calculations."
-                    : "Define inputs and Transform calculations. Press Shift+Enter to run, Ctrl+Enter to run and add below."}
-                </span>
-              </div>
-              ${sheet.kind === "summary"
-                ? html`
-                    <div class="sb-sheet-actions">
-                      <button type="button" class="secondary sb-print-btn" onClick=${() => handlePrintSheet(sheet)}>
-                        Print
-                      </button>
-                    </div>
-                  `
-                : null}
-            </div>
-
+          <div class="sb-canvas">
             ${activeCells.length === 0
               ? html`
                   <div class="sb-empty-sheet">
                     <p>No cells in <code>${sheet.name}</code> yet.</p>
+                    <button
+                      type="button"
+                      class="sb-add-cell inline"
+                      title="Add cell"
+                      aria-label="Add cell"
+                      onClick=${() => handleAddCell(sheet.name, undefined, group.id)}
+                    >
+                      <span aria-hidden="true">+</span>
+                    </button>
                   </div>
                 `
               : html`
                   <div class="sb-cell-list">
                     ${activeCells.map(
                       (cell, index) => html`
-                        <div
-                          key=${cell.id}
-                          class="sb-cell-slot"
-                          data-width=${sheet.kind === "summary" ? summaryWidth(cell.metadata) : undefined}
-                        >
+                        <div key=${cell.id} class="sb-cell-slot">
                           <div
                             class="sb-drop-zone ${dragCellId ? "dragging" : ""} ${dropSlot === index ? "active" : ""}"
-                            onDragOver=${(event) => {
-                              if (!dragCellId) return;
-                              event.preventDefault();
-                              setDropSlot(index);
-                            }}
-                            onDragLeave=${() => {
-                              if (dropSlot === index) setDropSlot(null);
-                            }}
-                            onDrop=${(event) => handleCellDrop(group.id, sheet, index, event)}
                           ></div>
 
                           <${Cell}
@@ -1677,6 +1749,7 @@ function EditorApp() {
                             formatEdit=${formatEdits[cell.id] ?? null}
                             onCursorQuery=${handleCursorQuery}
                             onDocsKey=${handleDocsKey}
+                            onFocusCode=${() => pinActiveTab(group.id)}
                             onAddBefore=${(id) => handleAddRelative(group.id, sheet, id, -1)}
                             onAddAfter=${(id) => handleAddRelative(group.id, sheet, id, +1)}
                             onDelete=${handleDeleteCell}
@@ -1687,7 +1760,6 @@ function EditorApp() {
                             onFocusNeighbor=${(id, delta, atEnd) => handleFocusNeighbor(group.id, sheet, id, delta, atEnd)}
                             onJump=${handleJumpToCell}
                             onOutputPage=${handleOutputPage}
-                            onSetWidth=${handleSetCellWidth}
                             onDragStart=${handleCellDragStart}
                             onDragEnd=${() => {
                               setDragCellId(null);
@@ -1699,29 +1771,10 @@ function EditorApp() {
                     )}
 
                     <div
-                      class="sb-drop-zone tail ${dragCellId ? "dragging" : ""} ${dropSlot === activeCells.length ? "active" : ""}"
-                      onDragOver=${(event) => {
-                        if (!dragCellId) return;
-                        event.preventDefault();
-                        setDropSlot(activeCells.length);
-                      }}
-                      onDragLeave=${() => {
-                        if (dropSlot === activeCells.length) setDropSlot(null);
-                      }}
-                      onDrop=${(event) => handleCellDrop(group.id, sheet, activeCells.length, event)}
+                      class=${`sb-drop-zone tail ${dragCellId ? "dragging" : ""} ${dropSlot === activeCells.length ? "active" : ""}`}
                     ></div>
                   </div>
                 `}
-
-            <div class="sb-add-bar">
-              <button
-                type="button"
-                class="secondary"
-                onClick=${() => handleAddCell(sheet.name, undefined, group.id)}
-              >
-                + Add cell
-              </button>
-            </div>
           </div>
         </main>
       `;
@@ -1729,7 +1782,7 @@ function EditorApp() {
 
     return html`
       <section
-        class="sb-editor-group ${editors.activeGroup === group.id ? "active" : ""} ${tabDropTarget === group.id ? "drop-target" : ""}"
+        class="sb-editor-group ${editors.activeGroup === group.id ? "active" : ""}"
         id=${`sb-editor-group-${group.id}`}
         data-group=${group.id}
         tabIndex=${-1}
@@ -1738,25 +1791,41 @@ function EditorApp() {
         onDragOver=${(event) => {
           if (!draggedTab) return;
           event.preventDefault();
-          setTabDropTarget(group.id);
+          if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+          const zone = tabDropZone(event);
+          if (zone === "center" && draggedTab.groupId === group.id) {
+            setTabDropTarget(null);
+          } else {
+            setTabDropTarget({ groupId: group.id, zone });
+          }
         }}
         onDragLeave=${(event) => {
-          if (tabDropTarget === group.id && !event.currentTarget.contains(event.relatedTarget)) setTabDropTarget(null);
+          if (tabDropTarget?.groupId === group.id && !event.currentTarget.contains(event.relatedTarget)) {
+            setTabDropTarget(null);
+          }
         }}
-        onDrop=${(event) => handleTabDrop(group.id, event)}
+        onDrop=${(event) => handleTabDrop(group.id, tabDropZone(event), event)}
       >
+        ${tabDropTarget?.groupId === group.id
+          ? html`<div class=${`sb-tab-drop-overlay ${tabDropTarget.zone}`} aria-hidden="true"></div>`
+          : null}
         <div class="sb-group-header">
           <div class="sb-group-tabs" role="tablist">
             ${group.tabs.map((groupTab) => {
               const key = tabKey(groupTab);
               const active = group.active === key;
+              const groupSheet = groupTab.kind === "sheet"
+                ? (session.sheets || []).find((candidate) => candidate.name === groupTab.id)
+                : null;
+              const summaryTab = groupSheet?.kind === "summary";
               return html`
                 <div
                   key=${key}
-                  class="sb-group-tab ${active ? "active" : ""}"
+                  class="sb-group-tab ${active ? "active" : ""} ${groupTab.preview ? "preview" : ""}"
                   draggable="true"
                   onDragStart=${(event) => {
                     setDraggedTab({ groupId: group.id, key });
+                    setTabDropTarget(null);
                     event.dataTransfer?.setData("text/x-sb-tab", JSON.stringify({ groupId: group.id, key }));
                     if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
                   }}
@@ -1771,9 +1840,17 @@ function EditorApp() {
                     class="sb-group-tab-label"
                     aria-selected=${active}
                     onClick=${() => openTabFromGroup(group.id, key)}
+                    onDblClick=${() => pinTabInGroup(group.id, key)}
                     title=${groupTab.kind === "sheet" ? `${groupTab.id} (sheet)` : groupTab.id}
                   >
-                    <span class="sb-group-tab-kind" aria-hidden="true">${groupTab.kind === "sheet" ? "▤" : "▥"}</span>
+                    ${groupTab.kind === "sheet"
+                      ? html`
+                          <span
+                            class=${`sb-tab-kind-icon ${summaryTab ? "" : "calc"}`}
+                            aria-label=${summaryTab ? "Summary sheet" : "Calculation sheet"}
+                          >${summaryTab ? "¶" : "ƒ"}</span>
+                        `
+                      : html`<span class="sb-group-tab-kind" aria-hidden="true">▥</span>`}
                     <span class="sb-group-tab-name">${tabLabel(groupTab)}</span>
                   </button>
                   <button
@@ -1791,20 +1868,16 @@ function EditorApp() {
             })}
           </div>
           <div class="sb-group-actions">
-            <button
-              type="button"
-              class="secondary sb-group-action"
-              title="Split right"
-              aria-label="Split right"
-              onClick=${() => splitEditorGroup(group.id, "row")}
-            >◫</button>
-            <button
-              type="button"
-              class="secondary sb-group-action"
-              title="Split down"
-              aria-label="Split down"
-              onClick=${() => splitEditorGroup(group.id, "column")}
-            >⬓</button>
+            ${sheet?.kind === "summary"
+              ? html`
+                  <button
+                    type="button"
+                    class="secondary sb-group-action sb-print-btn"
+                    title="Print summary sheet"
+                    onClick=${() => handlePrintSheet(sheet)}
+                  >Print</button>
+                `
+              : null}
             <button
               type="button"
               class="secondary sb-group-action"
@@ -1844,7 +1917,7 @@ function EditorApp() {
   const bottomSize = edgeSize(layout, "bottom");
 
   const dropTargets = html`
-    <div class="sb-tool-drop-overlay">
+    <div class="sb-tool-drop-overlay" ref=${dropOverlayRef}>
       ${EDGES.map((edge) => html`
         <div class="sb-tool-drop-edge sb-tool-drop-${edge}">
           ${(edge === "bottom" ? [0] : [0, 1]).map((index) => html`
@@ -2081,37 +2154,7 @@ function EditorApp() {
           `
         : null}
 
-      ${undoNotice
-        ? html`
-            <div class="sb-banner notice">
-              <div>
-                ${undoNotice.error
-                  ? html`<div><strong>Undo failed:</strong> ${undoNotice.error}</div>`
-                  : html`<div><strong>Cell deleted.</strong> Undo to restore it.</div>`}
-              </div>
-              <div class="sb-banner-actions">
-                <button
-                  type="button"
-                  class="secondary"
-                  disabled=${undoNotice.restoring}
-                  onClick=${handleUndoDelete}
-                >
-                  ${undoNotice.restoring ? "Restoring…" : "Undo delete"}
-                </button>
-                <button
-                  type="button"
-                  class="secondary sb-dismiss-btn"
-                  onClick=${undoDelete.dismiss}
-                  aria-label="Dismiss"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-          `
-        : null}
-
-      <div class="sb-workspace">
+      <div class="sb-workspace" ref=${workspaceRef}>
         ${narrow
           ? null
           : html`
@@ -2137,7 +2180,38 @@ function EditorApp() {
             `}
 
         <div class="sb-center">
-          <div class="sb-editor-area">${renderEditorNode(editors.root)}</div>
+          <div class="sb-editor-area">
+            ${renderEditorNode(editors.root)}
+            ${undoNotice
+              ? html`
+                  <div class="sb-undo-toast" role="status">
+                    <div>
+                      ${undoNotice.error
+                        ? html`<div><strong>Undo failed:</strong> ${undoNotice.error}</div>`
+                        : html`<div><strong>Cell deleted.</strong></div>`}
+                    </div>
+                    <div class="sb-banner-actions">
+                      <button
+                        type="button"
+                        class="secondary"
+                        disabled=${undoNotice.restoring}
+                        onClick=${handleUndoDelete}
+                      >
+                        ${undoNotice.restoring ? "Restoring…" : "Undo delete"}
+                      </button>
+                      <button
+                        type="button"
+                        class="secondary sb-dismiss-btn"
+                        onClick=${undoDelete.dismiss}
+                        aria-label="Dismiss"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                `
+              : null}
+          </div>
 
           ${narrow
             ? null

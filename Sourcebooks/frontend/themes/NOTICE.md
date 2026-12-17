@@ -1,8 +1,10 @@
 # Built-in VS Code themes
 
-`dark_vs.json` and `light_vs.json` come from the Visual Studio Code source:
+The theme JSON files in this directory come from Visual Studio Code built-in
+theme extensions, including `theme-defaults`, `theme-solarized-dark`, and
+`theme-solarized-light`:
 
-https://github.com/microsoft/vscode/tree/main/extensions/theme-defaults/themes
+https://github.com/microsoft/vscode/tree/main/extensions
 
 Visual Studio Code is licensed under the MIT License:
 

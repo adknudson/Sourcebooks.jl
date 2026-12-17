@@ -9,9 +9,29 @@ import { RunArea } from "./RunArea.js";
 import { dependencyLabels } from "../common/Dependencies.js";
 import { usePopoverPosition } from "../common/Popover.js";
 import { cellResult } from "../common/Session.js";
-import { SUMMARY_WIDTHS, summaryTitle, summaryWidth } from "../common/Summary.js";
 
 const html = htm.bind(h);
+
+function FoldIcon({ folded }) {
+  if (folded) {
+    return html`
+      <svg class="sb-fold-icon" viewBox="0 0 512 512" fill="currentColor" aria-hidden="true" focusable="false">
+        <path d="M432,448a15.92,15.92,0,0,1-11.31-4.69l-352-352A16,16,0,0,1,91.31,68.69l352,352A16,16,0,0,1,432,448Z"/>
+        <path d="M255.66,384c-41.49,0-81.5-12.28-118.92-36.5-34.07-22-64.74-53.51-88.7-91l0-.08c19.94-28.57,41.78-52.73,65.24-72.21a2,2,0,0,0,.14-2.94L93.5,161.38a2,2,0,0,0-2.71-.12c-24.92,21-48.05,46.76-69.08,76.92a31.92,31.92,0,0,0-.64,35.54c26.41,41.33,60.4,76.14,98.28,100.65C162,402,207.9,416,255.66,416a239.13,239.13,0,0,0,75.8-12.58,2,2,0,0,0,.77-3.31l-21.58-21.58a4,4,0,0,0-3.83-1A204.8,204.8,0,0,1,255.66,384Z"/>
+        <path d="M490.84,238.6c-26.46-40.92-60.79-75.68-99.27-100.53C349,110.55,302,96,255.66,96a227.34,227.34,0,0,0-74.89,12.83,2,2,0,0,0-.75,3.31l21.55,21.55a4,4,0,0,0,3.88,1A192.82,192.82,0,0,1,255.66,128c40.69,0,80.58,12.43,118.55,37,34.71,22.4,65.74,53.88,89.76,91a.13.13,0,0,1,0,.16,310.72,310.72,0,0,1-64.12,72.73,2,2,0,0,0-.15,2.95l19.9,19.89a2,2,0,0,0,2.7.13,343.49,343.49,0,0,0,68.64-78.48A32.2,32.2,0,0,0,490.84,238.6Z"/>
+        <path d="M256,160a95.88,95.88,0,0,0-21.37,2.4,2,2,0,0,0-1,3.38L346.22,278.34a2,2,0,0,0,3.38-1A96,96,0,0,0,256,160Z"/>
+        <path d="M165.78,233.66a2,2,0,0,0-3.38,1,96,96,0,0,0,115,115,2,2,0,0,0,1-3.38Z"/>
+      </svg>
+    `;
+  }
+  return html`
+    <svg class="sb-fold-icon" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="32"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+      <path d="M255.66,112c-77.94,0-157.89,45.11-220.83,135.33a16,16,0,0,0-.27,17.77C82.92,340.8,161.8,400,255.66,400,348.5,400,429,340.62,477.45,264.75a16.14,16.14,0,0,0,0-17.47C428.89,172.28,347.8,112,255.66,112Z"/>
+      <circle cx="256" cy="256" r="80"/>
+    </svg>
+  `;
+}
 
 /**
  * One Pluto-style reactive cell card on the active sheet.
@@ -38,6 +58,7 @@ const html = htm.bind(h);
  *   formatEdit?: { code: string, token: number } | null,
  *   onCursorQuery: (query: string | null) => void,
  *   onDocsKey: (query: string) => void,
+ *   onFocusCode?: () => void,
  *   onAddBefore: (cellId: string) => void,
  *   onAddAfter: (cellId: string) => void,
  *   onDelete: (cellId: string) => void,
@@ -48,7 +69,6 @@ const html = htm.bind(h);
  *   onFocusNeighbor: (cellId: string, delta: number, atEnd?: boolean) => void,
  *   onJump: (cellId: string) => void,
  *   onOutputPage: (cellId: string, page: number) => Promise<any>,
- *   onSetWidth: (cellId: string, width: "full" | "half" | "third") => void,
  *   onDragStart: (cellId: string, event: DragEvent) => void,
  *   onDragEnd: () => void,
  * }} props
@@ -75,6 +95,7 @@ export function Cell({
   formatEdit = null,
   onCursorQuery,
   onDocsKey,
+  onFocusCode,
   onAddBefore,
   onAddAfter,
   onDelete,
@@ -85,7 +106,6 @@ export function Cell({
   onFocusNeighbor,
   onJump,
   onOutputPage,
-  onSetWidth,
   onDragStart,
   onDragEnd,
 }) {
@@ -96,9 +116,11 @@ export function Cell({
   const result = cellResult(cell, localCode, lastResult.current);
   lastResult.current = result;
   const otherSheets = compatibleSheets.filter((sheet) => sheet.name !== cell.sheet);
-  const summary = cell.layer === "summary";
-  const width = summaryWidth(cell.metadata);
-  const title = summary ? summaryTitle(cell) : null;
+  const definitions = cell.definitions ?? [];
+  const hasOutput = Boolean(result?.output);
+  const richOutput = hasOutput &&
+    result.output.mime !== "text/plain" &&
+    result.output.mime !== "application/vnd.sourcebooks.tree";
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -125,29 +147,21 @@ export function Cell({
     cell.disabled ? "disabled" : "",
     codeDiffers ? "code-differs" : "",
     running ? "running" : "",
-    summary ? "summary-card" : "",
   ]
     .filter(Boolean)
     .join(" ");
 
   const header = html`
-    <div class=${summary ? "sb-cell-toolbar sb-summary-header" : "sb-cell-toolbar"}>
+    <div class="sb-cell-toolbar">
       <div class="sb-cell-meta">
-        ${summary
-          ? html`<h3 class="sb-summary-card-title" title=${title}>${title}</h3>`
-          : html`
-              ${dependency ? html`<span class="sb-trace-tag">${dependencyLabels[dependency]}</span>` : null}
-              ${cell.definitions?.length
-                ? html`<span class="sb-defs" title="Defined symbols">
-                    ${cell.definitions.join(", ")}
-                  </span>`
-                : null}
-              ${cell.disabled ? html`<span class="sb-pill-disabled">Disabled</span>` : null}
-              ${codeDiffers ? html`<span class="sb-pill-dirty">Unsaved edit</span>` : null}
-            `}
-        ${summary && dependency
-          ? html`<span class="sb-trace-tag">${dependencyLabels[dependency]}</span>`
+        ${dependency ? html`<span class="sb-trace-tag">${dependencyLabels[dependency]}</span>` : null}
+        ${!hasOutput && definitions.length
+          ? html`<span class="sb-defs" title="Defined symbols">
+              ${definitions.join(", ")}
+            </span>`
           : null}
+        ${cell.disabled ? html`<span class="sb-pill-disabled">Disabled</span>` : null}
+        ${codeDiffers ? html`<span class="sb-pill-dirty">Unsaved edit</span>` : null}
       </div>
 
       <div class="sb-cell-actions" ref=${menuRef}>
@@ -173,28 +187,6 @@ export function Cell({
         ${menuOpen
           ? html`
               <div class="sb-popover-menu" ref=${menuRef} role="menu">
-                ${summary
-                  ? html`
-                      <div class="sb-menu-label">Card width</div>
-                      <div class="sb-width-control">
-                        ${SUMMARY_WIDTHS.map((value) => html`
-                          <button
-                            type="button"
-                            key=${value}
-                            role="menuitemradio"
-                            aria-checked=${width === value}
-                            onClick=${() => {
-                              setMenuOpen(false);
-                              onSetWidth(cell.id, value);
-                            }}
-                          >
-                            ${value === "full" ? "Full" : value === "half" ? "Half" : "Third"}
-                          </button>
-                        `)}
-                      </div>
-                      <div class="sb-menu-divider"></div>
-                    `
-                  : null}
                 <button
                   type="button"
                   role="menuitem"
@@ -286,25 +278,6 @@ export function Cell({
     </div>
   `;
 
-  const footer = summary
-    ? html`
-        <div class="sb-summary-card-footer">
-          ${cell.definitions?.length
-            ? html`<span class="sb-defs" title="Defined symbols">${cell.definitions.join(", ")}</span>`
-            : null}
-          ${cell.disabled ? html`<span class="sb-pill-disabled">Disabled</span>` : null}
-          ${codeDiffers ? html`<span class="sb-pill-dirty">Unsaved edit</span>` : null}
-          <${RunArea}
-            runtimeNs=${result?.runtime_ns}
-            running=${running}
-            disabled=${cell.disabled}
-            codeDiffers=${codeDiffers}
-            onRun=${() => onRunCell(cell.id)}
-          />
-        </div>
-      `
-    : null;
-
   return html`
     <article class=${cardClasses} id=${group ? `cell-${group}-${cell.id}` : `cell-${cell.id}`} data-cell-id=${cell.id} data-group=${group} data-dependency=${dependency} tabIndex=${-1}>
       <button
@@ -320,7 +293,7 @@ export function Cell({
       <div
         class="sb-shoulder"
         draggable="true"
-        title="Drag to reorder cell"
+        title="Drag to move cell"
         onDragStart=${(event) => onDragStart(cell.id, event)}
         onDragEnd=${onDragEnd}
       >
@@ -332,23 +305,27 @@ export function Cell({
           aria-expanded=${!cell.folded}
           onClick=${() => onToggleFold(cell.id, !cell.folded)}
         >
-          ${cell.folded ? "▸" : "▾"}
+          <${FoldIcon} folded=${cell.folded} />
         </button>
-        <span class="sb-drag-grip" aria-hidden="true">⋮⋮</span>
       </div>
 
       <div class="sb-trafficlight" title=${`Cell status: ${cell.status}`}></div>
 
-      <div class=${summary ? "sb-cell-body sb-summary-card" : "sb-cell-body"}>
-        ${summary ? header : null}
-
-        ${result?.output
+      <div class="sb-cell-body">
+        ${hasOutput
           ? html`
-              <div class="sb-cell-output">
-                <${CellOutput}
-                  output=${result.output}
-                  onPage=${result.output === cell.output ? (page) => onOutputPage(cell.id, page) : undefined}
-                />
+              <div class=${richOutput ? "sb-cell-output rich-output" : "sb-cell-output"}>
+                ${definitions.length
+                  ? html`<span class="sb-output-name" title="Defined symbols">
+                      ${definitions.join(", ")}
+                    </span>`
+                  : null}
+                <div class="sb-output-body">
+                  <${CellOutput}
+                    output=${result.output}
+                    onPage=${result.output === cell.output ? (page) => onOutputPage(cell.id, page) : undefined}
+                  />
+                </div>
               </div>
             `
           : null}
@@ -365,20 +342,10 @@ export function Cell({
 
         <${CellLogs} logs=${result?.logs} />
 
-        ${summary ? null : header}
+        ${header}
 
         ${cell.folded
-          ? html`
-              <button
-                type="button"
-                class="sb-folded-stub"
-                onClick=${() => onToggleFold(cell.id, false)}
-                title="Click to show cell code"
-              >
-                <code>${(localCode.split("\n")[0] || "(empty cell)").slice(0, 80)}</code>
-                <span>Show code</span>
-              </button>
-            `
+          ? null
           : html`
               <div class="sb-cell-input-wrap">
                 <${CellInput}
@@ -397,25 +364,20 @@ export function Cell({
                   formatEdit=${formatEdit}
                   onCursorQuery=${onCursorQuery}
                   onDocsKey=${onDocsKey}
+                  onFocus=${onFocusCode}
                   onFocusNeighbor=${(delta, atEnd) => onFocusNeighbor(cell.id, delta, atEnd)}
                   onMoveCell=${(delta) => onMoveDelta(cell.id, delta)}
                   onFold=${(nextFolded) => onToggleFold(cell.id, nextFolded)}
                 />
-                ${summary
-                  ? null
-                  : html`
-                      <${RunArea}
-                        runtimeNs=${result?.runtime_ns}
-                        running=${running}
-                        disabled=${cell.disabled}
-                        codeDiffers=${codeDiffers}
-                        onRun=${() => onRunCell(cell.id)}
-                      />
-                    `}
+                <${RunArea}
+                  runtimeNs=${result?.runtime_ns}
+                  running=${running}
+                  disabled=${cell.disabled}
+                  codeDiffers=${codeDiffers}
+                  onRun=${() => onRunCell(cell.id)}
+                />
               </div>
             `}
-
-        ${footer}
       </div>
 
       <button
