@@ -6,7 +6,6 @@ import {
   EditorSelection,
   EditorState,
   EditorView,
-  HighlightStyle,
   Prec,
   autocomplete,
   bracketMatching,
@@ -38,13 +37,13 @@ import {
   ViewPlugin,
   setDiagnostics,
   syntaxHighlighting,
-  tags,
 } from "../imports/CodemirrorPlutoSetup.js";
 import { createDiagnosticsScheduler, normalizeDiagnostics } from "../common/Diagnostics.js";
 import { juliaCompletionSource } from "../common/JuliaCompletion.js";
 import { nameAtCursor } from "../common/JuliaNames.js";
 import { leavesCell } from "../common/CellNavigation.js";
-import { isDarkTheme, subscribeTheme } from "../theme.js";
+import { buildThemeHighlightStyle } from "../theme-highlight.js";
+import { getActiveTheme, isDarkTheme, subscribeTheme } from "../theme.js";
 
 const html = htm.bind(h);
 
@@ -142,37 +141,6 @@ class DiagnosticGutterMarkers {
 
 const diagnosticGutterPlugin = ViewPlugin.fromClass(DiagnosticGutterMarkers);
 
-// Match Pluto.jl's Julia syntax highlighting tag mapping.
-const plutoJuliaHighlight = HighlightStyle.define(
-  [
-    { tag: tags.comment, color: "var(--cm-color-comment)", fontStyle: "italic" },
-    {
-      tag: tags.definition(tags.typeName),
-      color: "var(--cm-color-variable)",
-      fontWeight: "700",
-      textShadow: "1px 1px var(--cm-color-typedef-shadow)",
-    },
-    { tag: tags.variableName, color: "var(--cm-color-variable)", fontWeight: "700" },
-    { tag: tags.name, color: "var(--cm-color-variable)", fontWeight: "700" },
-    { tag: tags.propertyName, color: "var(--cm-color-symbol)", fontWeight: "700" },
-    { tag: tags.macroName, color: "var(--cm-color-macro)", fontWeight: "700" },
-    { tag: tags.typeName, filter: "var(--cm-filter-type)", fontWeight: "400" },
-    { tag: tags.atom, color: "var(--cm-color-symbol)" },
-    { tag: tags.string, color: "var(--cm-color-string)" },
-    { tag: tags.special(tags.string), color: "var(--cm-color-command)" },
-    { tag: tags.character, color: "var(--cm-color-literal)" },
-    { tag: tags.literal, color: "var(--cm-color-literal)" },
-    { tag: tags.keyword, color: "var(--cm-color-keyword)" },
-    { tag: tags.definitionOperator, color: "var(--cm-color-definition)" },
-    { tag: tags.logicOperator, color: "var(--cm-color-keyword)" },
-    { tag: [tags.controlKeyword, tags.controlOperator], color: "var(--cm-color-control-operator)" },
-    { tag: tags.bracket, color: "var(--cm-color-bracket)" },
-    { tag: tags.self, color: "var(--cm-color-keyword)" },
-    { tag: tags.null, color: "var(--cm-color-literal)" },
-  ],
-  { all: { color: "var(--cm-color-editor-text)" } },
-);
-
 /**
  * CodeMirror 6 Julia editor for one cell, styled and bound to match Pluto.jl.
  *
@@ -268,6 +236,13 @@ export function CellInput({
 
     const themeCompartment = themeCompartmentRef.current;
     const readOnlyCompartment = readOnlyCompartmentRef.current;
+    const themeExtensions = () => {
+      const { theme, fallback } = getActiveTheme();
+      return [
+        EditorView.theme({}, { dark: isDarkTheme() }),
+        syntaxHighlighting(buildThemeHighlightStyle("julia", theme, fallback)),
+      ];
+    };
 
     const keyMapSubmit = (/** @type {EditorView} */ cm) => {
       autocomplete.closeCompletion(cm);
@@ -381,10 +356,9 @@ export function CellInput({
     ];
 
     const extensions = [
-      themeCompartment.of(EditorView.theme({}, { dark: isDarkTheme() })),
+      themeCompartment.of(themeExtensions()),
       readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
       Prec.highest(keymap.of(sourcebooksKeymap)),
-      syntaxHighlighting(plutoJuliaHighlight),
       julia(),
       lineNumbers(),
       cellDiagnosticsField,
@@ -453,9 +427,7 @@ export function CellInput({
 
     const unsubscribeTheme = subscribeTheme(() => {
       view.dispatch({
-        effects: themeCompartment.reconfigure(
-          EditorView.theme({}, { dark: isDarkTheme() }),
-        ),
+        effects: themeCompartment.reconfigure(themeExtensions()),
       });
     });
 

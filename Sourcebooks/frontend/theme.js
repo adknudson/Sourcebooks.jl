@@ -5,6 +5,7 @@ const MEDIA_QUERY = "(prefers-color-scheme: dark)";
 
 let payload = null;
 let activeTheme = null;
+let activeFallback = null;
 let media = null;
 let appliedNames = new Set();
 const listeners = new Set();
@@ -48,15 +49,16 @@ function clearTheme() {
 function update() {
   const next = selectTheme(payload, prefersDark());
   activeTheme = next ?? null;
+  activeFallback = null;
   if (next) {
     // A partial theme inherits syntax colors from the built-in theme that
     // matches its light or dark type.
-    const fallback = payload
+    activeFallback = payload
       ? next.type === "dark"
         ? (payload.dark ?? payload.light ?? null)
         : (payload.light ?? payload.dark ?? null)
       : null;
-    applyVariables(themeVariables(next, fallback), next.type === "dark");
+    applyVariables(themeVariables(next, activeFallback), next.type === "dark");
   } else {
     // A broken theme file must not hide the built-in light or dark styling.
     clearTheme();
@@ -162,6 +164,11 @@ export async function importThemeFile(name, content) {
 /** The latest theme payload, or null when the theme API is unavailable. */
 export function getThemePayload() {
   return payload;
+}
+
+/** The active theme and the built-in theme that fills its missing token colors. */
+export function getActiveTheme() {
+  return { theme: activeTheme, fallback: activeFallback };
 }
 
 /** True when the active theme, or the OS when in system mode, is dark. */
