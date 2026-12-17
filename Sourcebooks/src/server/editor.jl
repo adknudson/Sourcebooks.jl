@@ -88,6 +88,7 @@ const EDITOR_MESSAGE_TYPES = Set((
     "restart_project",
     "add_cell",
     "update_cell",
+    "format_cell",
     "update_visual_value",
     "visual_edit_data",
     "run_multiple_cells",
@@ -475,7 +476,7 @@ function resolve_session_id(client::ClientConnection, data::AbstractDict)
     return client.session_id
 end
 
-function update_multiple_cells!(session::Session, updates)
+function update_multiple_cells!(session::Session, updates; format_codes::Bool=false)
     updates isa AbstractVector || throw(ArgumentError("The field \"updates\" must be a list."))
     isempty(updates) && return session
 
@@ -486,6 +487,10 @@ function update_multiple_cells!(session::Session, updates)
         id = parse_uuid_value(get(item, "cell_id", nothing), "cell id")
         code = optional_string_field(item, "code")
         code === nothing && throw(ArgumentError("Missing text field \"code\"."))
+        if format_codes
+            formatted = try_format_code(code)
+            formatted === nothing || (code = formatted)
+        end
         existing = get(replacements, id) do
             get_cell(session, id)
         end
@@ -579,6 +584,7 @@ const SESSION_READ_ACTIONS = Set(("get_output_page", "complete", "docs", "visual
 const SESSION_WRITE_ACTIONS = Set((
     "add_cell",
     "update_cell",
+    "format_cell",
     "update_visual_value",
     "run_multiple_cells",
     "delete_cell",
@@ -636,8 +642,14 @@ function session_action!(session::Session, kind::AbstractString, data::AbstractD
         metadata === nothing || (metadata = validate_cell_metadata(metadata))
         metadata_patch === nothing || (metadata_patch = validate_cell_metadata(metadata_patch))
         force_run = something(optional_bool_field(data, "force_run"), false)
+        format_save = something(optional_bool_field(data, "format"), false)
 
         existing = get_cell(session, cell_id)
+        if format_save
+            source = code === nothing ? existing.code : code
+            formatted = try_format_code(source)
+            formatted === nothing || (code = formatted)
+        end
         next_metadata = metadata_patch === nothing ? metadata :
             merge(existing.metadata, metadata_patch)
         unchanged_code = code === nothing || code == existing.code
@@ -653,9 +665,19 @@ function session_action!(session::Session, kind::AbstractString, data::AbstractD
                 disabled=disabled,
                 metadata=next_metadata,
                 sheet=sheet,
+                force_run=force_run,
             )
         end
         return Dict{String,Any}()
+    elseif kind == "format_cell"
+        cell_id = parse_uuid_value(get(data, "cell_id", nothing), "cell id")
+        code = optional_string_field(data, "code")
+        result = format_cell!(session, cell_id; code=code)
+        return Dict{String,Any}(
+            "cell_id" => string(cell_id),
+            "code" => result.code,
+            "changed" => result.changed,
+        )
     elseif kind == "update_visual_value"
         name = Symbol(required_string(data, "name"))
         haskey(data, "value") || throw(ArgumentError("Missing field \"value\"."))
@@ -663,7 +685,8 @@ function session_action!(session::Session, kind::AbstractString, data::AbstractD
         return Dict{String,Any}("cell_id" => string(cell_id))
     elseif kind == "run_multiple_cells"
         updates = get(data, "updates", nothing)
-        update_multiple_cells!(session, updates)
+        format_save = something(optional_bool_field(data, "format"), false)
+        update_multiple_cells!(session, updates; format_codes=format_save)
         return Dict{String,Any}()
     elseif kind == "delete_cell"
         cell_id = parse_uuid_value(get(data, "cell_id", nothing), "cell id")

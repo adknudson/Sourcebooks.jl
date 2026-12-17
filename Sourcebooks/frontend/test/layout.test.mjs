@@ -18,6 +18,7 @@ import {
   serializeLayout,
   setActiveTool,
   setEdgeSize,
+  setFormatOnSave,
   setSlotSize,
   setSlotVisible,
   showTool,
@@ -235,6 +236,25 @@ test("a version 1 layout upgrades to one editor group with the first sheet open"
   assert.equal(parsed.layout.version, 2);
   assert.equal(parsed.layout.editors.root.type, "group");
   assert.deepEqual(parsed.layout.editors.root.tabs, [{ kind: "sheet", id: "inputs.jl" }]);
+});
+
+test("format on save is opt-in and survives a round trip", () => {
+  const layout = defaultLayout();
+  assert.equal(layout.formatOnSave, false);
+
+  const enabled = setFormatOnSave(layout, true);
+  assert.equal(enabled.formatOnSave, true);
+  assert.equal(layout.formatOnSave, false);
+  assert.equal(setFormatOnSave(enabled, true), enabled);
+
+  const parsed = parseLayout(serializeLayout(enabled));
+  assert.equal(parsed.layout.formatOnSave, true);
+
+  const fallback = parseLayout(JSON.stringify({
+    ...JSON.parse(serializeLayout(enabled)),
+    formatOnSave: "yes",
+  }));
+  assert.equal(fallback.layout.formatOnSave, false);
 });
 
 test("a new layout opens the first sheet but a saved empty group stays empty", () => {

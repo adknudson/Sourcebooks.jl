@@ -12,6 +12,7 @@ const TEST_FILES = [
     "catalog.jl",
     "diagnostics.jl",
     "format.jl",
+    "formatting.jl",
     "logs.jl",
     "package_parity.jl",
     "reactivity.jl",

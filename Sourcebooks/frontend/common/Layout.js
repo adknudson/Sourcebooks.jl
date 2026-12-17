@@ -77,6 +77,7 @@ export function defaultLayout(firstSheet = null) {
   const editors = defaultEditors();
   const layout = {
     version: LAYOUT_VERSION,
+    formatOnSave: false,
     editors: firstSheet ? openDocument(editors, editors.activeGroup, sheetTab(firstSheet)) : editors,
     toolAreas: { left: [], right: [], bottom: [] },
   };
@@ -137,6 +138,7 @@ export function mergeLayout(raw, firstSheet = null) {
   const layout = {
     ...raw,
     version: LAYOUT_VERSION,
+    formatOnSave: raw.formatOnSave === true,
     editors: raw.editors == null ? defaults.editors : normalizeEditors(raw.editors),
     toolAreas: cloneLayout(defaults).toolAreas,
   };
@@ -387,4 +389,11 @@ export function slotPlacementValue(layout, toolId) {
 export function slotLabel(edge, index) {
   if (edge === "bottom") return "Bottom";
   return `${edge === "left" ? "Left" : "Right"} ${index === 0 ? "top" : "bottom"}`;
+}
+
+/** Enable or disable formatting before saving cells in one project. */
+export function setFormatOnSave(layout, enabled) {
+  const value = Boolean(enabled);
+  if (layout?.formatOnSave === value) return layout;
+  return { ...cloneLayout(layout), formatOnSave: value };
 }

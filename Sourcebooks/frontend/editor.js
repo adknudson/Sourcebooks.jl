@@ -26,6 +26,7 @@ import {
   serializeLayout,
   setActiveTool,
   setEdgeSize,
+  setFormatOnSave,
   setSlotVisible,
   showTool,
   slotLabel,
@@ -112,6 +113,9 @@ function formatActionError(err) {
 function EditorApp() {
   const [session, setSession] = useState(/** @type {any} */ (null));
   const [localCodes, setLocalCodes] = useState(/** @type {Record<string, string>} */ ({}));
+  const [formatEdits, setFormatEdits] = useState(
+    /** @type {Record<string, { code: string, token: number }>} */ ({}),
+  );
   const [runningIds, setRunningIds] = useState(() => new Set());
   const [saveState, setSaveState] = useState(/** @type {"saved" | "saving" | "error"} */ ("saved"));
   const [connected, setConnected] = useState(false);
@@ -661,6 +665,34 @@ function EditorApp() {
     });
   }, []);
 
+  const applyFormattedCode = useCallback((cellId, before, formatted) => {
+    if (typeof formatted !== "string" || formatted === before) return;
+    const currentDraft = localCodesRef.current[cellId];
+    if (currentDraft !== undefined && currentDraft !== before) return;
+    setLocalCodes((prev) => {
+      if (prev[cellId] !== before) return prev;
+      const next = { ...prev };
+      delete next[cellId];
+      return next;
+    });
+    setFormatEdits((prev) => ({
+      ...prev,
+      [cellId]: { code: formatted, token: (prev[cellId]?.token ?? 0) + 1 },
+    }));
+  }, []);
+
+  const handleFormatCell = useCallback(async (cellId) => {
+    const cell = sessionRef.current?.cells?.[cellId];
+    if (!cell) return;
+    const code = localCodesRef.current[cellId] ?? cell.code;
+    try {
+      const reply = await sendAction("format_cell", { cell_id: cellId, code });
+      applyFormattedCode(cellId, code, reply?.code);
+    } catch {
+      // The server reports the syntax diagnostic through the editor banner.
+    }
+  }, [applyFormattedCode, sendAction]);
+
   const runCodeAction = useCallback(async (type, payload, cellIds) => {
     const pending = pendingRuns.current;
     for (const id of cellIds) pending.set(id, (pending.get(id) ?? 0) + 1);
@@ -683,9 +715,16 @@ function EditorApp() {
       const cell = sessionRef.current?.cells?.[cellId];
       if (!cell) return;
       const code = localCodesRef.current[cellId] ?? cell.code;
-      await runCodeAction("update_cell", { cell_id: cellId, code, force_run: true }, [cellId]);
+      const formatOnSave = layoutRef.current.formatOnSave === true;
+      const payload = { cell_id: cellId, code, force_run: true };
+      if (formatOnSave) payload.format = true;
+      await runCodeAction("update_cell", payload, [cellId]);
+      if (formatOnSave) {
+        const saved = sessionRef.current?.cells?.[cellId]?.code;
+        applyFormattedCode(cellId, code, saved);
+      }
     },
-    [runCodeAction],
+    [applyFormattedCode, runCodeAction],
   );
 
   const handleRunAllDirty = useCallback(async () => {
@@ -696,8 +735,17 @@ function EditorApp() {
       .map(([cell_id, code]) => ({ cell_id, code }));
     if (updates.length === 0) return;
 
-    await runCodeAction("run_multiple_cells", { updates }, updates.map((update) => update.cell_id));
-  }, [runCodeAction]);
+    const formatOnSave = layoutRef.current.formatOnSave === true;
+    const payload = { updates };
+    if (formatOnSave) payload.format = true;
+    await runCodeAction("run_multiple_cells", payload, updates.map((update) => update.cell_id));
+    if (formatOnSave) {
+      for (const update of updates) {
+        const saved = sessionRef.current?.cells?.[update.cell_id]?.code;
+        applyFormattedCode(update.cell_id, update.code, saved);
+      }
+    }
+  }, [applyFormattedCode, runCodeAction]);
 
   const handleRestartProject = useCallback(async () => {
     if (restarting) return;
@@ -1625,6 +1673,8 @@ function EditorApp() {
                             onComplete=${requestCompletion}
                             onCompleteSymbols=${requestCompletionSymbols}
                             onDiagnose=${requestDiagnostics}
+                            onFormat=${handleFormatCell}
+                            formatEdit=${formatEdits[cell.id] ?? null}
                             onCursorQuery=${handleCursorQuery}
                             onDocsKey=${handleDocsKey}
                             onAddBefore=${(id) => handleAddRelative(group.id, sheet, id, -1)}
@@ -1908,6 +1958,19 @@ function EditorApp() {
                           </div>
                         `;
                       })}
+                      <div class="sb-menu-divider"></div>
+                      <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked=${layout.formatOnSave === true}
+                        onClick=${() => updateLayout((current) =>
+                          setFormatOnSave(current, current.formatOnSave !== true))}
+                      >
+                        <span class="sb-menu-checkmark" aria-hidden="true">
+                          ${layout.formatOnSave === true ? "✓" : ""}
+                        </span>
+                        Format on save
+                      </button>
                       <div class="sb-menu-divider"></div>
                       <button
                         type="button"

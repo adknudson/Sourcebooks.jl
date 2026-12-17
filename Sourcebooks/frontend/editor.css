@@ -2296,6 +2296,12 @@ button.sb-explorer-target > .sb-trace-tag {
   font-weight: 600;
 }
 
+.sb-menu-checkmark {
+  display: inline-block;
+  width: 1rem;
+  color: var(--muted);
+}
+
 .sb-view-menu-select {
   font: inherit;
   font-size: 0.78rem;
