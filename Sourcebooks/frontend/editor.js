@@ -37,7 +37,6 @@ import {
   visibleSlotFractions,
 } from "./common/Layout.js";
 import {
-  MAX_GROUPS,
   activeGroupOf,
   activeTabOf,
   allGroups,
@@ -47,12 +46,12 @@ import {
   focusGroup,
   groupCount,
   moveTab,
+  moveTabSplit,
   openDocument,
   removeMissingSheets,
   renameSheetTabs,
   setActiveTab,
   sheetTab,
-  splitGroup,
   tabKey,
 } from "./common/Editors.js";
 import { SheetTabs } from "./components/SheetTabs.js";
@@ -93,6 +92,22 @@ function cellDropSlot(event) {
   const cells = event.currentTarget.querySelectorAll(".sb-cell-slot > .sb-cell");
   const rects = Array.from(cells, (cell) => cell.getBoundingClientRect());
   return dropSlotForY(rects, event.clientY);
+}
+
+function tabDropZone(event) {
+  const group = event.currentTarget;
+  const rect = group.getBoundingClientRect();
+  const header = group.querySelector(":scope > .sb-group-header");
+  const headerBottom = header ? header.getBoundingClientRect().bottom : rect.top;
+  if (event.clientY <= headerBottom) return "center";
+  const x = (event.clientX - rect.left) / Math.max(1, rect.width);
+  const y = (event.clientY - headerBottom) / Math.max(1, rect.bottom - headerBottom);
+  const edge = 0.25;
+  if (x < edge) return "left";
+  if (x > 1 - edge) return "right";
+  if (y < edge) return "top";
+  if (y > 1 - edge) return "bottom";
+  return "center";
 }
 
 function formatActionError(err) {
@@ -142,7 +157,9 @@ function EditorApp() {
   const [dragCellId, setDragCellId] = useState(/** @type {string | null} */ (null));
   const [dropSlot, setDropSlot] = useState(/** @type {number | null} */ (null));
   const [draggedTab, setDraggedTab] = useState(/** @type {{ groupId: string, key: string } | null} */ (null));
-  const [tabDropTarget, setTabDropTarget] = useState(/** @type {string | null} */ (null));
+  const [tabDropTarget, setTabDropTarget] = useState(
+    /** @type {{ groupId: string, zone: string } | null} */ (null),
+  );
   const [focusedCell, setFocusedCell] = useState(/** @type {string | null} */ (null));
   const [traceCell, setTraceCell] = useState(/** @type {string | null} */ (null));
   const [valueEditTarget, setValueEditTarget] = useState(/** @type {{ name: string, kind: string, anchor: Element | null } | null} */ (null));
@@ -1037,15 +1054,6 @@ function EditorApp() {
     updateEditors((current) => focusGroup(current, groupId));
   }, [updateEditors]);
 
-  const splitEditorGroup = useCallback((groupId, direction) => {
-    const current = layoutRef.current.editors;
-    if (groupCount(current) >= MAX_GROUPS) {
-      setBanner({ kind: "notice", message: `The editor supports at most ${MAX_GROUPS} groups.` });
-      return;
-    }
-    updateEditors((editors) => splitGroup(editors, groupId, direction));
-  }, [updateEditors]);
-
   const closeEditorGroup = useCallback((groupId) => {
     updateEditors((current) => closeGroup(current, groupId));
   }, [updateEditors]);
@@ -1582,7 +1590,7 @@ function EditorApp() {
     `;
   };
 
-  const handleTabDrop = (targetGroupId, event) => {
+  const handleTabDrop = (targetGroupId, zone, event) => {
     event.preventDefault();
     let data = draggedTab;
     if (!data) {
@@ -1595,8 +1603,11 @@ function EditorApp() {
     setDraggedTab(null);
     setTabDropTarget(null);
     if (!data || typeof data.groupId !== "string" || typeof data.key !== "string") return;
-    if (data.groupId === targetGroupId) return;
-    moveEditorTab(data.groupId, data.key, targetGroupId);
+    if (zone === "center") {
+      if (data.groupId !== targetGroupId) moveEditorTab(data.groupId, data.key, targetGroupId);
+      return;
+    }
+    updateEditors((current) => moveTabSplit(current, data.groupId, data.key, targetGroupId, zone));
   };
 
   const renderEditorGroup = (group) => {
@@ -1748,7 +1759,7 @@ function EditorApp() {
 
     return html`
       <section
-        class="sb-editor-group ${editors.activeGroup === group.id ? "active" : ""} ${tabDropTarget === group.id ? "drop-target" : ""}"
+        class="sb-editor-group ${editors.activeGroup === group.id ? "active" : ""}"
         id=${`sb-editor-group-${group.id}`}
         data-group=${group.id}
         tabIndex=${-1}
@@ -1757,13 +1768,24 @@ function EditorApp() {
         onDragOver=${(event) => {
           if (!draggedTab) return;
           event.preventDefault();
-          setTabDropTarget(group.id);
+          if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+          const zone = tabDropZone(event);
+          if (zone === "center" && draggedTab.groupId === group.id) {
+            setTabDropTarget(null);
+          } else {
+            setTabDropTarget({ groupId: group.id, zone });
+          }
         }}
         onDragLeave=${(event) => {
-          if (tabDropTarget === group.id && !event.currentTarget.contains(event.relatedTarget)) setTabDropTarget(null);
+          if (tabDropTarget?.groupId === group.id && !event.currentTarget.contains(event.relatedTarget)) {
+            setTabDropTarget(null);
+          }
         }}
-        onDrop=${(event) => handleTabDrop(group.id, event)}
+        onDrop=${(event) => handleTabDrop(group.id, tabDropZone(event), event)}
       >
+        ${tabDropTarget?.groupId === group.id
+          ? html`<div class=${`sb-tab-drop-overlay ${tabDropTarget.zone}`} aria-hidden="true"></div>`
+          : null}
         <div class="sb-group-header">
           <div class="sb-group-tabs" role="tablist">
             ${group.tabs.map((groupTab) => {
@@ -1780,6 +1802,7 @@ function EditorApp() {
                   draggable="true"
                   onDragStart=${(event) => {
                     setDraggedTab({ groupId: group.id, key });
+                    setTabDropTarget(null);
                     event.dataTransfer?.setData("text/x-sb-tab", JSON.stringify({ groupId: group.id, key }));
                     if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
                   }}
@@ -1831,20 +1854,6 @@ function EditorApp() {
                   >Print</button>
                 `
               : null}
-            <button
-              type="button"
-              class="secondary sb-group-action"
-              title="Split right"
-              aria-label="Split right"
-              onClick=${() => splitEditorGroup(group.id, "row")}
-            >◫</button>
-            <button
-              type="button"
-              class="secondary sb-group-action"
-              title="Split down"
-              aria-label="Split down"
-              onClick=${() => splitEditorGroup(group.id, "column")}
-            >⬓</button>
             <button
               type="button"
               class="secondary sb-group-action"

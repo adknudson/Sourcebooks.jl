@@ -13,6 +13,7 @@ import {
   focusGroup,
   groupCount,
   moveTab,
+  moveTabSplit,
   normalizeEditors,
   openDocument,
   removeMissingSheets,
@@ -115,6 +116,41 @@ test("moving the same tab within a group only activates it", () => {
   const moved = moveTab(editors, "g1", "sheet:sheet1.jl", "g1");
   assert.equal(findGroup(moved.root, "g1").active, "sheet:sheet1.jl");
   assert.equal(findGroup(moved.root, "g1").tabs.length, 2);
+});
+
+test("dragging a tab to a side splits the group and moves the tab", () => {
+  const editors = withSheets(["sheet1.jl", "sheet2.jl"]);
+  const split = moveTabSplit(editors, "g1", "sheet:sheet2.jl", "g1", "right");
+  assert.equal(groupCount(split), 2);
+  assert.equal(split.root.direction, "row");
+  assert.deepEqual(findGroup(split.root, "g1").tabs.map(tabKey), ["sheet:sheet1.jl"]);
+  assert.deepEqual(findGroup(split.root, "g2").tabs.map(tabKey), ["sheet:sheet2.jl"]);
+  assert.equal(split.activeGroup, "g2");
+  assert.equal(split.root.children[0].id, "g1");
+  assert.equal(split.root.children[1].id, "g2");
+
+  const left = moveTabSplit(editors, "g1", "sheet:sheet2.jl", "g1", "left");
+  assert.equal(left.root.children[0].id, "g2");
+  assert.equal(left.root.children[1].id, "g1");
+
+  const bottom = moveTabSplit(editors, "g1", "sheet:sheet2.jl", "g1", "bottom");
+  assert.equal(bottom.root.direction, "column");
+  assert.equal(bottom.root.children[1].id, "g2");
+});
+
+test("dragging the only tab of a group to another group edge moves it there", () => {
+  let editors = withSheets(["sheet1.jl"]);
+  editors = splitGroup(editors, "g1", "row");
+  const moved = moveTabSplit(editors, "g2", "sheet:sheet1.jl", "g1", "bottom");
+  assert.equal(groupCount(moved), 2);
+  assert.equal(moved.root.direction, "column");
+  assert.equal(findGroup(moved.root, "g1").tabs.length, 1);
+  assert.deepEqual(findGroup(moved.root, "g2").tabs.map(tabKey), ["sheet:sheet1.jl"]);
+});
+
+test("dragging the only tab of a single group around does not split it", () => {
+  const editors = withSheets(["sheet1.jl"]);
+  assert.equal(moveTabSplit(editors, "g1", "sheet:sheet1.jl", "g1", "right"), editors);
 });
 
 test("closeGroup collapses the parent split", () => {

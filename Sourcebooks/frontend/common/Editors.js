@@ -255,6 +255,61 @@ export function moveTab(editors, fromGroupId, key, toGroupId) {
   return closeTab(next, fromGroupId, key);
 }
 
+/**
+ * Move a tab to a new group split beside a target group. `side` is "left",
+ * "right", "top", or "bottom". The source group closes when it becomes empty.
+ */
+export function moveTabSplit(editors, fromGroupId, key, targetGroupId, side) {
+  const source = findGroup(editors.root, fromGroupId);
+  const target = findGroup(editors.root, targetGroupId);
+  if (!source || !target) return editors;
+  const index = source.tabs.findIndex((candidate) => tabKey(candidate) === key);
+  if (index === -1) return editors;
+  if (fromGroupId === targetGroupId && source.tabs.length <= 1) return editors;
+
+  const tab = source.tabs[index];
+  let next = editors;
+  if (fromGroupId === targetGroupId) {
+    const tabs = source.tabs.filter((_, tabIndex) => tabIndex !== index);
+    const active = source.active === key
+      ? tabs[Math.min(index, tabs.length - 1)]
+        ? tabKey(tabs[Math.min(index, tabs.length - 1)])
+        : null
+      : source.active;
+    next = {
+      ...editors,
+      root: replaceNode(editors.root, fromGroupId, { ...source, tabs, active }),
+    };
+  } else {
+    next = closeTab(editors, fromGroupId, key);
+  }
+
+  if (groupCount(next) >= MAX_GROUPS) return editors;
+  const targetAfter = findGroup(next.root, targetGroupId);
+  if (!targetAfter) return editors;
+
+  const id = nextGroupId(next);
+  const newGroup = {
+    type: "group",
+    id,
+    tabs: [{ ...tab }],
+    active: tabKey(tab),
+  };
+  const split = {
+    type: "split",
+    direction: side === "top" || side === "bottom" ? "column" : "row",
+    ratio: 0.5,
+    children: side === "left" || side === "top"
+      ? [newGroup, targetAfter]
+      : [targetAfter, newGroup],
+  };
+  return {
+    ...next,
+    activeGroup: id,
+    root: replaceNode(next.root, targetGroupId, split),
+  };
+}
+
 /** Close every tab for one sheet in every group. */
 export function closeSheetTabs(editors, name) {
   const key = tabKey(sheetTab(name));
