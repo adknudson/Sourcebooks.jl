@@ -240,6 +240,40 @@ export function removeMatrixColumn(rows, index) {
 }
 
 /**
+ * Move one matrix row to another drag position, keeping the same array on a
+ * no-op.
+ *
+ * @param {any[][]} rows
+ * @param {number} from
+ * @param {number} to
+ * @returns {any[][]}
+ */
+export function moveMatrixRow(rows, from, to) {
+  return moveListItem(rows, from, to);
+}
+
+/**
+ * Move one matrix column to another drag position in every row, keeping the
+ * same array on a no-op.
+ *
+ * @param {any[][]} rows
+ * @param {number} from
+ * @param {number} to
+ * @returns {any[][]}
+ */
+export function moveMatrixColumn(rows, from, to) {
+  if (!Array.isArray(rows) || rows.length === 0) return rows;
+  if (!Number.isInteger(from) || !Number.isInteger(to)) return rows;
+  const width = Array.isArray(rows[0]) ? rows[0].length : 0;
+  if (from < 0 || from >= width) return rows;
+  const target = Math.min(Math.max(to, 0), width - 1);
+  if (target === from) return rows;
+  return rows.map((row) => (Array.isArray(row)
+    ? moveListItem(row, from, target)
+    : row));
+}
+
+/**
  * Validate dictionary rows and flag duplicate keys on every affected row.
  *
  * @param {string} keyKind

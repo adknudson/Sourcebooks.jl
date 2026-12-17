@@ -4,6 +4,8 @@ import {
   addMatrixColumn,
   addMatrixRow,
   moveListItem,
+  moveMatrixColumn,
+  moveMatrixRow,
   parseDictRows,
   parseMatrixRows,
   parseScalar,
@@ -99,6 +101,25 @@ test("matrix row and column helpers keep the grid rectangular", () => {
   assert.deepEqual(removeMatrixColumn(rows, 1), [["1"], ["3"]]);
   assert.equal(removeMatrixColumn(rows, 9), rows);
   assert.equal(addMatrixColumn([], "x").length, 0);
+});
+
+test("moveMatrixRow and moveMatrixColumn reorder the grid", () => {
+  const rows = [["1", "2", "3"], ["4", "5", "6"]];
+  assert.deepEqual(moveMatrixRow(rows, 0, 1), [["4", "5", "6"], ["1", "2", "3"]]);
+  assert.equal(moveMatrixRow(rows, 1, 1), rows);
+  assert.equal(moveMatrixRow(rows, -1, 1), rows);
+
+  assert.deepEqual(moveMatrixColumn(rows, 0, 2), [
+    ["2", "3", "1"],
+    ["5", "6", "4"],
+  ]);
+  assert.deepEqual(moveMatrixColumn(rows, 2, 0), [
+    ["3", "1", "2"],
+    ["6", "4", "5"],
+  ]);
+  assert.equal(moveMatrixColumn(rows, 1, 1), rows);
+  assert.equal(moveMatrixColumn(rows, 9, 0), rows);
+  assert.equal(moveMatrixColumn([], 0, 1).length, 0);
 });
 
 test("moveListItem reorders items by drag position", () => {

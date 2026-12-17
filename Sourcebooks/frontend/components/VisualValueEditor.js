@@ -5,6 +5,8 @@ import {
   addMatrixColumn,
   addMatrixRow,
   moveListItem,
+  moveMatrixColumn,
+  moveMatrixRow,
   parseDictRows,
   parseMatrixRows,
   parseVectorRows,
@@ -103,6 +105,12 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
   );
   const [matrixRows, setMatrixRows] = useState(/** @type {any[][]} */ ([]));
   const [matrixColumns, setMatrixColumns] = useState(0);
+  const [matrixDrag, setMatrixDrag] = useState(
+    /** @type {{ kind: "row" | "column", index: number } | null} */ (null),
+  );
+  const [matrixDragOver, setMatrixDragOver] = useState(
+    /** @type {{ kind: "row" | "column", index: number } | null} */ (null),
+  );
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [dragIndex, setDragIndex] = useState(/** @type {number | null} */ (null));
@@ -118,6 +126,8 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
     setDictRows([]);
     setMatrixRows([]);
     setMatrixColumns(0);
+    setMatrixDrag(null);
+    setMatrixDragOver(null);
     setDragIndex(null);
     setDragOverIndex(null);
     request("visual_edit_data", { name: target.name })
@@ -254,6 +264,41 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
     setMatrixColumns((current) =>
       (index >= 0 && index < current ? current - 1 : current));
     setMatrixRows((current) => removeMatrixColumn(current, index));
+  };
+
+  const handleMatrixDragStart = (event, kind, index) => {
+    setMatrixDrag({ kind, index });
+    setMatrixDragOver({ kind, index });
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", `${kind}:${index}`);
+  };
+
+  const handleMatrixDragOver = (event, kind, index) => {
+    if (!matrixDrag || matrixDrag.kind !== kind) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    if (matrixDragOver?.kind !== kind || matrixDragOver.index !== index) {
+      setMatrixDragOver({ kind, index });
+    }
+  };
+
+  const handleMatrixDrop = (event, kind, index) => {
+    if (!matrixDrag || matrixDrag.kind !== kind) return;
+    event.preventDefault();
+    if (kind === "row") {
+      setMatrixRows((current) =>
+        moveMatrixRow(current, matrixDrag.index, index));
+    } else {
+      setMatrixRows((current) =>
+        moveMatrixColumn(current, matrixDrag.index, index));
+    }
+    setMatrixDrag(null);
+    setMatrixDragOver(null);
+  };
+
+  const handleMatrixDragEnd = () => {
+    setMatrixDrag(null);
+    setMatrixDragOver(null);
   };
 
   const handleSubmit = async (event) => {
@@ -404,49 +449,85 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
           <thead>
             <tr>
               <th scope="col" class="sb-value-matrix-corner">#</th>
-              ${Array.from({ length: matrixColumns }, (_, columnIndex) => html`
-                <th scope="col" class="sb-value-matrix-col-head"
-                  key=${`matrix-col-${columnIndex}`}>
-                  <span>${columnIndex + 1}</span>
-                  <button type="button" class="sb-grid-action-btn danger"
-                    title="Remove column"
-                    aria-label=${`Remove column ${columnIndex + 1}`}
-                    onClick=${() => handleRemoveMatrixColumn(columnIndex)}>×</button>
-                </th>
-              `)}
+              ${Array.from({ length: matrixColumns }, (_, columnIndex) => {
+                const dragging = matrixDrag?.kind === "column" &&
+                  matrixDrag.index === columnIndex;
+                const dragOver = matrixDragOver?.kind === "column" &&
+                  matrixDragOver.index === columnIndex &&
+                  matrixDrag?.index !== columnIndex;
+                return html`
+                  <th scope="col"
+                    class=${`sb-value-matrix-col-head${dragging ? " dragging" : ""}${dragOver ? " drag-over" : ""}`}
+                    key=${`matrix-col-${columnIndex}`}
+                    onDragOver=${(event) =>
+                      handleMatrixDragOver(event, "column", columnIndex)}
+                    onDrop=${(event) =>
+                      handleMatrixDrop(event, "column", columnIndex)}>
+                    <span class="sb-value-grid-drag sb-value-matrix-drag"
+                      draggable="true" title="Drag to reorder column"
+                      aria-hidden="true"
+                      onDragStart=${(event) =>
+                        handleMatrixDragStart(event, "column", columnIndex)}
+                      onDragEnd=${handleMatrixDragEnd}>⋮⋮</span>
+                    <span>${columnIndex + 1}</span>
+                    <button type="button" class="sb-grid-action-btn danger"
+                      title="Remove column"
+                      aria-label=${`Remove column ${columnIndex + 1}`}
+                      onClick=${() => handleRemoveMatrixColumn(columnIndex)}>×</button>
+                  </th>
+                `;
+              })}
             </tr>
           </thead>
           <tbody>
-            ${matrixRows.map((row, rowIndex) => html`
-              <tr key=${`matrix-row-${rowIndex}`}>
-                <th scope="row" class="sb-value-matrix-row-head">
-                  <span>${rowIndex + 1}</span>
-                  <button type="button" class="sb-grid-action-btn danger"
-                    title="Remove row"
-                    aria-label=${`Remove row ${rowIndex + 1}`}
-                    onClick=${() => handleRemoveMatrixRow(rowIndex)}>×</button>
-                </th>
-                ${row.map((cell, columnIndex) => html`
-                  <td class="sb-value-matrix-cell" role="gridcell"
-                    key=${`matrix-cell-${rowIndex}-${columnIndex}`}>
-                    <${ScalarField}
-                      bare=${true}
-                      kind=${data.element_kind}
-                      value=${cell}
-                      label=${`Row ${rowIndex + 1}, column ${columnIndex + 1}`}
-                      invalid=${Boolean(matrixCheck?.errors?.[rowIndex]?.[columnIndex])}
-                      onChange=${(value) =>
-                        updateMatrixCell(rowIndex, columnIndex, value)}
-                    />
-                    ${matrixCheck?.errors?.[rowIndex]?.[columnIndex]
-                      ? html`<p class="sb-value-grid-error" role="alert">
-                          ${matrixCheck.errors[rowIndex][columnIndex]}
-                        </p>`
-                      : null}
-                  </td>
-                `)}
-              </tr>
-            `)}
+            ${matrixRows.map((row, rowIndex) => {
+              const dragging = matrixDrag?.kind === "row" &&
+                matrixDrag.index === rowIndex;
+              const dragOver = matrixDragOver?.kind === "row" &&
+                matrixDragOver.index === rowIndex &&
+                matrixDrag?.index !== rowIndex;
+              return html`
+                <tr key=${`matrix-row-${rowIndex}`}
+                  class=${`sb-value-matrix-row${dragging ? " dragging" : ""}${dragOver ? " drag-over" : ""}`}
+                  onDragOver=${(event) =>
+                    handleMatrixDragOver(event, "row", rowIndex)}
+                  onDrop=${(event) =>
+                    handleMatrixDrop(event, "row", rowIndex)}>
+                  <th scope="row" class="sb-value-matrix-row-head">
+                    <span class="sb-value-grid-drag sb-value-matrix-drag"
+                      draggable="true" title="Drag to reorder row"
+                      aria-hidden="true"
+                      onDragStart=${(event) =>
+                        handleMatrixDragStart(event, "row", rowIndex)}
+                      onDragEnd=${handleMatrixDragEnd}>⋮⋮</span>
+                    <span>${rowIndex + 1}</span>
+                    <button type="button" class="sb-grid-action-btn danger"
+                      title="Remove row"
+                      aria-label=${`Remove row ${rowIndex + 1}`}
+                      onClick=${() => handleRemoveMatrixRow(rowIndex)}>×</button>
+                  </th>
+                  ${row.map((cell, columnIndex) => html`
+                    <td class="sb-value-matrix-cell" role="gridcell"
+                      key=${`matrix-cell-${rowIndex}-${columnIndex}`}>
+                      <${ScalarField}
+                        bare=${true}
+                        kind=${data.element_kind}
+                        value=${cell}
+                        label=${`Row ${rowIndex + 1}, column ${columnIndex + 1}`}
+                        invalid=${Boolean(matrixCheck?.errors?.[rowIndex]?.[columnIndex])}
+                        onChange=${(value) =>
+                          updateMatrixCell(rowIndex, columnIndex, value)}
+                      />
+                      ${matrixCheck?.errors?.[rowIndex]?.[columnIndex]
+                        ? html`<p class="sb-value-grid-error" role="alert">
+                            ${matrixCheck.errors[rowIndex][columnIndex]}
+                          </p>`
+                        : null}
+                    </td>
+                  `)}
+                </tr>
+              `;
+            })}
           </tbody>
         </table>
         ${matrixRows.length === 0
