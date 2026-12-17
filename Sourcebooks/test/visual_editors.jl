@@ -390,6 +390,45 @@ end
     @test mv_code(s, :fixed) == "const fixed = UInt16[5, 6]"
 end
 
+@testitem "floating point visual editors: nonfinite literals" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
+    s = mv_session([
+        "f16 = Float16[]",
+        "f32 = Float32[]",
+        "f64 = Float64[]",
+        "m16 = Float16[Inf16 NaN16; -Inf16 NaN16]",
+        "m32 = Float32[Inf32 NaN32; -Inf32 NaN32]",
+        "m64 = Float64[Inf64 NaN64; -Inf64 NaN64]",
+    ])
+    for name in (:f16, :f32, :f64, :m16, :m32, :m64)
+        check = mv_check(s, name)
+        @test check.editable
+        @test check.reason === nothing
+    end
+
+    for (name, input, expected) in (
+        (:f16, "Inf16", Float16[Inf16]),
+        (:f32, "-Inf32", Float32[-Inf32]),
+        (:f64, "NaN64", Float64[NaN]),
+    )
+        Sourcebooks.set_visual_value!(s, name, [input])
+        @test isequal(value(s, name), expected)
+        @test mv_check(s, name).editable
+    end
+
+    Sourcebooks.set_visual_value!(s, :f16, ["NaN32"])
+    @test isnan(only(value(s, :f16)))
+    @test typeof(value(s, :f16)) === Vector{Float16}
+
+    Sourcebooks.set_visual_value!(s, :f64, ["Inf16"])
+    @test value(s, :f64) == Float64[Inf]
+
+    Sourcebooks.set_visual_value!(s, :f32, ["NaN64"])
+    @test isnan(only(value(s, :f32)))
+    @test typeof(value(s, :f32)) === Vector{Float32}
+
+    @test_throws ArgumentError Sourcebooks.set_visual_value!(s, :f32, ["Inf128"])
+end
+
 @testitem "matrix visual editor: edits rerun dependents and keep metadata" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
     cell = Cell("matrix = Int[1 2; 3 4]";
         metadata=Dict("title" => "Matrix", "effect" => "volatile"))

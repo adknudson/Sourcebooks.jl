@@ -37,6 +37,12 @@ test("parseScalar accepts valid values for each kind", () => {
   assert.deepEqual(parseScalar("float", "1e100"), { ok: true, value: "1e100", error: null });
   assert.deepEqual(parseScalar("float", "Inf"), { ok: true, value: "Inf", error: null });
   assert.deepEqual(parseScalar("float", "NaN"), { ok: true, value: "NaN", error: null });
+  assert.deepEqual(parseScalar("float", "Inf16"), { ok: true, value: "Inf16", error: null });
+  assert.deepEqual(parseScalar("float", "Inf32"), { ok: true, value: "Inf32", error: null });
+  assert.deepEqual(parseScalar("float", "-Inf64"), { ok: true, value: "-Inf64", error: null });
+  assert.deepEqual(parseScalar("float", "NaN16"), { ok: true, value: "NaN16", error: null });
+  assert.deepEqual(parseScalar("float", "NaN32"), { ok: true, value: "NaN32", error: null });
+  assert.deepEqual(parseScalar("float", "NaN64"), { ok: true, value: "NaN64", error: null });
   assert.deepEqual(parseScalar("bool", true), { ok: true, value: true, error: null });
   assert.deepEqual(parseScalar("string", " a b "), { ok: true, value: " a b ", error: null });
   assert.deepEqual(parseScalar("symbol", " left "), { ok: true, value: "left", error: null });

@@ -97,7 +97,7 @@ export function parseScalar(kind, input) {
   }
   if (kind === "float") {
     const text = raw.trim();
-    const valid = /^[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|Inf|NaN)$/;
+    const valid = /^[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|Inf(?:16|32|64)?|NaN(?:16|32|64)?)$/;
     if (!valid.test(text)) {
       return { ok: false, value: null, error: "Enter a number." };
     }

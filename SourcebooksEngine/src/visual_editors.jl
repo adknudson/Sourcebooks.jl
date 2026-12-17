@@ -71,7 +71,7 @@ const VisualIntegerType = Union{
 }
 const VisualFloatType = Union{Float16, Float32, Float64}
 const VISUAL_NONFINITE_FLOAT_SYMBOLS = (
-    :Inf, :Inf16, :Inf32, :NaN, :NaN16, :NaN32,
+    :Inf, :Inf16, :Inf32, :Inf64, :NaN, :NaN16, :NaN32, :NaN64,
 )
 
 function visual_scalar_kind(::Type{T}) where {T}
@@ -425,9 +425,22 @@ function safe_convert(::Type{T}, value::AbstractString) where {T<:VisualIntegerT
     return parse(T, text)
 end
 
+function parse_visual_float_constant(text::AbstractString)
+    captures = match(r"^([+-]?)(Inf|NaN)(16|32|64)?$", text)
+    captures === nothing && return nothing
+    sign, word, suffix = captures.captures
+    suffix = something(suffix, "")
+    source_type = suffix == "16" ? Float16 :
+                  suffix == "32" ? Float32 : Float64
+    value = word == "Inf" ? (sign == "-" ? -Inf : Inf) : NaN
+    return convert(source_type, value)
+end
+
 function safe_convert(::Type{T}, value::AbstractString) where {T<:VisualFloatType}
     text = strip(value)
     isempty(text) && throw(ArgumentError("Expected a number."))
+    constant = parse_visual_float_constant(text)
+    constant === nothing || return convert(T, constant)
     return convert(T, parse(Float64, text))
 end
 
