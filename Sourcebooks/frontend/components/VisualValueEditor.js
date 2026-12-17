@@ -1,7 +1,8 @@
 import { h } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { setTransparentDragImage } from "../common/Drag.js";
+import { unicodeTabCompletion } from "../common/JuliaCompletion.js";
 import {
   addMatrixColumn,
   addMatrixRow,
@@ -35,11 +36,69 @@ function ScalarField({
   kind,
   value,
   onChange,
+  symbols = null,
   invalid = false,
   label = "",
   placeholder = "",
   bare = false,
 }) {
+  const inputRef = useRef(null);
+  const pendingSelectionRef = useRef(null);
+  const cycleRef = useRef(null);
+
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input || pendingSelectionRef.current === null) return;
+    const position = pendingSelectionRef.current;
+    pendingSelectionRef.current = null;
+    input.focus();
+    input.setSelectionRange(position, position);
+  });
+
+  const handleKeyDown = (event) => {
+    if (kind !== "string" && kind !== "char" && kind !== "symbol") return;
+    if (event.key !== "Tab" || event.shiftKey || event.ctrlKey ||
+        event.altKey || event.metaKey) {
+      return;
+    }
+    const input = event.currentTarget;
+    const text = input.value;
+    if (input.selectionStart !== input.selectionEnd) return;
+    const cursor = input.selectionStart ?? text.length;
+    const cycle = cycleRef.current;
+    if (cycle && cursor === cycle.cursorAfter &&
+        text.slice(cycle.from, cycle.cursorAfter) ===
+          cycle.options[cycle.index].apply &&
+        cycle.options.length > 1) {
+      event.preventDefault();
+      const nextIndex = (cycle.index + 1) % cycle.options.length;
+      const option = cycle.options[nextIndex];
+      const nextText = text.slice(0, cycle.from) + option.apply +
+        text.slice(cycle.cursorAfter);
+      const nextCursor = cycle.from + option.apply.length;
+      cycleRef.current = { ...cycle, index: nextIndex, cursorAfter: nextCursor };
+      pendingSelectionRef.current = nextCursor;
+      onChange(nextText);
+      return;
+    }
+    const completion = unicodeTabCompletion(text, cursor, symbols);
+    if (!completion) {
+      cycleRef.current = null;
+      return;
+    }
+    event.preventDefault();
+    const option = completion.options[0];
+    const nextText = text.slice(0, completion.from) + option.apply +
+      text.slice(completion.to);
+    const nextCursor = completion.from + option.apply.length;
+    cycleRef.current = completion.options.length > 1
+      ? { from: completion.from, cursorAfter: nextCursor,
+          options: completion.options, index: 0 }
+      : null;
+    pendingSelectionRef.current = nextCursor;
+    onChange(nextText);
+  };
+
   if (kind === "bool") {
     if (bare) {
       return html`
@@ -59,9 +118,14 @@ function ScalarField({
   const inputMode = kind === "integer"
     ? "numeric"
     : kind === "float" ? "decimal" : null;
+  const onInput = (event) => {
+    cycleRef.current = null;
+    onChange(event.currentTarget.value);
+  };
   if (bare) {
     return html`
       <input
+        ref=${inputRef}
         class="sb-value-grid-input"
         type="text"
         inputmode=${inputMode ?? undefined}
@@ -69,7 +133,8 @@ function ScalarField({
         placeholder=${placeholder}
         aria-label=${label || undefined}
         aria-invalid=${invalid ? "true" : undefined}
-        onInput=${(event) => onChange(event.currentTarget.value)}
+        onKeyDown=${handleKeyDown}
+        onInput=${onInput}
       />
     `;
   }
@@ -77,12 +142,14 @@ function ScalarField({
     <label class="sb-value-field">
       ${label ? html`<span class="sb-value-label">${label}</span>` : null}
       <input
+        ref=${inputRef}
         type="text"
         inputmode=${inputMode ?? undefined}
         value=${value ?? ""}
         placeholder=${placeholder}
         aria-invalid=${invalid ? "true" : undefined}
-        onInput=${(event) => onChange(event.currentTarget.value)}
+        onKeyDown=${handleKeyDown}
+        onInput=${onInput}
       />
     </label>
   `;
@@ -94,11 +161,18 @@ function ScalarField({
  * @param {{
  *   target: { name: string, kind: string, anchor: Element | null },
  *   request: (type: string, payload?: any) => Promise<any>,
+ *   requestSymbols?: () => Promise<any>,
  *   sendAction: (type: string, payload?: any, options?: any) => Promise<any>,
  *   onClose: () => void,
  * }} props
  */
-export function VisualValueEditor({ target, request, sendAction, onClose }) {
+export function VisualValueEditor({
+  target,
+  request,
+  requestSymbols = null,
+  sendAction,
+  onClose,
+}) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [data, setData] = useState(/** @type {any} */ (null));
@@ -114,8 +188,22 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
   const [matrixDragOver, setMatrixDragOver] = useState(
     /** @type {{ kind: "row" | "column", index: number } | null} */ (null),
   );
+  const [symbols, setSymbols] = useState(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+
+  useEffect(() => {
+    if (!requestSymbols) return;
+    let cancelled = false;
+    requestSymbols()
+      .then((loaded) => {
+        if (!cancelled) setSymbols(loaded || null);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [requestSymbols]);
   const [dragIndex, setDragIndex] = useState(/** @type {number | null} */ (null));
   const [dragOverIndex, setDragOverIndex] = useState(/** @type {number | null} */ (null));
 
@@ -377,6 +465,7 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
                 bare=${true}
                 kind=${data.element_kind}
                 value=${item.value}
+                symbols=${symbols}
                 label=${`Item ${index + 1}`}
                 invalid=${Boolean(vectorCheck?.errors?.[index])}
                 onChange=${(value) => updateItem(index, value)}
@@ -422,6 +511,7 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
                 <${ScalarField}
                   kind=${data.key_kind}
                   value=${row.key}
+                  symbols=${symbols}
                   label="Key"
                   invalid=${keyInvalid}
                   onChange=${(value) => updateDictRow(index, "key", value)}
@@ -429,6 +519,7 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
                 <${ScalarField}
                   kind=${data.value_kind}
                   value=${row.value}
+                  symbols=${symbols}
                   label="Value"
                   invalid=${valueInvalid}
                   onChange=${(value) => updateDictRow(index, "value", value)}
@@ -533,6 +624,7 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
                         bare=${true}
                         kind=${data.element_kind}
                         value=${cell}
+                        symbols=${symbols}
                         label=${`Row ${rowIndex + 1}, column ${columnIndex + 1}`}
                         invalid=${Boolean(matrixCheck?.errors?.[rowIndex]?.[columnIndex])}
                         onChange=${(value) =>
