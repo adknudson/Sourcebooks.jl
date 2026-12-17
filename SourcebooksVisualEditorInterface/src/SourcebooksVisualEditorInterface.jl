@@ -1,6 +1,6 @@
 module SourcebooksVisualEditorInterface
 
-export VisualEditorKind, ScalarEditor, VectorEditor, DictEditor, TableEditor, CustomEditor
+export VisualEditorKind, ScalarEditor, VectorEditor, DictEditor, MatrixEditor, TableEditor, CustomEditor
 export VisualEditor, visual_editor, has_visual_editor
 
 """
@@ -14,6 +14,7 @@ abstract type VisualEditorKind end
 struct ScalarEditor <: VisualEditorKind end
 struct VectorEditor <: VisualEditorKind end
 struct DictEditor <: VisualEditorKind end
+struct MatrixEditor <: VisualEditorKind end
 struct TableEditor <: VisualEditorKind end
 
 struct CustomEditor <: VisualEditorKind

@@ -114,6 +114,166 @@ export function parseVectorRows(elementKind, rows) {
 }
 
 /**
+ * Validate a rectangular list of matrix rows against one element kind.
+ *
+ * @param {string} elementKind
+ * @param {any[][]} rows
+ * @returns {{ ok: boolean, value: any[][], errors: Array<Array<string | null>>,
+ *   error: string | null }}
+ */
+export function parseMatrixRows(elementKind, rows) {
+  if (!Array.isArray(rows)) {
+    return {
+      ok: false,
+      value: [],
+      errors: [],
+      error: "Matrix rows must be a list.",
+    };
+  }
+  if (rows.length === 0) {
+    return { ok: true, value: [], errors: [], error: null };
+  }
+  if (rows.some((row) => !Array.isArray(row))) {
+    return {
+      ok: false,
+      value: [],
+      errors: [],
+      error: "Each matrix row must be a list.",
+    };
+  }
+  const width = rows[0].length;
+  if (rows.some((row) => row.length !== width)) {
+    return {
+      ok: false,
+      value: [],
+      errors: [],
+      error: "All matrix rows must have the same length.",
+    };
+  }
+
+  const errors = rows.map((row) => row.map(() => null));
+  const value = [];
+  let ok = true;
+  rows.forEach((row, rowIndex) => {
+    const parsedRow = [];
+    row.forEach((cell, columnIndex) => {
+      const parsed = parseScalar(elementKind, cell);
+      if (!parsed.ok) {
+        errors[rowIndex][columnIndex] = parsed.error;
+        ok = false;
+        return;
+      }
+      parsedRow.push(parsed.value);
+    });
+    value.push(parsedRow);
+  });
+  return { ok, value, errors, error: null };
+}
+
+/**
+ * Append an empty row to a matrix. The optional fill value and column count
+ * let the caller keep a matrix rectangular even when it has no rows.
+ *
+ * @param {any[][]} rows
+ * @param {number | any} columnsOrFill
+ * @param {any} fill
+ * @returns {any[][]}
+ */
+export function addMatrixRow(rows, columnsOrFill = undefined, fill = undefined) {
+  if (!Array.isArray(rows)) return rows;
+  let columns;
+  let value;
+  if (typeof columnsOrFill === "number") {
+    columns = columnsOrFill;
+    value = fill;
+  } else {
+    columns = rows.length > 0 && Array.isArray(rows[0]) ? rows[0].length : 1;
+    value = columnsOrFill;
+  }
+  if (value === undefined) value = "";
+  const width = Number.isInteger(columns) && columns > 0 ? columns : 0;
+  return [...rows, Array.from({ length: width }, () => value)];
+}
+
+/**
+ * Remove one matrix row by index, keeping the same array on a no-op.
+ *
+ * @param {any[][]} rows
+ * @param {number} index
+ * @returns {any[][]}
+ */
+export function removeMatrixRow(rows, index) {
+  if (!Array.isArray(rows) || !Number.isInteger(index)) return rows;
+  if (index < 0 || index >= rows.length) return rows;
+  return rows.filter((_, position) => position !== index);
+}
+
+/**
+ * Append one filled cell to every row of a matrix.
+ *
+ * @param {any[][]} rows
+ * @param {any} fill
+ * @returns {any[][]}
+ */
+export function addMatrixColumn(rows, fill = "") {
+  if (!Array.isArray(rows)) return rows;
+  if (rows.length === 0) return rows;
+  return rows.map((row) => (Array.isArray(row) ? [...row, fill] : row));
+}
+
+/**
+ * Remove one matrix column by index from every row, keeping identities on a
+ * no-op.
+ *
+ * @param {any[][]} rows
+ * @param {number} index
+ * @returns {any[][]}
+ */
+export function removeMatrixColumn(rows, index) {
+  if (!Array.isArray(rows) || !Number.isInteger(index)) return rows;
+  if (!rows.some((row) => Array.isArray(row) && index >= 0 && index < row.length)) {
+    return rows;
+  }
+  return rows.map((row) => (Array.isArray(row)
+    ? row.filter((_, position) => position !== index)
+    : row));
+}
+
+/**
+ * Move one matrix row to another drag position, keeping the same array on a
+ * no-op.
+ *
+ * @param {any[][]} rows
+ * @param {number} from
+ * @param {number} to
+ * @returns {any[][]}
+ */
+export function moveMatrixRow(rows, from, to) {
+  return moveListItem(rows, from, to);
+}
+
+/**
+ * Move one matrix column to another drag position in every row, keeping the
+ * same array on a no-op.
+ *
+ * @param {any[][]} rows
+ * @param {number} from
+ * @param {number} to
+ * @returns {any[][]}
+ */
+export function moveMatrixColumn(rows, from, to) {
+  if (!Array.isArray(rows) || rows.length === 0) return rows;
+  if (!Number.isInteger(from) || !Number.isInteger(to)) return rows;
+  const width = Array.isArray(rows[0]) ? rows[0].length : 0;
+  if (from < 0 || from >= width) return rows;
+  const target = Math.min(Math.max(to, 0), width - 1);
+  if (target === from) return rows;
+  return rows.map((row) => (Array.isArray(row)
+    ? moveListItem(row, from, target)
+    : row));
+}
+
+/**
  * Validate dictionary rows and flag duplicate keys on every affected row.
  *
  * @param {string} keyKind
