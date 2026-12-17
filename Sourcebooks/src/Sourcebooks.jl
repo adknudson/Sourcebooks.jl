@@ -92,4 +92,38 @@ export CatalogEntry, catalog, has_visual_editor
     isdir(example_root) && read_project_files(example_root)
 end
 
+function maybe_show_welcome_banner()
+    get(ENV, "JULIA_SOURCEBOOKS_SHOW_BANNER", "1") == "0" && return nothing
+    get(ENV, "CI", "🍄") == "true" && return nothing
+    isinteractive() || return nothing
+
+    shown_dir = joinpath(dirname(default_config_path()), "banner_shown")
+    marker = joinpath(shown_dir, string(SOURCEBOOKS_VERSION))
+    isfile(marker) && return nothing
+
+    @info """
+
+      Welcome to Sourcebooks $(SOURCEBOOKS_VERSION) 🦊
+      Start the workbook server using:
+
+    julia> Sourcebooks.run()
+
+      Have a look at the README:
+      https://github.com/adknudson/Sourcebooks.jl
+
+    """
+    try
+        mkpath(shown_dir)
+        write(marker, "")
+    catch
+        # A read-only config directory must not stop the package from loading.
+    end
+    return nothing
+end
+
+function __init__()
+    maybe_show_welcome_banner()
+    return nothing
+end
+
 end
