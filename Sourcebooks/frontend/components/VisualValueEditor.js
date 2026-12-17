@@ -145,10 +145,20 @@ function ScalarField({
   const affixSuffix = affixes.suffix
     ? html`<span class="sb-value-affix" aria-hidden="true">${affixes.suffix}</span>`
     : null;
+  const text = String(value ?? "");
+  const sizedInput = delimited
+    ? html`<span class="sb-value-input-wrap">
+        <span class="sb-value-mirror" aria-hidden="true">${text || " "}</span>
+        ${input}
+      </span>`
+    : input;
+  const focusInput = (event) => {
+    if (event.target !== inputRef.current) inputRef.current?.focus();
+  };
   if (bare) {
     return delimited
-      ? html`<span class="sb-value-delimited bare">
-          ${affixPrefix}${input}${affixSuffix}
+      ? html`<span class="sb-value-delimited bare" onClick=${focusInput}>
+          ${affixPrefix}${sizedInput}${affixSuffix}
         </span>`
       : input;
   }
@@ -156,8 +166,9 @@ function ScalarField({
     <label class="sb-value-field">
       ${label ? html`<span class="sb-value-label">${label}</span>` : null}
       ${delimited
-        ? html`<span class=${`sb-value-delimited${invalid ? " invalid" : ""}`}>
-            ${affixPrefix}${input}${affixSuffix}
+        ? html`<span class=${`sb-value-delimited${invalid ? " invalid" : ""}`}
+            onClick=${focusInput}>
+            ${affixPrefix}${sizedInput}${affixSuffix}
           </span>`
         : input}
     </label>
