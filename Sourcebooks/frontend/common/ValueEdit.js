@@ -7,8 +7,6 @@
  */
 export function scalarText(kind, value) {
   if (kind === "bool") return Boolean(value);
-  if (kind === "nothing") return "nothing";
-  if (kind === "missing") return "missing";
   if (value === null || value === undefined) return "";
   return String(value);
 }
@@ -33,20 +31,15 @@ export function parseScalar(kind, input) {
     if (!/^[+-]?\d+$/.test(text)) {
       return { ok: false, value: null, error: "Enter an integer." };
     }
-    const value = Number(text);
-    if (!Number.isSafeInteger(value)) {
-      return { ok: false, value: null, error: "Enter a safe integer." };
-    }
-    return { ok: true, value, error: null };
+    return { ok: true, value: text, error: null };
   }
   if (kind === "float") {
     const text = raw.trim();
-    if (text === "") return { ok: false, value: null, error: "Enter a number." };
-    const value = Number(text);
-    if (!Number.isFinite(value)) {
-      return { ok: false, value: null, error: "Enter a finite number." };
+    const valid = /^[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|Inf|NaN)$/;
+    if (!valid.test(text)) {
+      return { ok: false, value: null, error: "Enter a number." };
     }
-    return { ok: true, value, error: null };
+    return { ok: true, value: text, error: null };
   }
   if (kind === "string") return { ok: true, value: raw, error: null };
   if (kind === "symbol") {
@@ -60,14 +53,6 @@ export function parseScalar(kind, input) {
     const chars = Array.from(raw);
     if (chars.length !== 1) return { ok: false, value: null, error: "Enter one character." };
     return { ok: true, value: chars[0], error: null };
-  }
-  if (kind === "nothing") {
-    if (raw.trim() === "nothing") return { ok: true, value: null, error: null };
-    return { ok: false, value: null, error: 'Enter "nothing".' };
-  }
-  if (kind === "missing") {
-    if (raw.trim() === "missing") return { ok: true, value: null, error: null };
-    return { ok: false, value: null, error: 'Enter "missing".' };
   }
   return { ok: false, value: null, error: "Unsupported editor field." };
 }

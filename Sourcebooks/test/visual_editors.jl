@@ -31,20 +31,30 @@
     end
 end
 
-@testitem "matrix visual editor: eligible matrix cells" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
+@testitem "matrix visual editor: eligible explicit matrix cells" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
     s = mv_session([
-        "values = [1 2; 3 4]",
-        "const fixed = [1 2; 3 4]",
-        "single_row = [1 2]",
-        "single_column = [1; 2;;]",
-        "floats = [1.0 2.0; 3.0 4.0]",
-        "empty = Matrix{Int}(undef, 0, 0)",
-        "empty_typed = Int[;;]",
-        "empty_columns = Matrix{Float64}(undef, 0, 3)",
+        "values = Int[1 2; 3 4]",
+        "const fixed = Int[1 2]",
+        "single_row = Int[1 2]",
+        "single_column = Int[1; 2;;]",
+        "single_cell = Int[1;;]",
+        "floats = Float64[1.0 2.0; 3.0 4.0]",
+        "int8 = Int8[1 2; 3 4]",
+        "float32 = Float32[1 2; 3 4]",
+        "empty = Int[;;]",
+        "float32_empty = Float32[;;]",
+        "int128 = Int128[1 2; 3 4]",
+        "uint128 = UInt128[1 2; 3 4]",
+        "float16 = Float16[1 2; 3 4]",
+        "bools = Bool[true false; false true]",
+        "strings = String[\"a\" \"b\"; \"c\" \"d\"]",
+        "symbols = Symbol[:a :b; :c :d]",
+        "chars = Char['a' 'b'; 'c' 'd']",
     ])
 
-    for name in (:values, :fixed, :single_row, :single_column, :floats,
-        :empty, :empty_typed, :empty_columns)
+    for name in (:values, :fixed, :single_row, :single_column, :single_cell,
+        :floats, :int8, :float32, :empty, :float32_empty, :int128, :uint128,
+        :float16, :bools, :strings, :symbols, :chars)
         entry = mv_entry(s, name)
         check = mv_check(s, name)
         @test entry.visual_editor == MatrixEditor()
@@ -55,34 +65,48 @@ end
     @test !mv_check(s, :values).const_binding
 end
 
-@testitem "matrix visual editor: rejects non-literal and unsupported matrix cells" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
+@testitem "matrix visual editor: rejects untyped and unsupported matrix cells" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
     s = mv_session([
-        "values = [1 2; 3 4]",
+        "untyped = [1 2; 3 4]",
+        "untyped_empty = [;;]",
+        "constructor = Matrix{Int}(undef, 0, 0)",
+        "shaped_empty = Matrix{Float64}(undef, 0, 3)",
         "reshaped = reshape([1, 2, 3, 4], 2, 2)",
-        "commented = [1 2; 3 4] # note",
-        "complexes = [1+0im 2+0im; 3+0im 4+0im]",
+        "commented = Int[1 2; 3 4] # note",
+        "complexes = Complex{Int}[1+0im 2+0im; 3+0im 4+0im]",
         "any_matrix = Matrix{Any}(undef, 0, 0)",
-        "wrong_literal_type = Float64[1 2; 3 4]",
-        "blocked = missing_name + [1 2; 3 4]",
+        "bigints = BigInt[1 2; 3 4]",
+        "bigfloats = BigFloat[1.0 2.0]",
+        "rationals = Rational{Int}[1//2 3//4]",
+        "nothings = Union{Nothing,Int}[nothing 1]",
+        "missings = Union{Missing,Int}[missing 1]",
+        "blocked = missing_name + Int[1 2; 3 4]",
     ])
 
-    for name in (:reshaped, :commented, :complexes, :any_matrix,
-        :wrong_literal_type, :blocked)
+    for name in (:untyped, :untyped_empty, :constructor, :shaped_empty,
+        :reshaped, :commented, :complexes, :any_matrix, :bigints,
+        :bigfloats, :rationals, :nothings, :missings, :blocked)
         check = mv_check(s, name)
         @test !check.editable
         @test check.reason isa String
         @test !isempty(check.reason)
     end
-    @test occursin("literal", lowercase(mv_check(s, :reshaped).reason))
-    @test occursin("literal", lowercase(mv_check(s, :wrong_literal_type).reason))
+    for name in (:untyped, :constructor, :shaped_empty, :reshaped)
+        @test occursin("literal", lowercase(mv_check(s, name).reason))
+    end
+    @test occursin("any", lowercase(mv_check(s, :untyped_empty).reason))
+    @test !occursin("literal", lowercase(mv_check(s, :any_matrix).reason))
     @test occursin("comment", lowercase(mv_check(s, :commented).reason))
     @test occursin("complex", lowercase(mv_check(s, :complexes).reason))
     @test occursin("any", lowercase(mv_check(s, :any_matrix).reason))
+    @test occursin("bigint", lowercase(mv_check(s, :bigints).reason))
+    @test occursin("bigfloat", lowercase(mv_check(s, :bigfloats).reason))
+    @test occursin("rational", lowercase(mv_check(s, :rationals).reason))
 
     mktempdir() do root
         s2 = new_project(root; name="SummaryMatrixEdit")
         add_sheet!(s2, "report.jl"; kind=:summary)
-        add_cell!(s2, "report.jl", "report_matrix = [1 2; 3 4]"; layer=:summary)
+        add_cell!(s2, "report.jl", "report_matrix = Int[1 2; 3 4]"; layer=:summary)
         check = mv_check(s2, :report_matrix)
         @test !check.editable
         @test occursin("summary", lowercase(check.reason))
@@ -91,72 +115,86 @@ end
 
 @testitem "matrix visual editor: write-back preserves matrix types" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
     s = mv_session([
-        "values = [1 2; 3 4]",
-        "const fixed = [1 2]",
-        "single_column = [1; 2;;]",
-        "floats = [1.0 2.0; 3.0 4.0]",
-        "empty = Matrix{Int}(undef, 0, 0)",
-        "empty_columns = Matrix{Float64}(undef, 0, 3)",
+        "values = Int[1 2; 3 4]",
+        "const fixed = Int[1 2]",
+        "single_column = Int[1; 2;;]",
+        "single_cell = Int[1;;]",
+        "floats = Float64[1.0 2.0; 3.0 4.0]",
+        "int8 = Int8[1 2; 3 4]",
+        "empty = Int[;;]",
+        "float32_empty = Float32[;;]",
     ])
 
-    Sourcebooks.set_visual_value!(s, :values, [[5, 6], [7, 8]])
-    @test mv_code(s, :values) == "values = [5 6; 7 8]"
+    Sourcebooks.set_visual_value!(s, :values, [["5", "6"], ["7", "8"]])
+    @test mv_code(s, :values) == "values = Int[5 6; 7 8]"
     @test value(s, :values) == [5 6; 7 8]
     @test typeof(value(s, :values)) === Matrix{Int}
 
     Sourcebooks.set_visual_value!(s, :values, [9 10; 11 12])
-    @test mv_code(s, :values) == "values = [9 10; 11 12]"
+    @test mv_code(s, :values) == "values = Int[9 10; 11 12]"
     @test value(s, :values) == [9 10; 11 12]
 
-    Sourcebooks.set_visual_value!(s, :fixed, [[3, 4]])
-    @test mv_code(s, :fixed) == "const fixed = [3 4]"
+    Sourcebooks.set_visual_value!(s, :fixed, [["3", "4"]])
+    @test mv_code(s, :fixed) == "const fixed = Int[3 4]"
     @test value(s, :fixed) == [3 4]
     @test typeof(value(s, :fixed)) === Matrix{Int}
 
-    Sourcebooks.set_visual_value!(s, :single_column, [[7], [8]])
-    @test mv_code(s, :single_column) == "single_column = [7; 8;;]"
+    Sourcebooks.set_visual_value!(s, :single_column, [["7"], ["8"]])
+    @test mv_code(s, :single_column) == "single_column = Int[7; 8;;]"
     @test value(s, :single_column) == [7; 8;;]
     @test typeof(value(s, :single_column)) === Matrix{Int}
 
+    Sourcebooks.set_visual_value!(s, :single_cell, [["2"]])
+    @test mv_code(s, :single_cell) == "single_cell = Int[2;;]"
+    @test value(s, :single_cell) == [2;;]
+    @test mv_check(s, :single_cell).editable
+
     Sourcebooks.set_visual_value!(s, :floats, [[3, 4], [5, 6]])
-    @test mv_code(s, :floats) == "floats = [3.0 4.0; 5.0 6.0]"
+    @test mv_code(s, :floats) == "floats = Float64[3.0 4.0; 5.0 6.0]"
     @test value(s, :floats) == [3.0 4.0; 5.0 6.0]
     @test typeof(value(s, :floats)) === Matrix{Float64}
 
-    Sourcebooks.set_visual_value!(s, :empty_columns,
-        Dict("rows" => 0, "columns" => 5, "items" => Any[]))
-    @test mv_code(s, :empty_columns) == "empty_columns = Matrix{Float64}(undef, 0, 5)"
-    @test size(value(s, :empty_columns)) == (0, 5)
-    @test typeof(value(s, :empty_columns)) === Matrix{Float64}
+    Sourcebooks.set_visual_value!(s, :int8, [["5", "6"], ["7", "8"]])
+    @test mv_code(s, :int8) == "int8 = Int8[5 6; 7 8]"
+    @test value(s, :int8) == Int8[5 6; 7 8]
+    @test typeof(value(s, :int8)) === Matrix{Int8}
 
-    Sourcebooks.set_visual_value!(s, :values, [])
-    @test mv_code(s, :values) == "values = Matrix{Int}(undef, 0, 0)"
-    @test value(s, :values) == Matrix{Int}(undef, 0, 0)
-    @test typeof(value(s, :values)) === Matrix{Int}
+    Sourcebooks.set_visual_value!(s, :empty, Dict("rows" => 0, "columns" => 0, "items" => Any[]))
+    @test mv_code(s, :empty) == "empty = Int[;;]"
+    @test size(value(s, :empty)) == (0, 0)
+    @test typeof(value(s, :empty)) === Matrix{Int}
+
+    Sourcebooks.set_visual_value!(s, :float32_empty,
+        Dict("rows" => 0, "columns" => 0, "items" => Any[]))
+    @test mv_code(s, :float32_empty) == "float32_empty = Float32[;;]"
+    @test size(value(s, :float32_empty)) == (0, 0)
+    @test typeof(value(s, :float32_empty)) === Matrix{Float32}
 end
 
-@testitem "matrix visual editor: no-op edits keep the original source" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
+@testitem "matrix visual editor: no-op edits keep original source" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
     s = mv_session([
-        "values=[1 2;3 4]",
-        "const fixed=[1 2]",
+        "values=Int[1 2;3 4]",
+        "const fixed=Int[1 2]",
         "empty=Int[;;]",
     ])
-    Sourcebooks.set_visual_value!(s, :values, [[1, 2], [3, 4]])
-    Sourcebooks.set_visual_value!(s, :fixed, [[1, 2]])
+    Sourcebooks.set_visual_value!(s, :values, [["1", "2"], ["3", "4"]])
+    Sourcebooks.set_visual_value!(s, :fixed, [["1", "2"]])
     Sourcebooks.set_visual_value!(s, :empty, [])
-    @test mv_code(s, :values) == "values=[1 2;3 4]"
-    @test mv_code(s, :fixed) == "const fixed=[1 2]"
+    @test mv_code(s, :values) == "values=Int[1 2;3 4]"
+    @test mv_code(s, :fixed) == "const fixed=Int[1 2]"
     @test mv_code(s, :empty) == "empty=Int[;;]"
 end
 
-@testitem "matrix visual editor: rejects type changes and oversized matrices" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
+@testitem "matrix visual editor: rejects type changes, bounds, and oversized matrices" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
     s = mv_session([
-        "values = [1 2; 3 4]",
-        "floats = [1.0 2.0]",
-        "complexes = [1+0im 2+0im]",
+        "values = Int[1 2; 3 4]",
+        "floats = Float64[1.0 2.0]",
+        "small = Int8[1 2; 3 4]",
+        "unsigned = UInt8[1 2; 3 4]",
+        "complexes = Complex{Int}[1+0im 2+0im]",
     ])
 
-    for raw in ([[1, "two"]], [[1.5, 2.0]], Matrix{Float64}([1 2; 3 4]))
+    for raw in ([["1", "two"]], [[1.5, 2.0]], [[1, 2.5]])
         err = try
             Sourcebooks.set_visual_value!(s, :values, raw)
             nothing
@@ -164,8 +202,8 @@ end
             error
         end
         @test err isa ArgumentError
-        @test occursin("integer", lowercase(sprint(showerror, err)))
-        @test mv_code(s, :values) == "values = [1 2; 3 4]"
+        @test occursin("Int", sprint(showerror, err))
+        @test mv_code(s, :values) == "values = Int[1 2; 3 4]"
     end
 
     err = try
@@ -175,8 +213,29 @@ end
         error
     end
     @test err isa ArgumentError
-    @test occursin("number", lowercase(sprint(showerror, err)))
-    @test mv_code(s, :floats) == "floats = [1.0 2.0]"
+    @test occursin("Float64", sprint(showerror, err))
+    @test mv_code(s, :floats) == "floats = Float64[1.0 2.0]"
+
+    err = try
+        Sourcebooks.set_visual_value!(s, :small, [["1", "2"], ["3", "129"]])
+        nothing
+    catch error
+        error
+    end
+    @test err isa ArgumentError
+    @test occursin("range", lowercase(sprint(showerror, err)))
+    @test occursin("Int8", sprint(showerror, err))
+    @test mv_code(s, :small) == "small = Int8[1 2; 3 4]"
+
+    err = try
+        Sourcebooks.set_visual_value!(s, :unsigned, [["1", "2"], ["3", "-1"]])
+        nothing
+    catch error
+        error
+    end
+    @test err isa ArgumentError
+    @test occursin("negative", lowercase(sprint(showerror, err)))
+    @test mv_code(s, :unsigned) == "unsigned = UInt8[1 2; 3 4]"
 
     err = try
         Sourcebooks.set_visual_value!(s, :values, fill(1, 101, 100))
@@ -195,21 +254,134 @@ end
     end
     @test err isa ArgumentError
     @test occursin("complex", lowercase(sprint(showerror, err)))
-    @test mv_code(s, :complexes) == "complexes = [1+0im 2+0im]"
+    @test mv_code(s, :complexes) == "complexes = Complex{Int}[1+0im 2+0im]"
+
+    err = try
+        Sourcebooks.set_visual_value!(s, :values,
+            Dict("rows" => 0, "columns" => 5, "items" => Any[]))
+        nothing
+    catch error
+        error
+    end
+    @test err isa ArgumentError
+    @test occursin("empty", lowercase(sprint(showerror, err)))
+    @test mv_code(s, :values) == "values = Int[1 2; 3 4]"
 
     @test_throws ArgumentError Sourcebooks.set_visual_value!(s, :values, [[1, 2], [3]])
 end
 
+@testitem "vector visual editor: explicit typed declarations and write-back" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
+    s = mv_session([
+        "values = Int8[1, 2]",
+        "const fixed = UInt16[1, 2]",
+        "floats = Float32[]",
+        "empty = Float16[]",
+        "int128 = Int128[1, 2]",
+        "uint128 = UInt128[1, 2]",
+        "bools = Bool[true, false]",
+        "strings = String[\"a\", \"b\"]",
+        "symbols = Symbol[:a, :b]",
+        "chars = Char['a', 'b']",
+        "untyped = [1, 2]",
+        "empty_untyped = []",
+        "constructor = Vector{Int}(undef, 0)",
+        "bigfloat = BigFloat[1.0]",
+        "bigint = BigInt[1]",
+        "rational = Rational{Int}[1//2]",
+        "nothings = Nothing[]",
+        "missings = Missing[]",
+    ])
+
+    for name in (:values, :fixed, :floats, :empty, :int128, :uint128,
+        :bools, :strings, :symbols, :chars)
+        entry = mv_entry(s, name)
+        check = mv_check(s, name)
+        @test entry.visual_editor == VectorEditor()
+        @test check.editable
+        @test check.reason === nothing
+    end
+    for name in (:untyped, :empty_untyped, :constructor, :bigfloat,
+        :bigint, :rational, :nothings, :missings)
+        check = mv_check(s, name)
+        @test !check.editable
+        @test check.reason isa String
+        @test !isempty(check.reason)
+    end
+
+    Sourcebooks.set_visual_value!(s, :values, ["3", "4"])
+    @test mv_code(s, :values) == "values = Int8[3, 4]"
+    @test value(s, :values) == Int8[3, 4]
+    @test typeof(value(s, :values)) === Vector{Int8}
+
+    Sourcebooks.set_visual_value!(s, :fixed, ["5", "6"])
+    @test mv_code(s, :fixed) == "const fixed = UInt16[5, 6]"
+    @test value(s, :fixed) == UInt16[5, 6]
+
+    Sourcebooks.set_visual_value!(s, :floats, ["1e100"])
+    @test mv_code(s, :floats) == "floats = Float32[Inf]"
+    @test value(s, :floats) == Float32[Inf]
+    @test typeof(value(s, :floats)) === Vector{Float32}
+    @test mv_check(s, :floats).editable
+
+    Sourcebooks.set_visual_value!(s, :floats, ["NaN"])
+    @test mv_code(s, :floats) == "floats = Float32[NaN]"
+    @test isnan(only(value(s, :floats)))
+    @test mv_check(s, :floats).editable
+
+    Sourcebooks.set_visual_value!(s, :empty, [])
+    @test mv_code(s, :empty) == "empty = Float16[]"
+    @test isempty(value(s, :empty))
+    @test typeof(value(s, :empty)) === Vector{Float16}
+
+    Sourcebooks.set_visual_value!(s, :int128,
+        ["123456789012345678901234567890"])
+    @test mv_code(s, :int128) == "int128 = Int128[123456789012345678901234567890]"
+    @test value(s, :int128) == Int128[123456789012345678901234567890]
+
+    Sourcebooks.set_visual_value!(s, :int128, [string(typemin(Int128))])
+    @test value(s, :int128) == Int128[typemin(Int128)]
+    @test mv_check(s, :int128).editable
+
+    Sourcebooks.set_visual_value!(s, :uint128,
+        ["340282366920938463463374607431768211455"])
+    @test mv_code(s, :uint128) ==
+        "uint128 = UInt128[340282366920938463463374607431768211455]"
+    @test value(s, :uint128) ==
+        UInt128[340282366920938463463374607431768211455]
+    @test mv_check(s, :uint128).editable
+
+    err = try
+        Sourcebooks.set_visual_value!(s, :values, ["129"])
+        nothing
+    catch error
+        error
+    end
+    @test err isa ArgumentError
+    @test occursin("range", lowercase(sprint(showerror, err)))
+    @test mv_code(s, :values) == "values = Int8[3, 4]"
+
+    err = try
+        Sourcebooks.set_visual_value!(s, :fixed, ["-1"])
+        nothing
+    catch error
+        error
+    end
+    @test err isa ArgumentError
+    @test occursin("negative", lowercase(sprint(showerror, err)))
+    @test mv_code(s, :fixed) == "const fixed = UInt16[5, 6]"
+end
+
 @testitem "matrix visual editor: edits rerun dependents and keep metadata" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
-    cell = Cell("matrix = [1 2; 3 4]"; metadata=Dict("title" => "Matrix", "effect" => "volatile"))
+    cell = Cell("matrix = Int[1 2; 3 4]";
+        metadata=Dict("title" => "Matrix", "effect" => "volatile"))
     dependent = Cell("total = sum(matrix)")
     s = mv_session(Cell[cell, dependent])
 
-    Sourcebooks.set_visual_value!(s, :matrix, [[5, 6], [7, 8]])
+    Sourcebooks.set_visual_value!(s, :matrix, [["5", "6"], ["7", "8"]])
     @test value(s, :matrix) == [5 6; 7 8]
     @test value(s, :total) === 26
     saved = Sourcebooks.get_cell(s, cell.id)
-    @test saved.code == "matrix = [5 6; 7 8]"
+    @test saved.code == "matrix = Int[5 6; 7 8]"
     @test saved.metadata == Dict("title" => "Matrix", "effect" => "volatile")
     entry = mv_entry(s, :matrix)
     @test entry.value_type === Matrix{Int}
@@ -218,9 +390,10 @@ end
 
 @testitem "matrix visual editor: catalog payload and session actions" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
     s = mv_session([
-        "matrix = [1 2; 3 4]",
-        "const fixed = [1 2]",
-        "empty = Matrix{Int}(undef, 0, 0)",
+        "matrix = Int[1 2; 3 4]",
+        "const fixed = Int[1 2]",
+        "empty = Int[;;]",
+        "vector = Int8[1, 2]",
         "scalar = 5",
         "scaled = matrix .* 2",
     ])
@@ -240,30 +413,47 @@ end
     @test data["editor_kind"] == "matrix"
     @test data["element_kind"] == "integer"
     @test data["element_type"] == string(Int)
+    @test data["element_min"] == string(typemin(Int))
+    @test data["element_max"] == string(typemax(Int))
     @test data["rows"] == 2
     @test data["columns"] == 2
-    @test data["items"] == Any[Any[1, 2], Any[3, 4]]
+    @test data["items"] == Any[Any["1", "2"], Any["3", "4"]]
     @test data["const"] === false
 
-    const_data = Sourcebooks.session_read(s, "visual_edit_data", Dict("name" => "fixed"))
+    vector_data = Sourcebooks.session_read(s, "visual_edit_data",
+        Dict("name" => "vector"))
+    @test vector_data["editor_kind"] == "vector"
+    @test vector_data["element_kind"] == "integer"
+    @test vector_data["element_type"] == "Int8"
+    @test vector_data["element_min"] == "-128"
+    @test vector_data["element_max"] == "127"
+    @test vector_data["items"] == Any["1", "2"]
+
+    const_data = Sourcebooks.session_read(s, "visual_edit_data",
+        Dict("name" => "fixed"))
     @test const_data["editor_kind"] == "matrix"
     @test const_data["const"] === true
     @test const_data["rows"] == 1
     @test const_data["columns"] == 2
 
-    empty_data = Sourcebooks.session_read(s, "visual_edit_data", Dict("name" => "empty"))
+    empty_data = Sourcebooks.session_read(s, "visual_edit_data",
+        Dict("name" => "empty"))
     @test empty_data["rows"] == 0
     @test empty_data["columns"] == 0
-    isempty(empty_data["items"])
+    @test isempty(empty_data["items"])
 
     result = Sourcebooks.session_action!(s, "update_visual_value",
-        Dict("name" => "matrix", "value" => [[5, 6], [7, 8]]))
+        Dict("name" => "matrix", "value" => [["5", "6"], ["7", "8"]]))
     @test result["cell_id"] == string(mv_entry(s, :matrix).cell)
     @test value(s, :matrix) == [5 6; 7 8]
-    @test mv_code(s, :matrix) == "matrix = [5 6; 7 8]"
+    @test mv_code(s, :matrix) == "matrix = Int[5 6; 7 8]"
     @test mv_entry(s, :matrix).value_type === Matrix{Int}
 
+    Sourcebooks.session_action!(s, "update_visual_value",
+        Dict("name" => "vector", "value" => ["3", "4"]))
+    @test mv_code(s, :vector) == "vector = Int8[3, 4]"
+
     @test_throws ArgumentError Sourcebooks.session_action!(s, "update_visual_value",
-        Dict("name" => "matrix", "value" => [[5, "bad"]]))
-    @test mv_code(s, :matrix) == "matrix = [5 6; 7 8]"
+        Dict("name" => "matrix", "value" => [["5", "bad"]]))
+    @test mv_code(s, :matrix) == "matrix = Int[5 6; 7 8]"
 end

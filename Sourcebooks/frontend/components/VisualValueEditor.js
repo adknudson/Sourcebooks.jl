@@ -31,10 +31,6 @@ function dragOverClass(from, over, index) {
   return from < index ? " drop-after" : " drop-before";
 }
 
-function blockNumberArrowKeys(event) {
-  if (event.key === "ArrowUp" || event.key === "ArrowDown") event.preventDefault();
-}
-
 function ScalarField({
   kind,
   value,
@@ -60,19 +56,19 @@ function ScalarField({
       </label>
     `;
   }
-  const inputType = kind === "integer" || kind === "float" ? "number" : "text";
-  const step = kind === "integer" ? "1" : kind === "float" ? "any" : null;
+  const inputMode = kind === "integer"
+    ? "numeric"
+    : kind === "float" ? "decimal" : null;
   if (bare) {
     return html`
       <input
         class="sb-value-grid-input"
-        type=${inputType}
-        step=${step ?? undefined}
+        type="text"
+        inputmode=${inputMode ?? undefined}
         value=${value ?? ""}
         placeholder=${placeholder}
         aria-label=${label || undefined}
         aria-invalid=${invalid ? "true" : undefined}
-        onKeyDown=${inputType === "number" ? blockNumberArrowKeys : undefined}
         onInput=${(event) => onChange(event.currentTarget.value)}
       />
     `;
@@ -81,12 +77,11 @@ function ScalarField({
     <label class="sb-value-field">
       ${label ? html`<span class="sb-value-label">${label}</span>` : null}
       <input
-        type=${inputType}
-        step=${step ?? undefined}
+        type="text"
+        inputmode=${inputMode ?? undefined}
         value=${value ?? ""}
         placeholder=${placeholder}
         aria-invalid=${invalid ? "true" : undefined}
-        onKeyDown=${inputType === "number" ? blockNumberArrowKeys : undefined}
         onInput=${(event) => onChange(event.currentTarget.value)}
       />
     </label>
