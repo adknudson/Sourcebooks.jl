@@ -27,6 +27,8 @@ deprecation paths, compatibility shims, or migrations unless the task asks.
 
 - Read `PLUTO_MODEL.md` before changing the server, frontend, WebSocket
   protocol, or saved file format.
+- Always implement features or fixes in a new branch, and open a pull request
+  when the work is finished.
 - Work on one issue or feature at a time. Keep changes focused and do not
   bundle unrelated edits.
 - Add a dependency only when the current change needs it. Do not commit
