@@ -1,3 +1,5 @@
+const parsedTokenThemeCache = new WeakMap();
+
 // VS Code themes only list the keys they change, because VS Code fills the
 // rest from its own defaults. These presets cover what Sourcebooks needs when
 // an imported theme omits a key.
@@ -105,46 +107,305 @@ function contrastInk(color) {
   return relativeLuminance(color) > 0.18 ? "#111111" : "#ffffff";
 }
 
+/** Font style flags match the bit mask that VS Code uses for token rules. */
+const FONT_ITALIC = 1;
+const FONT_BOLD = 2;
+const FONT_UNDERLINE = 4;
+const FONT_STRIKETHROUGH = 8;
+const FONT_STYLE_FLAGS = {
+  italic: FONT_ITALIC,
+  bold: FONT_BOLD,
+  underline: FONT_UNDERLINE,
+  strikethrough: FONT_STRIKETHROUGH,
+};
+
 /**
- * Find the token color for the given scope names. VS Code applies the rule
- * whose scope is the longest matching prefix, and a later rule wins a tie.
+ * Parse a VS Code `fontStyle` string into a bit mask. Returns `null` when the
+ * rule does not set a font style, and `0` when it explicitly clears one.
  *
- * @param {any} theme
- * @param {string[]} scopes
- * @returns {{ red: number, green: number, blue: number, alpha: number } | null}
+ * @param {unknown} value
+ * @returns {number | null}
  */
-export function findTokenColor(theme, scopes) {
-  const entries = Array.isArray(theme?.tokenColors) ? theme.tokenColors : [];
-  let best = null;
-  let bestScore = -1;
+export function parseFontStyle(value) {
+  if (typeof value !== "string") return null;
+  let bits = 0;
+  for (const part of value.trim().split(/\s+/)) {
+    if (!part) continue;
+    bits |= FONT_STYLE_FLAGS[part] ?? 0;
+  }
+  return bits;
+}
+
+/**
+ * Convert a resolved font style bit mask to CSS declarations. A missing style
+ * resolves to the normal, non-decorated form.
+ *
+ * @param {number | null | undefined} fontStyle
+ * @returns {{ fontStyle: string, fontWeight: string, textDecoration: string }}
+ */
+export function fontStyleCss(fontStyle) {
+  const bits = fontStyle ?? 0;
+  const decorations = [];
+  if (bits & FONT_UNDERLINE) decorations.push("underline");
+  if (bits & FONT_STRIKETHROUGH) decorations.push("line-through");
+  return {
+    fontStyle: bits & FONT_ITALIC ? "italic" : "normal",
+    fontWeight: bits & FONT_BOLD ? "700" : "400",
+    textDecoration: decorations.length ? decorations.join(" ") : "none",
+  };
+}
+
+function splitScopeAlternatives(value) {
+  const result = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < value.length; index++) {
+    const char = value[index];
+    if (char === "(") depth++;
+    else if (char === ")" && depth > 0) depth--;
+    else if (char === "," && depth === 0) {
+      result.push(value.slice(start, index));
+      start = index + 1;
+    }
+  }
+  result.push(value.slice(start));
+  return result.map((part) => part.trim()).filter(Boolean);
+}
+
+function parseSelectorAlternative(text, index, foreground, fontStyle) {
+  const normalized = text.trim().replace(/\s*>\s*/g, " > ");
+  if (!normalized) return null;
+  const tokens = normalized.split(/\s+/).filter(Boolean);
+  if (!tokens.length) return null;
+
+  const parts = [];
+  let current = [];
+  for (const token of tokens) {
+    if (token === "-") {
+      parts.push(current);
+      current = [];
+    } else {
+      current.push(token);
+    }
+  }
+  parts.push(current);
+
+  const positive = parts[0] ?? [];
+  if (!positive.length || positive[positive.length - 1] === ">") return null;
+  const exclusions = parts
+    .slice(1)
+    .filter((part) => part.length && part[part.length - 1] !== ">");
+
+  const target = positive[positive.length - 1];
+  const parentPatterns = positive.slice(0, -1).reverse();
+
+  return {
+    index,
+    foreground,
+    fontStyle,
+    positive,
+    exclusions,
+    targetDepth: target.split(".").length,
+    parentPatterns,
+  };
+}
+
+function parseTokenTheme(theme) {
+  if (!theme || typeof theme !== "object") return { defaults: [], rules: [] };
+  const cached = parsedTokenThemeCache.get(theme);
+  if (cached) return cached;
+
+  const defaults = [];
+  const rules = [];
+  const entries = Array.isArray(theme.tokenColors)
+    ? theme.tokenColors
+    : Array.isArray(theme.settings)
+      ? theme.settings
+      : [];
   entries.forEach((entry, index) => {
     if (!entry || typeof entry !== "object") return;
-    const color = parseColor(entry?.settings?.foreground);
-    if (!color) return;
-    const declared = Array.isArray(entry.scope)
-      ? entry.scope
-      : typeof entry.scope === "string"
-        ? [entry.scope]
-        : [];
-    for (const scope of scopes) {
-      for (const candidate of declared) {
-        if (typeof candidate !== "string") continue;
-        const match =
-          scope === candidate
-            ? candidate.length + 1000
-            : scope.startsWith(candidate + ".")
-              ? candidate.length
-              : -1;
-        if (match < 0) continue;
-        const score = match * 10000 + index;
-        if (score > bestScore) {
-          bestScore = score;
-          best = color;
-        }
+    const settings = entry.settings && typeof entry.settings === "object" ? entry.settings : {};
+    const foreground = parseColor(settings.foreground);
+    const fontStyle = parseFontStyle(settings.fontStyle);
+    if (foreground === null && fontStyle === null) return;
+
+    const selectors = [];
+    if (typeof entry.scope === "string") {
+      selectors.push(...splitScopeAlternatives(entry.scope));
+    } else if (Array.isArray(entry.scope)) {
+      for (const scope of entry.scope) {
+        if (typeof scope === "string") selectors.push(...splitScopeAlternatives(scope));
       }
     }
+
+    if (!selectors.length) {
+      if (Array.isArray(entry.scope) && entry.scope.length === 0) return;
+      defaults.push({ index, foreground, fontStyle });
+      return;
+    }
+    for (const selector of selectors) {
+      const parsed = parseSelectorAlternative(selector, index, foreground, fontStyle);
+      if (parsed) rules.push(parsed);
+    }
   });
-  return best;
+
+  rules.sort(compareSpecificity);
+  const parsed = { defaults, rules };
+  parsedTokenThemeCache.set(theme, parsed);
+  return parsed;
+}
+
+function matchesScope(scopeName, scopePattern) {
+  return (
+    scopePattern === scopeName ||
+    (scopeName.startsWith(scopePattern) && scopeName[scopePattern.length] === ".")
+  );
+}
+
+function matchesParentPatterns(stack, leafIndex, parentPatterns) {
+  let position = leafIndex - 1;
+  for (let index = 0; index < parentPatterns.length; index++) {
+    let pattern = parentPatterns[index];
+    let mustMatch = false;
+    if (pattern === ">") {
+      if (index === parentPatterns.length - 1) return false;
+      pattern = parentPatterns[++index];
+      mustMatch = true;
+    }
+    while (position >= 0) {
+      if (matchesScope(stack[position], pattern)) break;
+      if (mustMatch) return false;
+      position--;
+    }
+    if (position < 0) return false;
+    position--;
+  }
+  return true;
+}
+
+function ruleMatchesAt(rule, stack, frameIndex) {
+  const target = rule.positive[rule.positive.length - 1];
+  if (!matchesScope(stack[frameIndex], target)) return false;
+  if (!matchesParentPatterns(stack, frameIndex, rule.parentPatterns)) return false;
+  for (const exclusion of rule.exclusions) {
+    const excludedTarget = exclusion[exclusion.length - 1];
+    if (!excludedTarget || excludedTarget === ">") continue;
+    const excludedParents = exclusion.slice(0, -1).reverse();
+    for (let index = stack.length - 1; index >= 0; index--) {
+      if (
+        matchesScope(stack[index], excludedTarget) &&
+        matchesParentPatterns(stack, index, excludedParents)
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function compareSpecificity(a, b) {
+  if (a.targetDepth !== b.targetDepth) return a.targetDepth - b.targetDepth;
+  let aIndex = 0;
+  let bIndex = 0;
+  while (true) {
+    // Child combinators add no specificity of their own.
+    while (a.parentPatterns[aIndex] === ">") aIndex++;
+    while (b.parentPatterns[bIndex] === ">") bIndex++;
+    if (aIndex >= a.parentPatterns.length || bIndex >= b.parentPatterns.length) break;
+    const diff = a.parentPatterns[aIndex].length - b.parentPatterns[bIndex].length;
+    if (diff !== 0) return diff;
+    aIndex++;
+    bIndex++;
+  }
+  if (a.parentPatterns.length !== b.parentPatterns.length) {
+    return a.parentPatterns.length - b.parentPatterns.length;
+  }
+  return a.index - b.index;
+}
+
+function normalizeScopeStack(scopes) {
+  if (typeof scopes === "string") {
+    const trimmed = scopes.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  if (Array.isArray(scopes)) {
+    return scopes
+      .filter((scope) => typeof scope === "string" && scope.trim())
+      .map((scope) => scope.trim());
+  }
+  return [];
+}
+
+function resolveRawTokenStyle(theme, stack) {
+  const { defaults, rules } = parseTokenTheme(theme);
+  let foreground = null;
+  let fontStyle = null;
+  for (const rule of defaults) {
+    if (rule.foreground) foreground = rule.foreground;
+    if (rule.fontStyle !== null) fontStyle = rule.fontStyle;
+  }
+  for (let frameIndex = 0; frameIndex < stack.length; frameIndex++) {
+    for (const rule of rules) {
+      if (!ruleMatchesAt(rule, stack, frameIndex)) continue;
+      if (rule.foreground) foreground = rule.foreground;
+      if (rule.fontStyle !== null) fontStyle = rule.fontStyle;
+    }
+  }
+  return { foreground, fontStyle };
+}
+
+/**
+ * Resolve the style of a token scope stack (outermost scope first). Theme
+ * selectors support comma alternatives, descendant paths, child combinators,
+ * `-` exclusions, and VS Code specificity ordering. The result is merged in
+ * scope-frame order, so a deeper scope overrides an earlier property only
+ * when it sets that property.
+ *
+ * @param {any} theme
+ * @param {string | string[]} scopes
+ * @param {any} [fallbackTheme]
+ * @returns {{
+ *   foreground: { red: number, green: number, blue: number, alpha: number } | null,
+ *   fontStyle: number | null,
+ * }}
+ */
+export function resolveTokenStyle(theme, scopes, fallbackTheme = null) {
+  const stack = normalizeScopeStack(scopes);
+  const primary = stack.length
+    ? resolveRawTokenStyle(theme, stack)
+    : { foreground: null, fontStyle: null };
+  if (!fallbackTheme || (primary.foreground !== null && primary.fontStyle !== null)) {
+    return primary;
+  }
+  const fallback = stack.length
+    ? resolveRawTokenStyle(fallbackTheme, stack)
+    : { foreground: null, fontStyle: null };
+  return {
+    foreground: primary.foreground ?? fallback.foreground,
+    fontStyle: primary.fontStyle !== null ? primary.fontStyle : fallback.fontStyle,
+  };
+}
+
+/**
+ * Find the token color for a TextMate scope stack (outermost scope first).
+ *
+ * @param {any} theme
+ * @param {string | string[]} scopes
+ * @param {any} [fallbackTheme]
+ * @returns {{ red: number, green: number, blue: number, alpha: number } | null}
+ */
+export function findTokenColor(theme, scopes, fallbackTheme = null) {
+  return resolveTokenStyle(theme, scopes, fallbackTheme).foreground;
+}
+
+/**
+ * Convert a parsed color back to a CSS color string.
+ *
+ * @param {{ red: number, green: number, blue: number, alpha: number }} color
+ * @returns {string}
+ */
+export function colorToCss(color) {
+  return toCss(color);
 }
 
 /**
@@ -246,8 +507,8 @@ export function themeVariables(theme, fallbackTheme = null) {
   );
 
   const token = (scopes, fallback) => {
-    const found = findTokenColor(theme, scopes) ?? findTokenColor(fallbackTheme, scopes);
-    return toCss(opaque(found ?? fallback, background));
+    const found = resolveTokenStyle(theme, scopes, fallbackTheme).foreground ?? fallback;
+    return toCss(opaque(found, background));
   };
 
   const selection =
@@ -294,29 +555,23 @@ export function themeVariables(theme, fallbackTheme = null) {
     "--sb-disabled-bg": dark ? "rgb(139 139 139 / 18%)" : "rgb(139 139 139 / 12%)",
 
     "--cm-color-editor-text": toCss(foreground),
-    "--cm-color-comment": token(["comment"], muted),
-    "--cm-color-keyword": token(["keyword", "storage.type", "storage"], accent),
-    "--cm-color-definition": token(
-      ["keyword.operator.assignment", "keyword.operator"],
-      foreground,
-    ),
-    "--cm-color-control-operator": token(["keyword.control", "keyword.operator"], accent),
-    "--cm-color-symbol": token(["constant.other.symbol", "constant.language", "constant"], accent),
-    "--cm-color-command": token(["entity.name.function", "support.function"], accent),
-    "--cm-color-macro": token(
-      ["entity.name.function.macro", "meta.preprocessor", "entity.name.function.preprocessor"],
-      accent,
-    ),
-    "--cm-color-string": token(["string"], notice),
-    "--cm-color-variable": token(["variable", "entity.name.function"], foreground),
-    "--cm-color-typedef-shadow": token(["entity.name.type", "support.type"], line),
-    "--cm-color-literal": token(["constant.numeric", "constant.language"], accent),
+    "--cm-color-comment": token(["source.julia", "comment.line.number-sign.julia"], muted),
+    "--cm-color-keyword": token(["source.julia", "keyword.other.julia"], accent),
+    "--cm-color-definition": token(["source.julia", "keyword.operator.assignment.julia"], foreground),
+    "--cm-color-control-operator": token(["source.julia", "keyword.control.julia"], accent),
+    "--cm-color-symbol": token(["source.julia", "constant.other.symbol.julia"], accent),
+    "--cm-color-command": token(["source.julia", "entity.name.function.julia"], accent),
+    "--cm-color-macro": token(["source.julia", "support.function.macro.julia"], accent),
+    "--cm-color-string": token(["source.julia", "string.quoted.double.julia"], notice),
+    "--cm-color-variable": token(["source.julia", "variable.other.julia"], foreground),
+    "--cm-color-typedef-shadow": token(["source.julia", "entity.name.type.julia"], line),
+    "--cm-color-literal": token(["source.julia", "constant.numeric.julia"], accent),
     "--cm-filter-type": dark ? "brightness(80%) saturate(80%)" : "brightness(150%) saturate(50%)",
     "--cm-color-bracket": toCss(
       opaque(
         firstColor(colors, ["editorBracketMatch.foreground"]) ??
-          findTokenColor(theme, ["punctuation.definition", "punctuation"]) ??
-          findTokenColor(fallbackTheme, ["punctuation.definition", "punctuation"]) ??
+          resolveTokenStyle(theme, ["source.julia", "meta.bracket.julia"], fallbackTheme)
+            .foreground ??
           foreground,
         background,
       ),
