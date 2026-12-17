@@ -69,8 +69,8 @@ export worker_set_project, worker_boot_project, WorkerSession
 
 @compile_workload begin
     # Keep this workload free of side effects. It precompiles the parser, the
-    # topology analysis, and the first project open in a worker. Starting a
-    # server would bind a port.
+    # topology analysis, the first project open, and the first cell and sheet
+    # reorder actions in a worker. Starting a server would bind a port.
     cells = [
         Cell("x = 1"; sheet="sheet1.jl"),
         Cell("y = x + 1"; sheet="sheet1.jl"),
@@ -85,8 +85,22 @@ export worker_set_project, worker_boot_project, WorkerSession
             include_dependency(joinpath(dir, file))
         end
         session = open_project(read_project_files(example_root))
-        session_state_payload(UUID("00000000-0000-4000-8000-000000000000"), session;
-            cache=PayloadCache())
+        cache = PayloadCache()
+        payload_id = UUID("00000000-0000-4000-8000-000000000000")
+        session_state_payload(payload_id, session; cache=cache)
+        session_action!(session, "move_cell", Dict{String,Any}(
+            "cell_id" => "20000000-0000-4000-8000-000000000004",
+            "index" => 1,
+        ))
+        session_action!(session, "move_sheet", Dict{String,Any}(
+            "name" => "summary.jl",
+            "index" => 1,
+        ))
+        session_state_payload(payload_id, session; cache=cache)
+        # A temporary target warms project saving without leaving files behind.
+        mktempdir() do target
+            save_project(session, target)
+        end
     end
 end
 
