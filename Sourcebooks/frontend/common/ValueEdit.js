@@ -11,81 +11,6 @@ export function scalarText(kind, value) {
   return String(value);
 }
 
-function parseCharInput(raw) {
-  const chars = Array.from(raw);
-  if (chars.length === 1) return { ok: true, value: chars[0], error: null };
-  if (chars.length === 0) return { ok: false, value: null, error: "Enter one character." };
-
-  const simple = {
-    n: "\n",
-    t: "\t",
-    r: "\r",
-    b: "\b",
-    f: "\f",
-    v: "\v",
-    a: "\x07",
-    e: "\x1b",
-    0: "\0",
-    "\\": "\\",
-    "'": "'",
-    '"': '"',
-  };
-  let decoded = "";
-  for (let index = 0; index < raw.length;) {
-    if (raw[index] !== "\\") {
-      const char = String.fromCodePoint(raw.codePointAt(index));
-      decoded += char;
-      index += char.length;
-      continue;
-    }
-    index += 1;
-    if (index >= raw.length) {
-      return { ok: false, value: null, error: "Enter one character." };
-    }
-    const escape = raw[index];
-    if (Object.prototype.hasOwnProperty.call(simple, escape)) {
-      decoded += simple[escape];
-      index += 1;
-      continue;
-    }
-    let digits = 0;
-    if (escape === "x") digits = 2;
-    else if (escape === "u") digits = 4;
-    else if (escape === "U") digits = 8;
-    if (digits === 0) {
-      return { ok: false, value: null, error: "Enter one character." };
-    }
-    const hex = raw.slice(index + 1, index + 1 + digits);
-    if (hex.length !== digits || !/^[0-9a-fA-F]+$/.test(hex)) {
-      return { ok: false, value: null, error: "Enter one character." };
-    }
-    const codePoint = Number.parseInt(hex, 16);
-    if (codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) {
-      return { ok: false, value: null, error: "Enter one character." };
-    }
-    decoded += String.fromCodePoint(codePoint);
-    index += 1 + digits;
-  }
-  const result = Array.from(decoded);
-  if (result.length !== 1) {
-    return { ok: false, value: null, error: "Enter one character." };
-  }
-  return { ok: true, value: result[0], error: null };
-}
-
-/**
- * Return the decorative prefix and suffix shown around one edit field.
- *
- * @param {string} kind
- * @returns {{ prefix: string, suffix: string }}
- */
-export function scalarAffixes(kind) {
-  if (kind === "string") return { prefix: "\"", suffix: "\"" };
-  if (kind === "char") return { prefix: "'", suffix: "'" };
-  if (kind === "symbol") return { prefix: ":", suffix: "" };
-  return { prefix: "", suffix: "" };
-}
-
 /**
  * Validate one edit field and convert it to the wire value sent to the server.
  *
@@ -117,14 +42,6 @@ export function parseScalar(kind, input) {
     return { ok: true, value: text, error: null };
   }
   if (kind === "string") return { ok: true, value: raw, error: null };
-  if (kind === "symbol") {
-    const text = raw.trim();
-    if (text === "" || /\s/.test(text)) {
-      return { ok: false, value: null, error: "Enter a Symbol name without spaces." };
-    }
-    return { ok: true, value: text, error: null };
-  }
-  if (kind === "char") return parseCharInput(raw);
   return { ok: false, value: null, error: "Unsupported editor field." };
 }
 

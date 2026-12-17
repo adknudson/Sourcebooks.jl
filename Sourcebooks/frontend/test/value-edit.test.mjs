@@ -12,7 +12,6 @@ import {
   parseVectorRows,
   removeMatrixColumn,
   removeMatrixRow,
-  scalarAffixes,
   scalarText,
 } from "../common/ValueEdit.js";
 
@@ -22,15 +21,6 @@ test("scalarText formats each scalar kind", () => {
   assert.equal(scalarText("float", 1.5), "1.5");
   assert.equal(scalarText("bool", true), true);
   assert.equal(scalarText("string", "alpha"), "alpha");
-  assert.equal(scalarText("symbol", "left"), "left");
-  assert.equal(scalarText("char", "a"), "a");
-});
-
-test("scalarAffixes mark strings, chars, and symbols", () => {
-  assert.deepEqual(scalarAffixes("string"), { prefix: "\"", suffix: "\"" });
-  assert.deepEqual(scalarAffixes("char"), { prefix: "'", suffix: "'" });
-  assert.deepEqual(scalarAffixes("symbol"), { prefix: ":", suffix: "" });
-  assert.deepEqual(scalarAffixes("integer"), { prefix: "", suffix: "" });
 });
 
 test("parseScalar accepts valid values for each kind", () => {
@@ -53,12 +43,6 @@ test("parseScalar accepts valid values for each kind", () => {
   assert.deepEqual(parseScalar("float", "NaN64"), { ok: true, value: "NaN64", error: null });
   assert.deepEqual(parseScalar("bool", true), { ok: true, value: true, error: null });
   assert.deepEqual(parseScalar("string", " a b "), { ok: true, value: " a b ", error: null });
-  assert.deepEqual(parseScalar("symbol", " left "), { ok: true, value: "left", error: null });
-  assert.deepEqual(parseScalar("char", "z"), { ok: true, value: "z", error: null });
-  assert.deepEqual(parseScalar("char", "\\n"), { ok: true, value: "\n", error: null });
-  assert.deepEqual(parseScalar("char", "\\x41"), { ok: true, value: "A", error: null });
-  assert.deepEqual(parseScalar("char", "\\u0041"), { ok: true, value: "A", error: null });
-  assert.deepEqual(parseScalar("char", "\\'"), { ok: true, value: "'", error: null });
 });
 
 test("parseScalar rejects invalid values", () => {
@@ -68,11 +52,8 @@ test("parseScalar rejects invalid values", () => {
   assert.equal(parseScalar("float", "Infinity").ok, false);
   assert.equal(parseScalar("float", "nope").ok, false);
   assert.equal(parseScalar("bool", "maybe").ok, false);
-  assert.equal(parseScalar("symbol", "two words").ok, false);
-  assert.equal(parseScalar("char", "ab").ok, false);
-  assert.equal(parseScalar("char", "\\q").ok, false);
-  assert.equal(parseScalar("char", "\\n\\t").ok, false);
-  assert.equal(parseScalar("char", "\\u12").ok, false);
+  assert.equal(parseScalar("symbol", "left").ok, false);
+  assert.equal(parseScalar("char", "z").ok, false);
   assert.equal(parseScalar("nothing", "nothing").ok, false);
   assert.equal(parseScalar("missing", "missing").ok, false);
   assert.equal(parseScalar("unknown", "x").ok, false);
@@ -158,7 +139,7 @@ test("moveListItem reorders items by drag position", () => {
 });
 
 test("parseDictRows validates keys, values, and duplicate keys", () => {
-  const valid = parseDictRows("symbol", "integer", [
+  const valid = parseDictRows("string", "integer", [
     { key: "a", value: "2" },
     { key: "b", value: "3" },
   ]);
@@ -166,20 +147,20 @@ test("parseDictRows validates keys, values, and duplicate keys", () => {
   assert.deepEqual(valid.value, [["a", "2"], ["b", "3"]]);
   assert.equal(valid.duplicateRows.size, 0);
 
-  const duplicate = parseDictRows("symbol", "integer", [
+  const duplicate = parseDictRows("string", "integer", [
     { key: "a", value: "1" },
     { key: "b", value: "2" },
-    { key: " a ", value: "3" },
+    { key: "a", value: "3" },
   ]);
   assert.equal(duplicate.ok, false);
   assert.deepEqual([...duplicate.duplicateRows].sort(), [0, 2]);
   assert.equal(duplicate.keyErrors[0], null);
 
-  const invalid = parseDictRows("symbol", "integer", [
+  const invalid = parseDictRows("string", "integer", [
     { key: "", value: "1" },
     { key: "b", value: "bad" },
   ]);
   assert.equal(invalid.ok, false);
-  assert.notEqual(invalid.keyErrors[0], null);
+  assert.equal(invalid.keyErrors[0], null);
   assert.match(invalid.valueErrors[1], /integer/i);
 });

@@ -48,13 +48,11 @@ end
         "float16 = Float16[1 2; 3 4]",
         "bools = Bool[true false; false true]",
         "strings = String[\"a\" \"b\"; \"c\" \"d\"]",
-        "symbols = Symbol[:a :b; :c :d]",
-        "chars = Char['a' 'b'; 'c' 'd']",
     ])
 
     for name in (:values, :fixed, :single_row, :single_column, :single_cell,
         :floats, :int8, :float32, :empty, :float32_empty, :int128, :uint128,
-        :float16, :bools, :strings, :symbols, :chars)
+        :float16, :bools, :strings)
         entry = mv_entry(s, name)
         check = mv_check(s, name)
         @test entry.visual_editor == MatrixEditor()
@@ -80,12 +78,14 @@ end
         "rationals = Rational{Int}[1//2 3//4]",
         "nothings = Union{Nothing,Int}[nothing 1]",
         "missings = Union{Missing,Int}[missing 1]",
+        "chars = Char['a' 'b'; 'c' 'd']",
+        "symbols = Symbol[:a :b; :c :d]",
         "blocked = missing_name + Int[1 2; 3 4]",
     ])
 
     for name in (:untyped, :untyped_empty, :constructor, :shaped_empty,
         :reshaped, :commented, :complexes, :any_matrix, :bigints,
-        :bigfloats, :rationals, :nothings, :missings, :blocked)
+        :bigfloats, :rationals, :nothings, :missings, :chars, :symbols, :blocked)
         check = mv_check(s, name)
         @test !check.editable
         @test check.reason isa String
@@ -102,6 +102,8 @@ end
     @test occursin("bigint", lowercase(mv_check(s, :bigints).reason))
     @test occursin("bigfloat", lowercase(mv_check(s, :bigfloats).reason))
     @test occursin("rational", lowercase(mv_check(s, :rationals).reason))
+    @test occursin("char", lowercase(mv_check(s, :chars).reason))
+    @test occursin("symbol", lowercase(mv_check(s, :symbols).reason))
 
     mktempdir() do root
         s2 = new_project(root; name="SummaryMatrixEdit")
@@ -293,7 +295,7 @@ end
     ])
 
     for name in (:values, :fixed, :floats, :empty, :int128, :uint128,
-        :bools, :strings, :symbols, :chars)
+        :bools, :strings)
         entry = mv_entry(s, name)
         check = mv_check(s, name)
         @test entry.visual_editor == VectorEditor()
@@ -301,7 +303,7 @@ end
         @test check.reason === nothing
     end
     for name in (:untyped, :empty_untyped, :constructor, :bigfloat,
-        :bigint, :rational, :nothings, :missings)
+        :bigint, :rational, :nothings, :missings, :symbols, :chars)
         check = mv_check(s, name)
         @test !check.editable
         @test check.reason isa String
@@ -350,24 +352,9 @@ end
         UInt128[340282366920938463463374607431768211455]
     @test mv_check(s, :uint128).editable
 
-    Sourcebooks.set_visual_value!(s, :chars, ["\\n", "\\'"])
-    @test value(s, :chars) == ['\n', '\'']
-    @test mv_code(s, :chars) ==
-        "chars = Char[" * repr('\n') * ", " * repr('\'') * "]"
-    @test mv_check(s, :chars).editable
-    char_data = Sourcebooks.session_read(s, "visual_edit_data",
-        Dict("name" => "chars"))
-    @test char_data["items"] == Any["\\n", "'"]
-
-    err = try
-        Sourcebooks.set_visual_value!(s, :chars, ["\\q"])
-        nothing
-    catch error
-        error
-    end
-    @test err isa ArgumentError
-    @test occursin("escape", lowercase(sprint(showerror, err)))
-    @test value(s, :chars) == ['\n', '\'']
+    Sourcebooks.set_visual_value!(s, :strings, ["new", "value"])
+    @test mv_code(s, :strings) == "strings = String[\"new\", \"value\"]"
+    @test value(s, :strings) == ["new", "value"]
 
     err = try
         Sourcebooks.set_visual_value!(s, :values, ["129"])

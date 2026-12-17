@@ -77,8 +77,6 @@ const VISUAL_NONFINITE_FLOAT_SYMBOLS = (
 function visual_scalar_kind(::Type{T}) where {T}
     T === Bool && return :bool
     T === String && return :string
-    T === Symbol && return :symbol
-    T === Char && return :char
     T in VISUAL_INTEGER_TYPES && return :integer
     T in VISUAL_FLOAT_TYPES && return :float
     return nothing
@@ -203,16 +201,6 @@ function scalar_literal_matches(rhs, ::Type{T}) where {T<:VisualFloatType}
 end
 function scalar_literal_matches(rhs, ::Type{String})
     return rhs isa String
-end
-function scalar_literal_matches(rhs, ::Type{Symbol})
-    if rhs isa QuoteNode
-        return rhs.value isa Symbol
-    end
-    return rhs isa Expr && rhs.head === :call && length(rhs.args) == 2 &&
-        rhs.args[1] === :Symbol && rhs.args[2] isa String
-end
-function scalar_literal_matches(rhs, ::Type{Char})
-    return rhs isa Char
 end
 scalar_literal_matches(rhs, ::Type) = false
 
@@ -453,36 +441,6 @@ safe_convert(::Type{String}, value::AbstractString) = String(value)
 safe_convert(::Type{String}, value) =
     throw(ArgumentError("Expected text for String."))
 
-function safe_convert(::Type{Symbol}, value)
-    if value isa Symbol
-        return value
-    elseif value isa AbstractString
-        isempty(value) && throw(ArgumentError("A Symbol name cannot be empty."))
-        return Symbol(value)
-    end
-    throw(ArgumentError("Expected a Symbol name string."))
-end
-
-function safe_convert(::Type{Char}, value)
-    if value isa Char
-        return value
-    elseif value isa AbstractString
-        text = String(value)
-        length(text) == 1 && return only(text)
-        text == "\\'" && return '\''
-        decoded = try
-            Base.unescape_string(text)
-        catch err
-            err isa ArgumentError || rethrow()
-            throw(ArgumentError("Invalid escape sequence for Char."))
-        end
-        length(decoded) == 1 ||
-            throw(ArgumentError("Expected one character for Char."))
-        return only(decoded)
-    end
-    throw(ArgumentError("Expected one character for Char."))
-end
-
 function visual_coerce_scalar(::Type{T}, raw) where {T}
     visual_scalar_kind(T) === nothing &&
         throw(ArgumentError("Values of type $(string(T)) cannot be edited visually yet."))
@@ -687,8 +645,6 @@ function visual_scalar_literal(value::T) where {T<:VisualFloatType}
     return string(value)
 end
 visual_scalar_literal(value::AbstractString) = repr(String(value))
-visual_scalar_literal(value::Symbol) = repr(value)
-visual_scalar_literal(value::Char) = repr(value)
 
 function visual_literal(::Type{T}, value) where {T<:Vector}
     element_type = eltype(T)
@@ -749,8 +705,6 @@ function visual_wire_value(value, ::Type{T}) where {T<:VisualFloatType}
 end
 visual_wire_value(value, ::Type{Bool}) = value
 visual_wire_value(value, ::Type{String}) = String(value)
-visual_wire_value(value, ::Type{Symbol}) = string(value)
-visual_wire_value(value, ::Type{Char}) = Base.escape_string(string(value))
 visual_wire_value(value, ::Type) = value
 
 function find_catalog_entry(s::Session, name::Symbol)

@@ -2,7 +2,10 @@ import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { setTransparentDragImage } from "../common/Drag.js";
-import { unicodeTabCompletion } from "../common/JuliaCompletion.js";
+import {
+  unicodeCompletionQuery,
+  unicodeTabCompletion,
+} from "../common/JuliaCompletion.js";
 import {
   addMatrixColumn,
   addMatrixRow,
@@ -14,7 +17,6 @@ import {
   parseVectorRows,
   removeMatrixColumn,
   removeMatrixRow,
-  scalarAffixes,
   scalarText,
 } from "../common/ValueEdit.js";
 
@@ -38,6 +40,7 @@ function ScalarField({
   value,
   onChange,
   symbols = null,
+  requestSymbols = null,
   invalid = false,
   label = "",
   placeholder = "",
@@ -56,8 +59,8 @@ function ScalarField({
     input.setSelectionRange(position, position);
   });
 
-  const handleKeyDown = (event) => {
-    if (kind !== "string" && kind !== "char" && kind !== "symbol") return;
+  const handleKeyDown = async (event) => {
+    if (kind !== "string") return;
     if (event.key !== "Tab" || event.shiftKey || event.ctrlKey ||
         event.altKey || event.metaKey) {
       return;
@@ -82,7 +85,18 @@ function ScalarField({
       onChange(nextText);
       return;
     }
-    const completion = unicodeTabCompletion(text, cursor, symbols);
+    let completion = unicodeTabCompletion(text, cursor, symbols);
+    if (!completion && !symbols && requestSymbols &&
+        unicodeCompletionQuery(text, cursor)) {
+      event.preventDefault();
+      let loaded = null;
+      try {
+        loaded = await requestSymbols();
+      } catch {
+        loaded = null;
+      }
+      completion = unicodeTabCompletion(text, cursor, loaded);
+    }
     if (!completion) {
       cycleRef.current = null;
       return;
@@ -119,63 +133,39 @@ function ScalarField({
   const inputMode = kind === "integer"
     ? "numeric"
     : kind === "float" ? "decimal" : null;
-  const affixes = scalarAffixes(kind);
-  const delimited = affixes.prefix !== "" || affixes.suffix !== "";
   const onInput = (event) => {
     cycleRef.current = null;
     onChange(event.currentTarget.value);
   };
-  const input = html`
-    <input
-      ref=${inputRef}
-      class=${bare ? "sb-value-grid-input" : undefined}
-      type="text"
-      inputmode=${inputMode ?? undefined}
-      value=${value ?? ""}
-      placeholder=${placeholder}
-      aria-label=${bare ? (label || undefined) : undefined}
-      aria-invalid=${invalid ? "true" : undefined}
-      onKeyDown=${handleKeyDown}
-      onInput=${onInput}
-    />
-  `;
-  const affixPrefix = affixes.prefix
-    ? html`<span class="sb-value-affix" aria-hidden="true">${affixes.prefix}</span>`
-    : null;
-  const affixSuffix = affixes.suffix
-    ? html`<span class="sb-value-affix" aria-hidden="true">${affixes.suffix}</span>`
-    : null;
-  const text = String(value ?? "");
-  const sizedInput = delimited
-    ? html`<span class="sb-value-input-wrap">
-        <span class="sb-value-mirror" aria-hidden="true">${text}</span>
-        ${input}
-      </span>`
-    : input;
-  const focusInput = (event) => {
-    const field = inputRef.current;
-    if (!field || event.target === field) return;
-    field.focus();
-    field.setSelectionRange(field.value.length, field.value.length);
-  };
   if (bare) {
-    return delimited
-      ? html`<span
-          class=${`sb-value-delimited bare${invalid ? " invalid" : ""}`}
-          onClick=${focusInput}>
-          ${affixPrefix}${sizedInput}${affixSuffix}
-        </span>`
-      : input;
+    return html`
+      <input
+        ref=${inputRef}
+        class="sb-value-grid-input"
+        type="text"
+        inputmode=${inputMode ?? undefined}
+        value=${value ?? ""}
+        placeholder=${placeholder}
+        aria-label=${label || undefined}
+        aria-invalid=${invalid ? "true" : undefined}
+        onKeyDown=${handleKeyDown}
+        onInput=${onInput}
+      />
+    `;
   }
   return html`
     <label class="sb-value-field">
       ${label ? html`<span class="sb-value-label">${label}</span>` : null}
-      ${delimited
-        ? html`<span class=${`sb-value-delimited${invalid ? " invalid" : ""}`}
-            onClick=${focusInput}>
-            ${affixPrefix}${sizedInput}${affixSuffix}
-          </span>`
-        : input}
+      <input
+        ref=${inputRef}
+        type="text"
+        inputmode=${inputMode ?? undefined}
+        value=${value ?? ""}
+        placeholder=${placeholder}
+        aria-invalid=${invalid ? "true" : undefined}
+        onKeyDown=${handleKeyDown}
+        onInput=${onInput}
+      />
     </label>
   `;
 }
@@ -218,9 +208,14 @@ export function VisualValueEditor({
   const [saveError, setSaveError] = useState("");
 
   useEffect(() => {
-    if (!requestSymbols) return;
     let cancelled = false;
-    requestSymbols()
+    const load = requestSymbols
+      ? requestSymbols
+      : () => request("complete_symbols").then((reply) => ({
+          latex: reply.latex || {},
+          emoji: reply.emoji || {},
+        }));
+    load()
       .then((loaded) => {
         if (!cancelled) setSymbols(loaded || null);
       })
@@ -228,7 +223,7 @@ export function VisualValueEditor({
     return () => {
       cancelled = true;
     };
-  }, [requestSymbols]);
+  }, [request, requestSymbols]);
   const [dragIndex, setDragIndex] = useState(/** @type {number | null} */ (null));
   const [dragOverIndex, setDragOverIndex] = useState(/** @type {number | null} */ (null));
 
@@ -491,6 +486,7 @@ export function VisualValueEditor({
                 kind=${data.element_kind}
                 value=${item.value}
                 symbols=${symbols}
+                requestSymbols=${requestSymbols}
                 label=${`Item ${index + 1}`}
                 invalid=${Boolean(vectorCheck?.errors?.[index])}
                 onChange=${(value) => updateItem(index, value)}
@@ -537,6 +533,7 @@ export function VisualValueEditor({
                   kind=${data.key_kind}
                   value=${row.key}
                   symbols=${symbols}
+                  requestSymbols=${requestSymbols}
                   label="Key"
                   invalid=${keyInvalid}
                   onChange=${(value) => updateDictRow(index, "key", value)}
@@ -545,6 +542,7 @@ export function VisualValueEditor({
                   kind=${data.value_kind}
                   value=${row.value}
                   symbols=${symbols}
+                  requestSymbols=${requestSymbols}
                   label="Value"
                   invalid=${valueInvalid}
                   onChange=${(value) => updateDictRow(index, "value", value)}
@@ -650,6 +648,7 @@ export function VisualValueEditor({
                         kind=${data.element_kind}
                         value=${cell}
                         symbols=${symbols}
+                        requestSymbols=${requestSymbols}
                         label=${`Row ${rowIndex + 1}, column ${columnIndex + 1}`}
                         invalid=${Boolean(matrixCheck?.errors?.[rowIndex]?.[columnIndex])}
                         onChange=${(value) =>
