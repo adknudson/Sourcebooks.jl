@@ -199,7 +199,29 @@ function EditorApp() {
   const fileViewStates = useRef(new Map());
   const suppressStripClickRef = useRef(0);
   const viewWrapRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const workspaceRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const dropOverlayRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const viewMenuRef = usePopoverPosition(viewMenuOpen, "start");
+
+  const draggingTool = Boolean(toolDrag?.active);
+
+  useLayoutEffect(() => {
+    if (!draggingTool) return;
+    const overlay = dropOverlayRef.current;
+    const workspace = workspaceRef.current;
+    if (!overlay || !workspace) return;
+
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const leftWidth = workspace.querySelector(".sb-side-left")?.getBoundingClientRect().width ?? 0;
+    const rightWidth = workspace.querySelector(".sb-side-right")?.getBoundingClientRect().width ?? 0;
+    const gap = rem;
+    const leftEdge = Math.max(18 * rem, leftWidth);
+    const rightEdge = Math.max(18 * rem, rightWidth);
+    overlay.style.setProperty("--sb-left-drop-width", `${Math.max(15 * rem, leftEdge - 3 * rem)}px`);
+    overlay.style.setProperty("--sb-right-drop-width", `${Math.max(15 * rem, rightEdge - 3 * rem)}px`);
+    overlay.style.setProperty("--sb-bottom-drop-left", `${leftEdge + gap}px`);
+    overlay.style.setProperty("--sb-bottom-drop-right", `${rightEdge + gap}px`);
+  }, [draggingTool, layout, narrow]);
 
   const applyLayout = useCallback((next) => {
     layoutRef.current = next;
@@ -1831,7 +1853,7 @@ function EditorApp() {
   const bottomSize = edgeSize(layout, "bottom");
 
   const dropTargets = html`
-    <div class="sb-tool-drop-overlay">
+    <div class="sb-tool-drop-overlay" ref=${dropOverlayRef}>
       ${EDGES.map((edge) => html`
         <div class="sb-tool-drop-edge sb-tool-drop-${edge}">
           ${(edge === "bottom" ? [0] : [0, 1]).map((index) => html`
@@ -2068,37 +2090,7 @@ function EditorApp() {
           `
         : null}
 
-      ${undoNotice
-        ? html`
-            <div class="sb-banner notice">
-              <div>
-                ${undoNotice.error
-                  ? html`<div><strong>Undo failed:</strong> ${undoNotice.error}</div>`
-                  : html`<div><strong>Cell deleted.</strong> Undo to restore it.</div>`}
-              </div>
-              <div class="sb-banner-actions">
-                <button
-                  type="button"
-                  class="secondary"
-                  disabled=${undoNotice.restoring}
-                  onClick=${handleUndoDelete}
-                >
-                  ${undoNotice.restoring ? "Restoring…" : "Undo delete"}
-                </button>
-                <button
-                  type="button"
-                  class="secondary sb-dismiss-btn"
-                  onClick=${undoDelete.dismiss}
-                  aria-label="Dismiss"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-          `
-        : null}
-
-      <div class="sb-workspace">
+      <div class="sb-workspace" ref=${workspaceRef}>
         ${narrow
           ? null
           : html`
@@ -2124,7 +2116,38 @@ function EditorApp() {
             `}
 
         <div class="sb-center">
-          <div class="sb-editor-area">${renderEditorNode(editors.root)}</div>
+          <div class="sb-editor-area">
+            ${renderEditorNode(editors.root)}
+            ${undoNotice
+              ? html`
+                  <div class="sb-undo-toast" role="status">
+                    <div>
+                      ${undoNotice.error
+                        ? html`<div><strong>Undo failed:</strong> ${undoNotice.error}</div>`
+                        : html`<div><strong>Cell deleted.</strong></div>`}
+                    </div>
+                    <div class="sb-banner-actions">
+                      <button
+                        type="button"
+                        class="secondary"
+                        disabled=${undoNotice.restoring}
+                        onClick=${handleUndoDelete}
+                      >
+                        ${undoNotice.restoring ? "Restoring…" : "Undo delete"}
+                      </button>
+                      <button
+                        type="button"
+                        class="secondary sb-dismiss-btn"
+                        onClick=${undoDelete.dismiss}
+                        aria-label="Dismiss"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                `
+              : null}
+          </div>
 
           ${narrow
             ? null

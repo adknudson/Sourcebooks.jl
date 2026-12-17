@@ -466,6 +466,25 @@
   font-size: 0.8rem;
 }
 
+.sb-undo-toast {
+  position: absolute;
+  left: 1rem;
+  bottom: 1rem;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  max-width: min(32rem, calc(100% - 2rem));
+  padding: 0.65rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  font-size: 0.86rem;
+}
+
 /* Canvas and cells */
 .sb-workspace {
   display: flex;
@@ -1698,6 +1717,7 @@ button.sb-explorer-target > .sb-trace-tag {
 
 /* Editor groups */
 .sb-editor-area {
+  position: relative;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -2402,21 +2422,23 @@ button.sb-explorer-target > .sb-trace-tag {
 .sb-tool-drop-right {
   top: 4rem;
   bottom: 3rem;
-  width: 15rem;
+  gap: 1rem;
   flex-direction: column;
 }
 
 .sb-tool-drop-left {
   left: 3rem;
+  width: var(--sb-left-drop-width, 15rem);
 }
 
 .sb-tool-drop-right {
   right: 3rem;
+  width: var(--sb-right-drop-width, 15rem);
 }
 
 .sb-tool-drop-bottom {
-  left: 15rem;
-  right: 15rem;
+  left: var(--sb-bottom-drop-left, 19rem);
+  right: var(--sb-bottom-drop-right, 19rem);
   bottom: 3rem;
   height: 9rem;
   flex-direction: row;
