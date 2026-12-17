@@ -23,6 +23,15 @@ function emptyFieldValue(kind) {
   return kind === "bool" ? false : "";
 }
 
+function dragOverClass(from, over, index) {
+  if (from === null || from === undefined || over !== index || from === index) {
+    return "";
+  }
+  return from < index
+    ? " drag-over drag-over-after"
+    : " drag-over drag-over-before";
+}
+
 function blockNumberArrowKeys(event) {
   if (event.key === "ArrowUp" || event.key === "ArrowDown") event.preventDefault();
 }
@@ -343,7 +352,7 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
         </div>
         ${items.map((item, index) => html`
           <div
-            class=${`sb-value-grid-row${dragIndex === index ? " dragging" : ""}${dragOverIndex === index && dragIndex !== index ? " drag-over" : ""}`}
+            class=${`sb-value-grid-row${dragIndex === index ? " dragging" : ""}${dragOverClass(dragIndex, dragOverIndex, index)}`}
             role="row"
             key=${item.id}
             onDragOver=${(event) => handleDragOver(event, index)}
@@ -450,14 +459,16 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
             <tr>
               <th scope="col" class="sb-value-matrix-corner">#</th>
               ${Array.from({ length: matrixColumns }, (_, columnIndex) => {
-                const dragging = matrixDrag?.kind === "column" &&
-                  matrixDrag.index === columnIndex;
-                const dragOver = matrixDragOver?.kind === "column" &&
-                  matrixDragOver.index === columnIndex &&
-                  matrixDrag?.index !== columnIndex;
+                const dragFrom = matrixDrag?.kind === "column"
+                  ? matrixDrag.index
+                  : null;
+                const dragOverIndex = matrixDragOver?.kind === "column"
+                  ? matrixDragOver.index
+                  : null;
+                const dragging = dragFrom === columnIndex;
                 return html`
                   <th scope="col"
-                    class=${`sb-value-matrix-col-head${dragging ? " dragging" : ""}${dragOver ? " drag-over" : ""}`}
+                    class=${`sb-value-matrix-col-head${dragging ? " dragging" : ""}${dragOverClass(dragFrom, dragOverIndex, columnIndex)}`}
                     key=${`matrix-col-${columnIndex}`}
                     onDragOver=${(event) =>
                       handleMatrixDragOver(event, "column", columnIndex)}
@@ -481,14 +492,16 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
           </thead>
           <tbody>
             ${matrixRows.map((row, rowIndex) => {
-              const dragging = matrixDrag?.kind === "row" &&
-                matrixDrag.index === rowIndex;
-              const dragOver = matrixDragOver?.kind === "row" &&
-                matrixDragOver.index === rowIndex &&
-                matrixDrag?.index !== rowIndex;
+              const dragFrom = matrixDrag?.kind === "row"
+                ? matrixDrag.index
+                : null;
+              const dragOverIndex = matrixDragOver?.kind === "row"
+                ? matrixDragOver.index
+                : null;
+              const dragging = dragFrom === rowIndex;
               return html`
                 <tr key=${`matrix-row-${rowIndex}`}
-                  class=${`sb-value-matrix-row${dragging ? " dragging" : ""}${dragOver ? " drag-over" : ""}`}
+                  class=${`sb-value-matrix-row${dragging ? " dragging" : ""}${dragOverClass(dragFrom, dragOverIndex, rowIndex)}`}
                   onDragOver=${(event) =>
                     handleMatrixDragOver(event, "row", rowIndex)}
                   onDrop=${(event) =>
