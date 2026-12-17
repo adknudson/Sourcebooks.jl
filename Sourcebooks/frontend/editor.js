@@ -21,6 +21,7 @@ import {
   hideAllTools,
   hideTool,
   moveTool,
+  moveToolRelative,
   parseLayout,
   resizeSlotBoundary,
   serializeLayout,
@@ -58,6 +59,7 @@ import {
   tabKey,
 } from "./common/Editors.js";
 import { SheetTabs } from "./components/SheetTabs.js";
+import { dropSide, setTransparentDragImage } from "./common/Drag.js";
 import { Cell } from "./components/Cell.js";
 import { DiagnosticLinks } from "./components/DiagnosticLinks.js";
 import { DocsPanel } from "./components/DocsPanel.js";
@@ -183,6 +185,9 @@ function EditorApp() {
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 720px)").matches);
   const [narrowTool, setNarrowTool] = useState(/** @type {string | null} */ (null));
   const [toolDrag, setToolDrag] = useState(/** @type {{ toolId: string, startX: number, startY: number, x: number, y: number, active: boolean } | null} */ (null));
+  const [toolIconTarget, setToolIconTarget] = useState(
+    /** @type {{ edge: string, toolId: string, position: "before" | "after" } | null} */ (null),
+  );
   const [fileDocs, setFileDocs] = useState(() => new Map());
   const [projectTree, setProjectTree] = useState(/** @type {any} */ (null));
   const [treeLoading, setTreeLoading] = useState(false);
@@ -985,10 +990,21 @@ function EditorApp() {
     [],
   );
 
-  const handleCellDragStart = useCallback((cellId, event) => {
+  const handleCellDragStart = useCallback((cellId, event, code) => {
     setDragCellId(cellId);
     event.dataTransfer?.setData("text/x-sb-cell", cellId);
     if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+    const cellElement = event.currentTarget.closest(".sb-cell");
+    const ghostTarget = cellElement?.querySelector(".sb-cell-body") ||
+      cellElement || event.currentTarget;
+    const firstLine = String(code || "").split("\n").find((line) => line.trim())?.trim() ||
+      "Cell";
+    const label = firstLine.length > 36 ? `${firstLine.slice(0, 35)}…` : firstLine;
+    setTransparentDragImage(event.dataTransfer, ghostTarget, event, {
+      label,
+      maxWidth: 320,
+      maxHeight: 44,
+    });
   }, []);
 
   const handleCellDrop = useCallback(
@@ -1283,25 +1299,64 @@ function EditorApp() {
   useEffect(() => {
     if (!toolDrag) return;
     const onMove = (/** @type {PointerEvent} */ event) => {
-      setToolDrag((current) => {
-        if (!current) return current;
-        const distance = Math.hypot(event.clientX - current.startX, event.clientY - current.startY);
-        return { ...current, x: event.clientX, y: event.clientY, active: current.active || distance > 5 };
-      });
+      const distance = Math.hypot(event.clientX - toolDrag.startX, event.clientY - toolDrag.startY);
+      const active = toolDrag.active || distance > 5;
+      setToolDrag((current) => current
+        ? { ...current, x: event.clientX, y: event.clientY, active: current.active || distance > 5 }
+        : current);
+      if (!active) {
+        setToolIconTarget(null);
+        return;
+      }
+      const icon = document.elementFromPoint(event.clientX, event.clientY)
+        ?.closest?.("[data-strip-tool]");
+      const targetTool = icon?.getAttribute("data-strip-tool");
+      const edge = icon?.getAttribute("data-strip-edge") || "";
+      if (!icon || !targetTool || targetTool === toolDrag.toolId || !EDGES.includes(edge)) {
+        setToolIconTarget(null);
+        return;
+      }
+      const rect = icon.getBoundingClientRect();
+      const position = edge === "bottom"
+        ? dropSide(event.clientX, rect.left, rect.width)
+        : dropSide(event.clientY, rect.top, rect.height);
+      setToolIconTarget((current) =>
+        current?.edge === edge && current.toolId === targetTool && current.position === position
+          ? current
+          : { edge, toolId: targetTool, position });
     };
     const onUp = (/** @type {PointerEvent} */ event) => {
       if (toolDrag.active) {
-        const target = document.elementFromPoint(event.clientX, event.clientY)
-          ?.closest?.("[data-tool-drop]");
-        if (target) {
-          const edge = target.getAttribute("data-tool-drop") || "";
-          const index = Number(target.getAttribute("data-tool-slot"));
-          if (EDGES.includes(edge) && Number.isInteger(index)) {
-            updateLayout((current) => moveTool(current, toolDrag.toolId, edge, index));
+        const point = document.elementFromPoint(event.clientX, event.clientY);
+        const icon = point?.closest?.("[data-strip-tool]");
+        const targetTool = icon?.getAttribute("data-strip-tool");
+        const iconEdge = icon?.getAttribute("data-strip-edge") || "";
+        let moved = false;
+        if (icon && targetTool && targetTool !== toolDrag.toolId && EDGES.includes(iconEdge)) {
+          const rect = icon.getBoundingClientRect();
+          const position = toolIconTarget?.edge === iconEdge &&
+              toolIconTarget.toolId === targetTool
+            ? toolIconTarget.position
+            : iconEdge === "bottom"
+              ? dropSide(event.clientX, rect.left, rect.width)
+              : dropSide(event.clientY, rect.top, rect.height);
+          updateLayout((current) =>
+            moveToolRelative(current, toolDrag.toolId, iconEdge, targetTool, position));
+          moved = true;
+        }
+        if (!moved) {
+          const target = point?.closest?.("[data-tool-drop]");
+          if (target) {
+            const edge = target.getAttribute("data-tool-drop") || "";
+            const index = Number(target.getAttribute("data-tool-slot"));
+            if (EDGES.includes(edge) && Number.isInteger(index)) {
+              updateLayout((current) => moveTool(current, toolDrag.toolId, edge, index));
+            }
           }
         }
         suppressStripClickRef.current = Date.now() + 250;
       }
+      setToolIconTarget(null);
       setToolDrag(null);
     };
     window.addEventListener("pointermove", onMove);
@@ -1312,7 +1367,7 @@ function EditorApp() {
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
     };
-  }, [toolDrag, updateLayout]);
+  }, [toolDrag, toolIconTarget, updateLayout]);
 
   useEffect(() => {
     if (!viewMenuOpen) return;
@@ -1519,21 +1574,32 @@ function EditorApp() {
     const entries = toolsForEdge(layout, edge);
     if (entries.length === 0) return null;
     return html`
-      <div class="sb-strip sb-strip-${edge}" role="toolbar" aria-label=${`${edge} tools`}>
+      <div class="sb-strip sb-strip-${edge}" role="toolbar" aria-label=${`${edge} tools`}
+        data-strip-edge=${edge}>
         ${entries.map(({ toolId, index, slot }) => {
           const definition = toolDefinition(toolId);
           const active = slot.visible && slot.active === toolId;
+          const dropPosition = stripDropPosition(edge, toolId);
+          const classes = [
+            "sb-strip-btn",
+            active ? "active" : "",
+            toolDrag?.active && toolDrag.toolId === toolId ? "dragging" : "",
+            dropPosition ? `drop-${dropPosition}` : "",
+          ].filter(Boolean).join(" ");
           return html`
             <button
               type="button"
               key=${toolId}
-              class="sb-strip-btn ${active ? "active" : ""}"
+              class=${classes}
               data-strip-slot=${index}
+              data-strip-tool=${toolId}
+              data-strip-edge=${edge}
               aria-pressed=${active}
               aria-label=${toolTitle(toolId)}
               title=${toolTitle(toolId)}
               onPointerDown=${(event) => {
                 if (event.button !== 0) return;
+                setToolIconTarget(null);
                 setToolDrag({
                   toolId,
                   startX: event.clientX,
@@ -1810,7 +1876,7 @@ function EditorApp() {
             const targetKey = tabElement.getAttribute("data-tab-key");
             if (targetKey && targetKey !== draggedTab.key) {
               const rect = tabElement.getBoundingClientRect();
-              const position = event.clientX < rect.left + rect.width / 2 ? "before" : "after";
+              const position = dropSide(event.clientX, rect.left, rect.width);
               setTabDropTarget(null);
               setTabReorderTarget((current) =>
                 current?.groupId === group.id && current.key === targetKey &&
@@ -1845,7 +1911,7 @@ function EditorApp() {
             const position = tabReorderTarget?.groupId === group.id &&
                 tabReorderTarget.key === targetKey
               ? tabReorderTarget.position
-              : event.clientX < rect.left + rect.width / 2 ? "before" : "after";
+              : dropSide(event.clientX, rect.left, rect.width);
             const sourceKey = draggedTab.key;
             setDraggedTab(null);
             setTabDropTarget(null);
@@ -1892,6 +1958,7 @@ function EditorApp() {
                     setTabReorderTarget(null);
                     event.dataTransfer?.setData("text/x-sb-tab", JSON.stringify({ groupId: group.id, key }));
                     if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+                    setTransparentDragImage(event.dataTransfer, event.currentTarget, event);
                   }}
                   onDragEnd=${() => {
                     setDraggedTab(null);
@@ -1996,6 +2063,11 @@ function EditorApp() {
       `)}
     </div>
   `;
+
+  const stripDropPosition = (edge, toolId) =>
+    toolIconTarget?.edge === edge && toolIconTarget.toolId === toolId
+      ? toolIconTarget.position
+      : null;
 
   return html`
     <div class="sb-editor-shell ${narrow ? "sb-narrow" : ""}">
@@ -2328,7 +2400,7 @@ function EditorApp() {
 
       ${toolDrag?.active
         ? html`
-            ${dropTargets}
+            ${toolIconTarget ? null : dropTargets}
             <div
               class="sb-tool-drag-ghost"
               style=${`left: ${toolDrag.x}px; top: ${toolDrag.y}px;`}

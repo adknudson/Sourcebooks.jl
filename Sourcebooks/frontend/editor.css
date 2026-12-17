@@ -720,6 +720,7 @@ button.sb-explorer-target > .sb-trace-tag {
   height: 6px;
   margin-top: 5px;
   margin-bottom: 5px;
+  box-shadow: 0 0 8px var(--accent);
 }
 
 /* Pluto-style cell grid: shoulder | traffic light | cell body */
@@ -2367,6 +2368,7 @@ button.sb-explorer-target > .sb-trace-tag {
 }
 
 .sb-strip-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2380,6 +2382,55 @@ button.sb-explorer-target > .sb-trace-tag {
   font-size: 1rem;
   cursor: grab;
   touch-action: none;
+  transition: opacity 120ms ease;
+}
+
+.sb-strip-btn.dragging {
+  opacity: 0.45;
+}
+
+.sb-strip-btn.drop-before,
+.sb-strip-btn.drop-after {
+  z-index: 4;
+}
+
+.sb-strip-btn.drop-before::before,
+.sb-strip-btn.drop-after::after {
+  content: "";
+  position: absolute;
+  background: var(--accent);
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px var(--bg), 0 0 8px var(--accent);
+  pointer-events: none;
+  z-index: 5;
+}
+
+:is(.sb-strip-left, .sb-strip-right) .sb-strip-btn.drop-before::before {
+  top: -0.17rem;
+  right: 0;
+  left: 0;
+  height: 3px;
+}
+
+:is(.sb-strip-left, .sb-strip-right) .sb-strip-btn.drop-after::after {
+  right: 0;
+  bottom: -0.17rem;
+  left: 0;
+  height: 3px;
+}
+
+.sb-strip-bottom .sb-strip-btn.drop-before::before {
+  top: 0;
+  bottom: 0;
+  left: -0.17rem;
+  width: 4px;
+}
+
+.sb-strip-bottom .sb-strip-btn.drop-after::after {
+  top: 0;
+  right: -0.17rem;
+  bottom: 0;
+  width: 4px;
 }
 
 .sb-strip-btn:hover {
@@ -2545,7 +2596,7 @@ button.sb-explorer-target > .sb-trace-tag {
   padding: 0.3rem 0.55rem;
   border: 1px solid var(--accent);
   border-radius: 7px;
-  background: var(--panel);
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
   color: var(--ink);
   font-size: 0.78rem;
   font-weight: 600;
@@ -2867,15 +2918,15 @@ button.sb-explorer-target > .sb-trace-tag {
 }
 
 .sb-value-grid-row.dragging {
-  opacity: 0.5;
+  opacity: 0.45;
 }
 
-.sb-value-grid-row.drag-over {
-  box-shadow: inset 0 2px 0 var(--accent);
+.sb-value-grid-row.drop-before {
+  box-shadow: inset 0 4px 0 var(--accent);
 }
 
-.sb-value-grid-row.drag-over-after {
-  box-shadow: inset 0 -2px 0 var(--accent);
+.sb-value-grid-row.drop-after {
+  box-shadow: inset 0 -4px 0 var(--accent);
 }
 
 .sb-value-grid-head {
@@ -3106,23 +3157,23 @@ button.sb-explorer-target > .sb-trace-tag {
 
 .sb-value-matrix-col-head.dragging,
 .sb-value-matrix-row.dragging {
-  opacity: 0.5;
+  opacity: 0.45;
 }
 
-.sb-value-matrix-col-head.drag-over {
-  box-shadow: inset 2px 0 0 var(--accent);
+.sb-value-matrix-col-head.drop-before {
+  box-shadow: inset 4px 0 0 var(--accent);
 }
 
-.sb-value-matrix-col-head.drag-over-after {
-  box-shadow: inset -2px 0 0 var(--accent);
+.sb-value-matrix-col-head.drop-after {
+  box-shadow: inset -4px 0 0 var(--accent);
 }
 
-.sb-value-matrix-row.drag-over {
-  box-shadow: inset 0 2px 0 var(--accent);
+.sb-value-matrix-row.drop-before {
+  box-shadow: inset 0 4px 0 var(--accent);
 }
 
-.sb-value-matrix-row.drag-over-after {
-  box-shadow: inset 0 -2px 0 var(--accent);
+.sb-value-matrix-row.drop-after {
+  box-shadow: inset 0 -4px 0 var(--accent);
 }
 
 .sb-value-matrix-cell {

@@ -321,6 +321,17 @@ export function setEdgeSize(layout, edge, size) {
   return next;
 }
 
+function removeToolFromLayout(layout, toolId) {
+  for (const currentEdge of EDGES) {
+    for (const slot of layout.toolAreas[currentEdge]) {
+      const at = slot.tools.indexOf(toolId);
+      if (at !== -1) slot.tools.splice(at, 1);
+      if (slot.active === toolId) slot.active = slot.tools[0] ?? null;
+      if (slot.tools.length === 0) slot.visible = false;
+    }
+  }
+}
+
 /**
  * Move a tool to one edge and slot. An empty source slot stays in place, so
  * the other slots on that edge keep their order.
@@ -329,18 +340,46 @@ export function moveTool(layout, toolId, edge, index) {
   const definition = toolDefinition(toolId);
   if (!definition || !EDGES.includes(edge) || index < 0) return layout;
   const next = cloneLayout(layout);
-  for (const currentEdge of EDGES) {
-    for (const slot of next.toolAreas[currentEdge]) {
-      const at = slot.tools.indexOf(toolId);
-      if (at !== -1) slot.tools.splice(at, 1);
-      if (slot.active === toolId) slot.active = slot.tools[0] ?? null;
-      if (slot.tools.length === 0) slot.visible = false;
-    }
-  }
+  removeToolFromLayout(next, toolId);
   const target = ensureSlot(next, edge, index, definition.size);
   target.tools.push(toolId);
   target.active = toolId;
   target.visible = true;
+  return next;
+}
+
+/**
+ * Move a tool before or after another tool icon on one edge.
+ * Reordering inside one slot keeps its visible state and active tab.
+ */
+export function moveToolRelative(layout, toolId, edge, targetToolId, position) {
+  const definition = toolDefinition(toolId);
+  if (!definition || !EDGES.includes(edge) || toolId === targetToolId) return layout;
+  if (position !== "before" && position !== "after") return layout;
+  const targetSlotIndex = (layout?.toolAreas?.[edge] || [])
+    .findIndex((slot) => slot.tools.includes(targetToolId));
+  if (targetSlotIndex === -1) return layout;
+  const sourceSlotIndex = (layout?.toolAreas?.[edge] || [])
+    .findIndex((slot) => slot.tools.includes(toolId));
+  const sameSlot = sourceSlotIndex === targetSlotIndex;
+  const originalActive = layout.toolAreas[edge][targetSlotIndex].active;
+  const next = cloneLayout(layout);
+  removeToolFromLayout(next, toolId);
+  const targetSlot = next.toolAreas[edge][targetSlotIndex];
+  const targetIndex = targetSlot.tools.indexOf(targetToolId);
+  if (targetIndex === -1) return layout;
+  const insertAt = position === "before" ? targetIndex : targetIndex + 1;
+  targetSlot.tools.splice(insertAt, 0, toolId);
+  if (sameSlot) {
+    if (originalActive && targetSlot.tools.includes(originalActive)) {
+      targetSlot.active = originalActive;
+    } else if (!targetSlot.tools.includes(targetSlot.active)) {
+      targetSlot.active = targetSlot.tools[0] ?? null;
+    }
+  } else {
+    targetSlot.active = toolId;
+    targetSlot.visible = true;
+  }
   return next;
 }
 

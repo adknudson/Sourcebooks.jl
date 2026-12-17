@@ -2,7 +2,8 @@ import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { usePopoverPosition } from "../common/Popover.js";
-import { sheetDropPosition, sheetMoveIndex } from "../common/SheetOrder.js";
+import { dropSide, setTransparentDragImage } from "../common/Drag.js";
+import { sheetMoveIndex } from "../common/SheetOrder.js";
 
 const html = htm.bind(h);
 
@@ -125,7 +126,7 @@ export function SheetTabs({
     const rect = event.currentTarget.getBoundingClientRect();
     const position = dropTarget?.name === targetName
       ? dropTarget.position
-      : sheetDropPosition(event.clientY, rect.top, rect.height);
+      : dropSide(event.clientY, rect.top, rect.height);
     setDraggedSheet(null);
     setDropTarget(null);
     if (!source || source === targetName) return;
@@ -166,13 +167,14 @@ export function SheetTabs({
                 setDraggedSheet(sheet.name);
                 event.dataTransfer?.setData("text/x-sb-sheet", sheet.name);
                 if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+                setTransparentDragImage(event.dataTransfer, event.currentTarget, event);
               }}
               onDragOver=${(event) => {
                 if (!draggedSheet || draggedSheet === sheet.name) return;
                 event.preventDefault();
                 if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
                 const rect = event.currentTarget.getBoundingClientRect();
-                const position = sheetDropPosition(event.clientY, rect.top, rect.height);
+                const position = dropSide(event.clientY, rect.top, rect.height);
                 setDropTarget((current) =>
                   current?.name === sheet.name && current.position === position
                     ? current

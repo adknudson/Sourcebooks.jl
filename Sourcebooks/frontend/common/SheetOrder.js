@@ -1,16 +1,4 @@
 /**
- * Choose whether a dragged sheet drops before or after the hovered tab.
- *
- * @param {number} clientY
- * @param {number} top
- * @param {number} height
- * @returns {"before" | "after"}
- */
-export function sheetDropPosition(clientY, top, height) {
-  return clientY < top + height / 2 ? "before" : "after";
-}
-
-/**
  * Compute the 1-based sheet index for the server move_sheet action.
  *
  * The sheet list loses the dragged sheet before the new position is inserted,

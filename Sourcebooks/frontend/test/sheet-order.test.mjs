@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sheetDropPosition, sheetMoveIndex } from "../common/SheetOrder.js";
+import { dropSide } from "../common/Drag.js";
+import { sheetMoveIndex } from "../common/SheetOrder.js";
 
-test("sheetDropPosition splits a tab at its midpoint", () => {
-  assert.equal(sheetDropPosition(109, 100, 20), "before");
-  assert.equal(sheetDropPosition(110, 100, 20), "after");
-  assert.equal(sheetDropPosition(111, 100, 20), "after");
+test("dropSide splits an item at its midpoint", () => {
+  assert.equal(dropSide(109, 100, 20), "before");
+  assert.equal(dropSide(110, 100, 20), "after");
+  assert.equal(dropSide(111, 100, 20), "after");
 });
 
 test("sheetMoveIndex accounts for removing the dragged sheet", () => {

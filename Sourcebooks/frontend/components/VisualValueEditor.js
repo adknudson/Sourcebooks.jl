@@ -1,6 +1,7 @@
 import { h } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import htm from "htm";
+import { setTransparentDragImage } from "../common/Drag.js";
 import {
   addMatrixColumn,
   addMatrixRow,
@@ -27,9 +28,7 @@ function dragOverClass(from, over, index) {
   if (from === null || from === undefined || over !== index || from === index) {
     return "";
   }
-  return from < index
-    ? " drag-over drag-over-after"
-    : " drag-over drag-over-before";
+  return from < index ? " drop-after" : " drop-before";
 }
 
 function blockNumberArrowKeys(event) {
@@ -207,6 +206,11 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
     setDragOverIndex(index);
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", String(index));
+    const row = event.currentTarget.closest(".sb-value-grid-row");
+    setTransparentDragImage(event.dataTransfer, row || event.currentTarget, event, {
+      label: `Item ${index + 1}`,
+      maxWidth: 420,
+    });
   };
 
   const handleDragOver = (event, index) => {
@@ -280,6 +284,14 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
     setMatrixDragOver({ kind, index });
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", `${kind}:${index}`);
+    const item = kind === "column"
+      ? event.currentTarget.closest(".sb-value-matrix-col-head")
+      : event.currentTarget.closest(".sb-value-matrix-row");
+    setTransparentDragImage(event.dataTransfer, item || event.currentTarget, event, {
+      label: kind === "column" ? `Column ${index + 1}` : `Row ${index + 1}`,
+      maxWidth: kind === "column" ? 160 : 420,
+      maxHeight: 48,
+    });
   };
 
   const handleMatrixDragOver = (event, kind, index) => {
