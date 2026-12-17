@@ -16,6 +16,7 @@ import {
   moveTabSplit,
   normalizeEditors,
   openDocument,
+  pinTab,
   removeMissingSheets,
   renameSheetTabs,
   setActiveTab,
@@ -116,6 +117,50 @@ test("moving the same tab within a group only activates it", () => {
   const moved = moveTab(editors, "g1", "sheet:sheet1.jl", "g1");
   assert.equal(findGroup(moved.root, "g1").active, "sheet:sheet1.jl");
   assert.equal(findGroup(moved.root, "g1").tabs.length, 2);
+});
+
+test("preview tabs replace each other and hard opens pin them", () => {
+  let editors = defaultEditors();
+  editors = openDocument(editors, "g1", sheetTab("first.jl"), { preview: true });
+  assert.equal(findGroup(editors.root, "g1").tabs[0].preview, true);
+  editors = openDocument(editors, "g1", sheetTab("second.jl"), { preview: true });
+  assert.deepEqual(findGroup(editors.root, "g1").tabs.map(tabKey), ["sheet:second.jl"]);
+  editors = openDocument(editors, "g1", sheetTab("pinned.jl"));
+  editors = openDocument(editors, "g1", sheetTab("preview.jl"), { preview: true });
+  assert.deepEqual(findGroup(editors.root, "g1").tabs.map(tabKey), [
+    "sheet:preview.jl",
+    "sheet:pinned.jl",
+  ]);
+  assert.equal(findGroup(editors.root, "g1").active, "sheet:preview.jl");
+});
+
+test("pinTab promotes a preview tab and hard opening an existing preview pins it", () => {
+  let editors = openDocument(defaultEditors(), "g1", sheetTab("first.jl"), { preview: true });
+  const pinned = pinTab(editors, "g1", "sheet:first.jl");
+  assert.equal(findGroup(pinned.root, "g1").tabs[0].preview, undefined);
+  const next = openDocument(pinned, "g1", sheetTab("second.jl"), { preview: true });
+  assert.deepEqual(findGroup(next.root, "g1").tabs.map(tabKey), [
+    "sheet:first.jl",
+    "sheet:second.jl",
+  ]);
+  const opened = openDocument(next, "g1", sheetTab("second.jl"));
+  assert.equal(findGroup(opened.root, "g1").tabs[1].preview, undefined);
+});
+
+test("restored preview tabs become pinned", () => {
+  const editors = openDocument(defaultEditors(), "g1", sheetTab("first.jl"), { preview: true });
+  const restored = normalizeEditors(JSON.parse(JSON.stringify(editors)));
+  assert.equal(findGroup(restored.root, "g1").tabs[0].preview, undefined);
+});
+
+test("dragging a preview tab to another group pins it", () => {
+  let editors = openDocument(defaultEditors(), "g1", sheetTab("first.jl"));
+  editors = splitGroup(editors, "g1", "row");
+  editors = openDocument(editors, "g2", sheetTab("preview.jl"), { preview: true });
+  editors = closeTab(editors, "g2", "sheet:first.jl");
+  const moved = moveTab(editors, "g2", "sheet:preview.jl", "g1");
+  assert.equal(findGroup(moved.root, "g1").tabs[1].preview, undefined);
+  assert.equal(groupCount(moved), 1);
 });
 
 test("dragging a tab to a side splits the group and moves the tab", () => {

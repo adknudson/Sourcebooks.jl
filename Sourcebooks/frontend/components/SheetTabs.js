@@ -15,6 +15,7 @@ const html = htm.bind(h);
  *   activeSheet: string | null,
  *   marks: Map<string, import("../common/Dependencies.js").DependencyRole>,
  *   onSelectSheet: (name: string) => void,
+ *   onPinSheet?: (name: string) => void,
  *   onAddSheet: (name: string, kind: "calculation" | "summary") => Promise<void>,
  *   onRenameSheet: (name: string, newName: string) => Promise<void>,
  *   onDeleteSheet: (name: string) => Promise<void>,
@@ -26,6 +27,7 @@ export function SheetTabs({
   activeSheet,
   marks,
   onSelectSheet,
+  onPinSheet,
   onAddSheet,
   onRenameSheet,
   onDeleteSheet,
@@ -165,6 +167,7 @@ export function SheetTabs({
                 class="sb-tab"
                 aria-selected=${active}
                 onClick=${() => onSelectSheet(sheet.name)}
+                onDblClick=${() => onPinSheet?.(sheet.name)}
                 title=${isSummary ? `${sheet.name} (Summary Sheet)` : `${sheet.name} (Calculation Sheet)`}
               >
                 ${isSummary

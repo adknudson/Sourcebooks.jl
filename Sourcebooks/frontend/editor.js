@@ -43,11 +43,13 @@ import {
   closeGroup,
   closeSheetTabs,
   closeTab,
+  findGroup,
   focusGroup,
   groupCount,
   moveTab,
   moveTabSplit,
   openDocument,
+  pinTab,
   removeMissingSheets,
   renameSheetTabs,
   setActiveTab,
@@ -1029,11 +1031,29 @@ function EditorApp() {
     [sendAction],
   );
 
-  const selectSheet = useCallback((name) => {
+  const pinSheet = useCallback((name) => {
     setFocusCell(null);
     setNarrowTool(null);
     const groupId = layoutRef.current.editors.activeGroup;
     updateEditors((current) => openDocument(current, groupId, sheetTab(name)));
+  }, [updateEditors]);
+
+  const selectSheet = useCallback((name) => {
+    setFocusCell(null);
+    setNarrowTool(null);
+    const groupId = layoutRef.current.editors.activeGroup;
+    updateEditors((current) => openDocument(current, groupId, sheetTab(name), { preview: true }));
+  }, [updateEditors]);
+
+  const pinActiveTab = useCallback((groupId) => {
+    const current = layoutRef.current.editors;
+    const group = findGroup(current.root, groupId);
+    if (!group?.active) return;
+    updateEditors((editors) => pinTab(editors, groupId, group.active));
+  }, [updateEditors]);
+
+  const pinTabInGroup = useCallback((groupId, key) => {
+    updateEditors((current) => pinTab(current, groupId, key));
   }, [updateEditors]);
 
   const openFile = useCallback((path) => {
@@ -1373,6 +1393,7 @@ function EditorApp() {
               activeSheet=${activeSheet}
               marks=${marks}
               onSelectSheet=${selectSheet}
+              onPinSheet=${pinSheet}
               onAddSheet=${handleAddSheet}
               onRenameSheet=${handleRenameSheet}
               onDeleteSheet=${handleDeleteSheet}
@@ -1387,7 +1408,8 @@ function EditorApp() {
             sheetNames=${session.sheet_order || []}
             onRefresh=${refreshProjectTree}
             onOpenFile=${openFile}
-            onOpenSheet=${selectSheet}
+            onPreviewSheet=${selectSheet}
+            onOpenSheet=${pinSheet}
           />
         </div>
       `;
@@ -1727,6 +1749,7 @@ function EditorApp() {
                             formatEdit=${formatEdits[cell.id] ?? null}
                             onCursorQuery=${handleCursorQuery}
                             onDocsKey=${handleDocsKey}
+                            onFocusCode=${() => pinActiveTab(group.id)}
                             onAddBefore=${(id) => handleAddRelative(group.id, sheet, id, -1)}
                             onAddAfter=${(id) => handleAddRelative(group.id, sheet, id, +1)}
                             onDelete=${handleDeleteCell}
@@ -1798,7 +1821,7 @@ function EditorApp() {
               return html`
                 <div
                   key=${key}
-                  class="sb-group-tab ${active ? "active" : ""}"
+                  class="sb-group-tab ${active ? "active" : ""} ${groupTab.preview ? "preview" : ""}"
                   draggable="true"
                   onDragStart=${(event) => {
                     setDraggedTab({ groupId: group.id, key });
@@ -1817,6 +1840,7 @@ function EditorApp() {
                     class="sb-group-tab-label"
                     aria-selected=${active}
                     onClick=${() => openTabFromGroup(group.id, key)}
+                    onDblClick=${() => pinTabInGroup(group.id, key)}
                     title=${groupTab.kind === "sheet" ? `${groupTab.id} (sheet)` : groupTab.id}
                   >
                     ${groupTab.kind === "sheet"

@@ -1759,6 +1759,10 @@ button.sb-explorer-target > .sb-trace-tag {
   color: var(--ink);
 }
 
+.sb-group-tab.preview .sb-group-tab-name {
+  font-style: italic;
+}
+
 .sb-group-tab.drop-target {
   outline: 2px dashed var(--accent);
   outline-offset: -2px;

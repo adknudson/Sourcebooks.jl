@@ -16,7 +16,7 @@ function fileIcon(path) {
   return "▥";
 }
 
-function TreeNode({ node, depth, expanded, onToggle, selected, onSelect, onOpenFile, onOpenSheet, sheetNames }) {
+function TreeNode({ node, depth, expanded, onToggle, selected, onSelect, onOpenFile, onPreviewSheet, onOpenSheet, sheetNames }) {
   const isDir = node.kind === "dir";
   const sheetName = isDir ? null : sheetNameForPath(node.path, sheetNames);
   const open = expanded.has(node.path);
@@ -36,6 +36,7 @@ function TreeNode({ node, depth, expanded, onToggle, selected, onSelect, onOpenF
         onClick=${() => {
           onSelect(node.path);
           if (isDir) onToggle(node.path);
+          else if (sheetName) onPreviewSheet?.(sheetName);
         }}
         onDblClick=${isDir ? undefined : openDocument}
         onKeyDown=${(event) => {
@@ -63,6 +64,7 @@ function TreeNode({ node, depth, expanded, onToggle, selected, onSelect, onOpenF
                   selected=${selected}
                   onSelect=${onSelect}
                   onOpenFile=${onOpenFile}
+                  onPreviewSheet=${onPreviewSheet}
                   onOpenSheet=${onOpenSheet}
                   sheetNames=${sheetNames}
                 />
@@ -85,6 +87,7 @@ function TreeNode({ node, depth, expanded, onToggle, selected, onSelect, onOpenF
  *   sheetNames: string[],
  *   onRefresh: () => Promise<void>,
  *   onOpenFile: (path: string) => void,
+ *   onPreviewSheet: (name: string) => void,
  *   onOpenSheet: (name: string) => void,
  * }} props
  */
@@ -96,6 +99,7 @@ export function ProjectTree({
   sheetNames,
   onRefresh,
   onOpenFile,
+  onPreviewSheet,
   onOpenSheet,
 }) {
   const [expanded, setExpanded] = useState(() => new Set(["src"]));
@@ -153,6 +157,7 @@ export function ProjectTree({
                   selected=${selected}
                   onSelect=${setSelected}
                   onOpenFile=${onOpenFile}
+                  onPreviewSheet=${onPreviewSheet}
                   onOpenSheet=${onOpenSheet}
                   sheetNames=${sheetNames}
                 />

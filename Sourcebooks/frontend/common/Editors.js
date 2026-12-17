@@ -65,7 +65,15 @@ function normalizeTab(raw) {
   if (typeof raw.kind !== "string" || typeof raw.id !== "string" || raw.id.length === 0) {
     return null;
   }
-  return { ...raw, kind: raw.kind, id: raw.id };
+  // Preview tabs are transient UI state, so a restored tab is always pinned.
+  const { preview, ...rest } = raw;
+  return { ...rest, kind: raw.kind, id: raw.id };
+}
+
+function pinnedTab(tab) {
+  if (!tab || !tab.preview) return tab;
+  const { preview, ...rest } = tab;
+  return rest;
 }
 
 function normalizeGroup(raw, usedIds) {
@@ -157,15 +165,38 @@ export function focusGroup(editors, groupId) {
   return { ...editors, activeGroup: groupId };
 }
 
-export function openDocument(editors, groupId, tab) {
+export function openDocument(editors, groupId, tab, options = {}) {
   const group = findGroup(editors.root, groupId);
   if (!group) return editors;
+  const preview = options?.preview === true;
   const key = tabKey(tab);
-  if (group.tabs.some((existing) => tabKey(existing) === key)) {
-    return { ...editors, activeGroup: groupId, root: replaceNode(editors.root, groupId, { ...group, active: key }) };
+  const existing = group.tabs.find((candidate) => tabKey(candidate) === key);
+  if (existing) {
+    const tabs = preview ? group.tabs : group.tabs.map((candidate) =>
+      tabKey(candidate) === key ? pinnedTab(candidate) : candidate);
+    return { ...editors, activeGroup: groupId, root: replaceNode(editors.root, groupId, { ...group, tabs, active: key }) };
   }
-  const nextGroup = { ...group, tabs: [...group.tabs, { ...tab }], active: key };
+
+  const nextTab = preview ? { ...tab, preview: true } : { ...tab };
+  const previewIndex = preview
+    ? group.tabs.findIndex((candidate) => candidate.preview === true)
+    : -1;
+  const tabs = previewIndex >= 0
+    ? group.tabs.map((candidate, index) => index === previewIndex ? nextTab : candidate)
+    : [...group.tabs, nextTab];
+  const nextGroup = { ...group, tabs, active: key };
   return { ...editors, activeGroup: groupId, root: replaceNode(editors.root, groupId, nextGroup) };
+}
+
+/** Promote a preview tab into a regular pinned tab. */
+export function pinTab(editors, groupId, key) {
+  const group = findGroup(editors.root, groupId);
+  if (!group) return editors;
+  const tab = group.tabs.find((candidate) => tabKey(candidate) === key);
+  if (!tab || !tab.preview) return editors;
+  const tabs = group.tabs.map((candidate) =>
+    tabKey(candidate) === key ? pinnedTab(candidate) : candidate);
+  return { ...editors, root: replaceNode(editors.root, groupId, { ...group, tabs }) };
 }
 
 export function setActiveTab(editors, groupId, key) {
@@ -251,7 +282,7 @@ export function moveTab(editors, fromGroupId, key, toGroupId) {
   if (!tab) return editors;
   if (fromGroupId === toGroupId) return setActiveTab(editors, toGroupId, key);
 
-  const next = openDocument(editors, toGroupId, tab);
+  const next = openDocument(editors, toGroupId, pinnedTab(tab));
   return closeTab(next, fromGroupId, key);
 }
 
@@ -292,7 +323,7 @@ export function moveTabSplit(editors, fromGroupId, key, targetGroupId, side) {
   const newGroup = {
     type: "group",
     id,
-    tabs: [{ ...tab }],
+    tabs: [{ ...pinnedTab(tab) }],
     active: tabKey(tab),
   };
   const split = {

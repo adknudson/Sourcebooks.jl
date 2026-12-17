@@ -58,6 +58,7 @@ function FoldIcon({ folded }) {
  *   formatEdit?: { code: string, token: number } | null,
  *   onCursorQuery: (query: string | null) => void,
  *   onDocsKey: (query: string) => void,
+ *   onFocusCode?: () => void,
  *   onAddBefore: (cellId: string) => void,
  *   onAddAfter: (cellId: string) => void,
  *   onDelete: (cellId: string) => void,
@@ -94,6 +95,7 @@ export function Cell({
   formatEdit = null,
   onCursorQuery,
   onDocsKey,
+  onFocusCode,
   onAddBefore,
   onAddAfter,
   onDelete,
@@ -362,6 +364,7 @@ export function Cell({
                   formatEdit=${formatEdit}
                   onCursorQuery=${onCursorQuery}
                   onDocsKey=${onDocsKey}
+                  onFocus=${onFocusCode}
                   onFocusNeighbor=${(delta, atEnd) => onFocusNeighbor(cell.id, delta, atEnd)}
                   onMoveCell=${(delta) => onMoveDelta(cell.id, delta)}
                   onFold=${(nextFolded) => onToggleFold(cell.id, nextFolded)}
