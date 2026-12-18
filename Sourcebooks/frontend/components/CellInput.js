@@ -360,6 +360,11 @@ export function CellInput({
       themeCompartment.of(themeExtensions()),
       readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
       Prec.highest(keymap.of(sourcebooksKeymap)),
+      // Override Julia's close-bracket tokens so quotes stay literal while
+      // brackets still pair.
+      EditorState.languageData.of(() => [{
+        closeBrackets: { brackets: ["(", "[", "{", "`", "```"] },
+      }]),
       julia(),
       lineNumbers(),
       cellDiagnosticsField,
