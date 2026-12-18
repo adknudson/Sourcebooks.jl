@@ -141,6 +141,18 @@ end
     output2 = Sourcebooks.cell_state_payload(s2, documented)["output"]
     @test output2["docstring"] === true
     @test get(output2, "function_output", false) === false
+
+    value_cell = Cell(
+        "\"\"\"\nThis should not render.\n\"\"\"\nleft_sum = 5";
+        sheet="main.jl",
+    )
+    s3 = open_project(write_temp_project([
+        Sourcebooks.SheetFile("main.jl"; cells=[value_cell]),
+    ]))
+    value_output = Sourcebooks.cell_state_payload(s3, value_cell)["output"]
+    @test value_output["mime"] == "text/plain"
+    @test value_output["body"] == "5"
+    @test get(value_output, "docstring", false) === false
 end
 
 @testitem "session_open: inspection reports the declared cell effect" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin

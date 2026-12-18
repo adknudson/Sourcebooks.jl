@@ -143,14 +143,30 @@ function doc_macro_target(expr)
     return doc_target_reference(def)
 end
 
+function doc_definition_is_function(def)
+    def isa Expr || return false
+    if def.head === :function || def.head === :macro
+        return true
+    elseif def.head === :(=) && length(def.args) == 2
+        return is_function_signature(def.args[1])
+    elseif def.head === :const && !isempty(def.args)
+        return doc_definition_is_function(def.args[1])
+    end
+    return false
+end
+
 """
     doc_binding_for_expression(workspace, expr)
 
-Return the documented binding that a top-level docstring expression defines.
-Return `nothing` when the expression is not a docstring or has no docs.
+Return the documented function binding that a top-level docstring expression
+defines. Return `nothing` when the expression is not a function docstring or
+has no docs.
 """
 function doc_binding_for_expression(workspace::Module, expr)
-    target = doc_macro_target(expr)
+    def = doc_macro_definition(expr)
+    def === nothing && return nothing
+    doc_definition_is_function(def) || return nothing
+    target = doc_target_reference(def)
     target === nothing && return nothing
     binding = doc_binding(workspace, target)
     binding === nothing && return nothing
