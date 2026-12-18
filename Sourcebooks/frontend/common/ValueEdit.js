@@ -11,14 +11,34 @@ export function scalarText(kind, value) {
   return String(value);
 }
 
+function integerRangeError(text, range) {
+  if (!range) return null;
+  const value = BigInt(text);
+  const hasMin = range.min !== undefined && range.min !== null;
+  const hasMax = range.max !== undefined && range.max !== null;
+  const below = hasMin && value < BigInt(range.min);
+  const above = hasMax && value > BigInt(range.max);
+  if (!below && !above) return null;
+  if (hasMin && hasMax) {
+    return `Enter an integer from ${range.min} to ${range.max}.`;
+  }
+  if (hasMin) {
+    return `Enter an integer from ${range.min} or larger.`;
+  }
+  return `Enter an integer up to ${range.max}.`;
+}
+
 /**
  * Validate one edit field and convert it to the wire value sent to the server.
  *
+ * A range limits an integer field to the inclusive bounds.
+ *
  * @param {string} kind
  * @param {any} input
+ * @param {{ min?: string | null, max?: string | null } | null} [range]
  * @returns {{ ok: boolean, value: any, error: string | null }}
  */
-export function parseScalar(kind, input) {
+export function parseScalar(kind, input, range = null) {
   if (kind === "bool") {
     if (typeof input === "boolean") return { ok: true, value: input, error: null };
     if (input === "true") return { ok: true, value: true, error: null };
@@ -31,6 +51,8 @@ export function parseScalar(kind, input) {
     if (!/^[+-]?\d+$/.test(text)) {
       return { ok: false, value: null, error: "Enter an integer." };
     }
+    const rangeError = integerRangeError(text, range);
+    if (rangeError) return { ok: false, value: null, error: rangeError };
     return { ok: true, value: text, error: null };
   }
   if (kind === "float") {
@@ -295,21 +317,25 @@ export function moveMatrixColumn(rows, from, to) {
 /**
  * Validate dictionary rows and flag duplicate keys on every affected row.
  *
+ * A range limits integer keys or values to the inclusive bounds.
+ *
  * @param {string} keyKind
  * @param {string} valueKind
  * @param {{ key: any, value: any }[]} rows
+ * @param {{ min?: string | null, max?: string | null } | null} [keyRange]
+ * @param {{ min?: string | null, max?: string | null } | null} [valueRange]
  * @returns {{ ok: boolean, value: any[][], keyErrors: Array<string | null>,
  *   valueErrors: Array<string | null>, duplicateRows: Set<number> }}
  */
-export function parseDictRows(keyKind, valueKind, rows) {
+export function parseDictRows(keyKind, valueKind, rows, keyRange = null, valueRange = null) {
   const keyErrors = rows.map(() => null);
   const valueErrors = rows.map(() => null);
   const duplicateRows = new Set();
   const seen = new Map();
   const value = [];
   rows.forEach((row, index) => {
-    const key = parseScalar(keyKind, row.key);
-    const item = parseScalar(valueKind, row.value);
+    const key = parseScalar(keyKind, row.key, keyRange);
+    const item = parseScalar(valueKind, row.value, valueRange);
     if (!key.ok) keyErrors[index] = key.error;
     if (!item.ok) valueErrors[index] = item.error;
     if (key.ok) {

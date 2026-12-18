@@ -261,20 +261,20 @@ function pair_literal_matches(rhs, key_type::Type, value_type::Type)
         scalar_literal_matches(rhs.args[3], value_type)
 end
 
+function untyped_dict_literal(rhs)
+    return rhs isa Expr && rhs.head === :call && !isempty(rhs.args) &&
+        rhs.args[1] === :Dict
+end
+
 function dict_literal_matches(rhs, key_type::Type, value_type::Type)
     rhs isa Expr && rhs.head === :call && !isempty(rhs.args) || return false
     callee = rhs.args[1]
     pairs = rhs.args[2:end]
-    if callee isa Expr && callee.head === :curly && length(callee.args) == 3 &&
-       callee.args[1] === :Dict
-        visual_type_symbol_matches(callee.args[2], key_type) || return false
-        visual_type_symbol_matches(callee.args[3], value_type) || return false
-        return all(pair -> pair_literal_matches(pair, key_type, value_type), pairs)
-    elseif callee === :Dict
-        return !isempty(pairs) &&
-            all(pair -> pair_literal_matches(pair, key_type, value_type), pairs)
-    end
-    return false
+    callee isa Expr && callee.head === :curly && length(callee.args) == 3 &&
+        callee.args[1] === :Dict || return false
+    visual_type_symbol_matches(callee.args[2], key_type) || return false
+    visual_type_symbol_matches(callee.args[3], value_type) || return false
+    return all(pair -> pair_literal_matches(pair, key_type, value_type), pairs)
 end
 
 function visual_edit_unavailable(reason::AbstractString)
@@ -370,6 +370,9 @@ function visual_edit_check(s::Session, entry::CatalogEntry)
     elseif kind isa DictEditor
         value_type <: Dict ||
             return visual_edit_unavailable("The dict editor requires a Dict value.")
+        untyped_dict_literal(rhs) &&
+            return visual_edit_unavailable(
+                "Declare the Dict key and value types explicitly.")
         key_type = keytype(value_type)
         element_value_type = valtype(value_type)
         visual_scalar_kind(key_type) === nothing &&
@@ -757,6 +760,16 @@ function visual_edit_data(s::Session, name::Symbol)
         payload["value_kind"] = string(visual_scalar_kind(item_type))
         payload["key_type"] = string(key_type)
         payload["dict_value_type"] = string(item_type)
+        key_range = visual_scalar_range(key_type)
+        if key_range !== nothing
+            payload["key_min"] = key_range[1]
+            payload["key_max"] = key_range[2]
+        end
+        value_range = visual_scalar_range(item_type)
+        if value_range !== nothing
+            payload["value_min"] = value_range[1]
+            payload["value_max"] = value_range[2]
+        end
         entries = sort!(collect(value); by=pair -> visual_scalar_literal(pair.first))
         payload["entries"] = Any[
             Any[visual_wire_value(key, key_type), visual_wire_value(item, item_type)]

@@ -377,6 +377,188 @@ end
     @test mv_code(s, :fixed) == "const fixed = UInt16[5, 6]"
 end
 
+@testitem "dict visual editor: requires explicit typed declarations" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
+    s = mv_session([
+        "settings = Dict{String, Int}(\"a\" => 1)",
+        "empty = Dict{String, Int}()",
+        "const fixed = Dict{Int8, UInt8}(1 => 2)",
+        "float32 = Dict{Float32, Float64}(1.5 => 2.5)",
+        "bools = Dict{Bool, String}(true => \"yes\")",
+        "int128 = Dict{Int128, UInt128}(1 => 2)",
+        "untyped_empty = Dict()",
+        "untyped_nonempty = Dict(\"a\" => 1)",
+        "any_value = Dict{String, Any}()",
+        "any_key = Dict{Any, Int}()",
+        "vector_value = Dict{String, Vector{Int}}()",
+        "char_key = Dict{Char, Int}('a' => 1)",
+        "commented = Dict{String, Int}(\"a\" => 1) # note",
+        "blocked = missing_name + Dict{String, Int}()",
+    ])
+
+    for name in (:settings, :empty, :fixed, :float32, :bools, :int128)
+        entry = mv_entry(s, name)
+        check = mv_check(s, name)
+        @test entry.visual_editor == DictEditor()
+        @test check.editable
+        @test check.reason === nothing
+    end
+    @test mv_check(s, :fixed).const_binding
+    @test !mv_check(s, :settings).const_binding
+
+    for name in (:untyped_empty, :untyped_nonempty, :any_value, :any_key,
+        :vector_value, :char_key, :commented, :blocked)
+        check = mv_check(s, name)
+        @test !check.editable
+        @test check.reason isa String
+        @test !isempty(check.reason)
+    end
+    for name in (:untyped_empty, :untyped_nonempty)
+        reason = lowercase(mv_check(s, name).reason)
+        @test occursin("declare", reason)
+        @test occursin("explicit", reason)
+    end
+    @test occursin("any", lowercase(mv_check(s, :any_value).reason))
+    @test occursin("any", lowercase(mv_check(s, :any_key).reason))
+    @test occursin("vector", lowercase(mv_check(s, :vector_value).reason))
+    @test occursin("char", lowercase(mv_check(s, :char_key).reason))
+    @test occursin("comment", lowercase(mv_check(s, :commented).reason))
+end
+
+@testitem "dict visual editor: write-back preserves types and no-op source" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
+    s = mv_session([
+        "settings = Dict{String, Int}(\"a\" => 1, \"b\" => 2)",
+        "const fixed = Dict{Int8, UInt8}(1 => 2)",
+        "empty=Dict{String,Int}()",
+        "float32 = Dict{Float32, Float64}(1.5 => 2.5)",
+        "int128 = Dict{Int128, UInt128}(1 => 2)",
+    ])
+
+    Sourcebooks.set_visual_value!(s, :settings, [["new", "3"], ["old", "4"]])
+    @test mv_code(s, :settings) ==
+        "settings = Dict{String, Int}(\"new\" => 3, \"old\" => 4)"
+    @test value(s, :settings) == Dict("new" => 3, "old" => 4)
+    @test typeof(value(s, :settings)) === Dict{String,Int}
+
+    Sourcebooks.set_visual_value!(s, :fixed, [["3", "4"]])
+    @test mv_code(s, :fixed) == "const fixed = Dict{Int8, UInt8}(3 => 4)"
+    @test value(s, :fixed) == Dict(Int8(3) => UInt8(4))
+    @test typeof(value(s, :fixed)) === Dict{Int8,UInt8}
+
+    Sourcebooks.set_visual_value!(s, :empty, [["a", "1"]])
+    @test mv_code(s, :empty) == "empty = Dict{String, Int}(\"a\" => 1)"
+    @test value(s, :empty) == Dict("a" => 1)
+    @test typeof(value(s, :empty)) === Dict{String,Int}
+
+    Sourcebooks.set_visual_value!(s, :float32, [[1.5, 2.5]])
+    @test mv_code(s, :float32) == "float32 = Dict{Float32, Float64}(1.5 => 2.5)"
+    @test value(s, :float32) == Dict(Float32(1.5) => 2.5)
+    @test typeof(value(s, :float32)) === Dict{Float32,Float64}
+
+    Sourcebooks.set_visual_value!(s, :int128,
+        [["123456789012345678901234567890", "340282366920938463463374607431768211455"]])
+    @test value(s, :int128) ==
+        Dict(Int128(123456789012345678901234567890) =>
+            UInt128(340282366920938463463374607431768211455))
+    @test typeof(value(s, :int128)) === Dict{Int128,UInt128}
+
+    s2 = mv_session(["empty=Dict{String,Int}()"])
+    Sourcebooks.set_visual_value!(s2, :empty, Any[])
+    @test mv_code(s2, :empty) == "empty=Dict{String,Int}()"
+end
+
+@testitem "dict visual editor: rejects type changes, bounds, and duplicate keys" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
+    s = mv_session([
+        "settings = Dict{String, Int}(\"a\" => 1)",
+        "fixed = Dict{Int8, UInt8}(1 => 2)",
+    ])
+
+    for raw in ([["a", "2.5"]], [[1, 2]], [["a", 2, 3]])
+        err = try
+            Sourcebooks.set_visual_value!(s, :settings, raw)
+            nothing
+        catch error
+            error
+        end
+        @test err isa ArgumentError
+        @test mv_code(s, :settings) == "settings = Dict{String, Int}(\"a\" => 1)"
+    end
+
+    err = try
+        Sourcebooks.set_visual_value!(s, :settings, [["a", "1"], ["a", "2"]])
+        nothing
+    catch error
+        error
+    end
+    @test err isa ArgumentError
+    @test occursin("duplicate", lowercase(sprint(showerror, err)))
+    @test mv_code(s, :settings) == "settings = Dict{String, Int}(\"a\" => 1)"
+
+    err = try
+        Sourcebooks.set_visual_value!(s, :fixed, [["129", "2"]])
+        nothing
+    catch error
+        error
+    end
+    @test err isa ArgumentError
+    @test occursin("range", lowercase(sprint(showerror, err)))
+    @test occursin("Int8", sprint(showerror, err))
+    @test mv_code(s, :fixed) == "fixed = Dict{Int8, UInt8}(1 => 2)"
+
+    err = try
+        Sourcebooks.set_visual_value!(s, :fixed, [["1", "-1"]])
+        nothing
+    catch error
+        error
+    end
+    @test err isa ArgumentError
+    @test occursin("negative", lowercase(sprint(showerror, err)))
+    @test mv_code(s, :fixed) == "fixed = Dict{Int8, UInt8}(1 => 2)"
+end
+
+@testitem "dict visual editor: payload metadata and session actions" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
+    s = mv_session([
+        "settings = Dict{String, Int8}(\"a\" => 1)",
+        "typed = Dict{UInt16, Int8}()",
+    ])
+
+    payload = Sourcebooks.catalog_state_payload(s)
+    by_name = Dict(entry["name"] => entry for entry in payload)
+    @test by_name["settings"]["visual_editor"]["kind"] == "dict"
+    @test by_name["settings"]["editable"] === true
+    @test by_name["typed"]["editable"] === true
+
+    data = Sourcebooks.session_read(s, "visual_edit_data",
+        Dict("name" => "settings"))
+    @test data["editor_kind"] == "dict"
+    @test data["key_kind"] == "string"
+    @test data["value_kind"] == "integer"
+    @test data["key_type"] == "String"
+    @test data["dict_value_type"] == "Int8"
+    @test !haskey(data, "key_min")
+    @test data["value_min"] == "-128"
+    @test data["value_max"] == "127"
+    @test data["entries"] == Any[Any["a", "1"]]
+
+    typed_data = Sourcebooks.session_read(s, "visual_edit_data",
+        Dict("name" => "typed"))
+    @test typed_data["key_min"] == "0"
+    @test typed_data["key_max"] == "65535"
+    @test typed_data["value_min"] == "-128"
+    @test typed_data["value_max"] == "127"
+    @test isempty(typed_data["entries"])
+
+    result = Sourcebooks.session_action!(s, "update_visual_value",
+        Dict("name" => "typed", "value" => [["5", "-2"]]))
+    @test result["cell_id"] == string(mv_entry(s, :typed).cell)
+    @test value(s, :typed) == Dict(UInt16(5) => Int8(-2))
+    @test mv_code(s, :typed) == "typed = Dict{UInt16, Int8}(5 => -2)"
+    @test mv_entry(s, :typed).value_type === Dict{UInt16,Int8}
+
+    @test_throws ArgumentError Sourcebooks.session_action!(s, "update_visual_value",
+        Dict("name" => "typed", "value" => [["65536", "1"]]))
+    @test mv_code(s, :typed) == "typed = Dict{UInt16, Int8}(5 => -2)"
+end
+
 @testitem "floating point visual editors: nonfinite literals" tags=[:visual_editors, :fast] setup=[MatrixVisualSetup] begin
     s = mv_session([
         "f16 = Float16[]",

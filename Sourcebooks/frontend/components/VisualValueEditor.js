@@ -29,6 +29,13 @@ function emptyFieldValue(kind) {
   return kind === "bool" ? false : "";
 }
 
+function scalarRange(min, max) {
+  const hasMin = min !== undefined && min !== null;
+  const hasMax = max !== undefined && max !== null;
+  if (!hasMin && !hasMax) return null;
+  return { min, max };
+}
+
 function dragOverClass(from, over, index) {
   if (from === null || from === undefined || over !== index || from === index) {
     return "";
@@ -457,7 +464,13 @@ export function VisualValueEditor({
     ? parseVectorRows(data.element_kind, items.map((item) => item.value))
     : null;
   const dictCheck = data?.editor_kind === "dict"
-    ? parseDictRows(data.key_kind, data.value_kind, dictRows)
+    ? parseDictRows(
+        data.key_kind,
+        data.value_kind,
+        dictRows,
+        scalarRange(data.key_min, data.key_max),
+        scalarRange(data.value_min, data.value_max),
+      )
     : null;
   const matrixCheck = data?.editor_kind === "matrix"
     ? parseMatrixRows(data.element_kind, matrixRows)
