@@ -1618,6 +1618,91 @@ button.sb-explorer-target > .sb-trace-tag {
   font-size: 0.85rem;
 }
 
+/* Shared completion popup styles for cell and visual value editors. */
+.cm-tooltip.cm-tooltip-autocomplete,
+.sb-value-completion-popup {
+  padding: 0.2rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 12px 30px rgb(0 0 0 / 30%);
+  color: var(--ink);
+}
+
+.sb-value-completion-popup {
+  position: fixed;
+  z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+.sb-value-completion-popup.above {
+  transform: translateY(-100%);
+}
+
+.cm-tooltip.cm-tooltip-autocomplete {
+  z-index: 10000;
+  overflow: hidden;
+}
+
+.cm-tooltip.cm-tooltip-autocomplete > ul {
+  display: flex;
+  flex-direction: column;
+  max-height: 14rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  font-family: inherit;
+}
+
+.sb-value-completion-option,
+.cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.3rem 0.45rem;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sb-value-completion-option.selected,
+.sb-value-completion-option:hover,
+.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected="true"],
+.cm-tooltip.cm-tooltip-autocomplete > ul > li:hover {
+  background: var(--code-bg);
+  color: var(--ink);
+}
+
+.sb-value-completion-label,
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionLabel {
+  min-width: 0;
+  font-family: var(--mono);
+}
+
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionLabel {
+  flex: 1 1 auto;
+}
+
+.sb-value-completion-detail,
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionDetail {
+  margin-left: auto;
+  color: var(--muted);
+  font-style: normal;
+  text-align: right;
+  white-space: nowrap;
+}
+
 /* Package status icons in the completion popup. */
 .cm-tooltip-autocomplete .cm-completionIcon[class*="package-"] {
   width: 1em;
@@ -2871,53 +2956,6 @@ button.sb-explorer-target > .sb-trace-tag {
 
 .sb-value-field input[aria-invalid="true"] {
   border-color: var(--error);
-}
-
-.sb-value-completion-popup {
-  position: fixed;
-  z-index: 10000;
-  display: flex;
-  flex-direction: column;
-  max-height: 14rem;
-  padding: 0.2rem;
-  overflow-y: auto;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--panel);
-  box-shadow: 0 12px 30px rgb(0 0 0 / 30%);
-}
-
-.sb-value-completion-popup.above {
-  transform: translateY(-100%);
-}
-
-.sb-value-completion-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  width: 100%;
-  padding: 0.3rem 0.45rem;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.sb-value-completion-option.selected,
-.sb-value-completion-option:hover {
-  background: var(--code-bg);
-}
-
-.sb-value-completion-label {
-  font-family: var(--mono);
-}
-
-.sb-value-completion-detail {
-  color: var(--muted);
 }
 
 .sb-value-checkbox {
