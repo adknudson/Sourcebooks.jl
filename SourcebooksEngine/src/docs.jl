@@ -81,6 +81,158 @@ function doc_html(workspace::Module, doc)
     return replace(html, prefix => "")
 end
 
+function html_text(text::AbstractString)
+    return replace(String(text),
+        '&' => "&amp;",
+        '<' => "&lt;",
+        '>' => "&gt;",
+        '"' => "&quot;",
+        '\'' => "&#39;",
+    )
+end
+
+function doc_target_reference(e)
+    e isa Symbol && return e
+    e isa Expr || return nothing
+    if e.head in (:(=), :function, :->, :where, :call, :(::), :curly, :(<:))
+        return isempty(e.args) ? nothing : doc_target_reference(e.args[1])
+    elseif e.head === :.
+        return length(e.args) == 2 && e.args[2] isa QuoteNode &&
+            e.args[2].value isa Symbol ? e : nothing
+    elseif e.head === :macro
+        inner = isempty(e.args) ? nothing : doc_target_reference(e.args[1])
+        return inner isa Symbol ? Symbol("@", inner) : nothing
+    elseif e.head === :struct
+        return length(e.args) >= 2 ? doc_target_reference(e.args[2]) : nothing
+    elseif e.head === :abstract || e.head === :primitive
+        return isempty(e.args) ? nothing : doc_target_reference(e.args[1])
+    elseif e.head === :module
+        return length(e.args) >= 2 ? doc_target_reference(e.args[2]) : nothing
+    elseif e.head === :const || e.head === :global
+        return isempty(e.args) ? nothing : doc_target_reference(e.args[1])
+    end
+    return nothing
+end
+
+function doc_macro_definition(expr)
+    while expr isa Expr && (expr.head === :toplevel || expr.head === :block)
+        inner = nothing
+        for arg in expr.args
+            arg isa LineNumberNode && continue
+            inner === nothing || return nothing
+            inner = arg
+        end
+        inner === nothing && return nothing
+        expr = inner
+    end
+    Meta.isexpr(expr, :macrocall) || return nothing
+    name = expr.args[1]
+    is_doc_macro = name === GlobalRef(Core, Symbol("@doc")) ||
+        name === GlobalRef(Base, Symbol("@doc")) ||
+        name === Symbol("@doc") ||
+        name == :(Core.var"@doc") ||
+        name == :(Base.var"@doc")
+    is_doc_macro || return nothing
+    length(expr.args) >= 4 || return nothing
+    return expr.args[end]
+end
+
+function doc_macro_target(expr)
+    def = doc_macro_definition(expr)
+    def === nothing && return nothing
+    return doc_target_reference(def)
+end
+
+"""
+    doc_binding_for_expression(workspace, expr)
+
+Return the documented binding that a top-level docstring expression defines.
+Return `nothing` when the expression is not a docstring or has no docs.
+"""
+function doc_binding_for_expression(workspace::Module, expr)
+    target = doc_macro_target(expr)
+    target === nothing && return nothing
+    binding = doc_binding(workspace, target)
+    binding === nothing && return nothing
+    doc_has_docs(binding) || return nothing
+    return binding
+end
+
+"""
+    doc_binding_output(binding)
+
+Render one documented binding as a cell output card. The card holds the
+binding title, which a reader sees in the cell, above the rendered doc HTML.
+"""
+function doc_binding_output(binding::Base.Docs.Binding)
+    doc = Base.invokelatest(Base.Docs.doc, binding)
+    title = doc_binding_title(binding.mod, binding)
+    body = doc_html(binding.mod, doc)
+    markup = "<div class=\"sb-docs-binding\"><span class=\"sb-docs-binding-title\">" *
+        html_text(title) * "</span>" * body * "</div>"
+    return Dict("mime" => "text/html", "body" => markup, "docstring" => true)
+end
+
+function doc_definition_signature(workspace::Module, def)
+    signature = try
+        Base.Docs.signature(def)
+    catch err
+        err isa InterruptException && rethrow()
+        return nothing
+    end
+    return try
+        Base.invokelatest(Core.eval, workspace, signature)
+    catch err
+        err isa InterruptException && rethrow()
+        nothing
+    end
+end
+
+"""
+    clear_cell_docstring!(workspace, code)
+
+Remove the docstring entry that a cell's code registered. Julia warns when a
+docstring replaces an existing entry; callers clear the old entry before they
+rerun the cell, as Pluto does when it deletes a cell's method docs.
+"""
+function clear_cell_docstring!(workspace::Module, code::AbstractString)
+    expr = try
+        Meta.parseall(String(code))
+    catch err
+        err isa InterruptException && rethrow()
+        return nothing
+    end
+    target = doc_macro_target(expr)
+    target === nothing && return nothing
+    binding = doc_binding(workspace, target)
+    binding === nothing && return nothing
+    meta = Base.Docs.meta(workspace; autoinit=false)
+    meta === nothing && return nothing
+    multidoc = get(meta, binding, nothing)
+    multidoc === nothing && return nothing
+
+    signature = doc_definition_signature(workspace, doc_macro_definition(expr))
+    if signature !== nothing && haskey(multidoc.docs, signature)
+        pop!(multidoc.docs, signature)
+        filter!(item -> item != signature, multidoc.order)
+    end
+    isempty(multidoc.docs) && delete!(meta, binding)
+    return nothing
+end
+
+function clear_cell_docstrings!(workspace::Module,
+    cells::AbstractDict{UUID,Cell}, affected::AbstractSet{UUID},
+)
+    Base.invokelatest() do
+        for id in affected
+            cell = get(cells, id, nothing)
+            cell === nothing && continue
+            clear_cell_docstring!(workspace, cell.code)
+        end
+    end
+    return nothing
+end
+
 function doc_keyword(query::AbstractString)
     occursin(r"^[A-Za-z_][A-Za-z_0-9]*$", query) || return nothing
     return get(Base.Docs.keywords, Symbol(query), nothing)

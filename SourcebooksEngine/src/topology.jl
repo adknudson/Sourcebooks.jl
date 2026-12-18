@@ -673,7 +673,10 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
         # The cell parses, so its definitions still block dependents. Keep it
         # in the graph but out of the run.
         multiple && (parse_errors[cell] = MultipleExpressionsError(cell))
-        symstate = ExpressionExplorer.compute_symbols_state(expr)
+        analysis_expr = doc_macro_definition(expr)
+        symstate = ExpressionExplorer.compute_symbols_state(
+            analysis_expr === nothing ? expr : analysis_expr,
+        )
         symstates[cell] = symstate
         node = ExpressionExplorer.ReactiveNode(symstate)
         nodes[cell] = node
