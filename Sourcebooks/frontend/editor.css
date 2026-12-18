@@ -1619,7 +1619,7 @@ button.sb-explorer-target > .sb-trace-tag {
 }
 
 /* Shared completion popup styles for cell and visual value editors. */
-.cm-tooltip.cm-tooltip-autocomplete,
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete,
 .sb-value-completion-popup {
   padding: 0.2rem;
   border: 1px solid var(--line);
@@ -1642,31 +1642,26 @@ button.sb-explorer-target > .sb-trace-tag {
   transform: translateY(-100%);
 }
 
-.cm-tooltip.cm-tooltip-autocomplete {
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete {
   z-index: 10000;
-  overflow: hidden;
 }
 
-.cm-tooltip.cm-tooltip-autocomplete > ul {
-  display: flex;
-  flex-direction: column;
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul {
+  height: auto;
+  max-width: min(700px, 95vw);
   max-height: 14rem;
+  min-width: 250px;
   margin: 0;
   padding: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   list-style: none;
   font-family: inherit;
 }
 
 .sb-value-completion-option,
-.cm-tooltip.cm-tooltip-autocomplete > ul > li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  width: 100%;
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li {
   padding: 0.3rem 0.45rem;
-  border: 0;
   border-radius: 4px;
   background: transparent;
   color: var(--ink);
@@ -1676,31 +1671,50 @@ button.sb-explorer-target > .sb-trace-tag {
   cursor: pointer;
 }
 
+.sb-value-completion-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  border: 0;
+}
+
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  display: block;
+  width: auto;
+}
+
 .sb-value-completion-option.selected,
 .sb-value-completion-option:hover,
-.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected="true"],
-.cm-tooltip.cm-tooltip-autocomplete > ul > li:hover {
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected="true"],
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li:hover {
   background: var(--code-bg);
   color: var(--ink);
 }
 
 .sb-value-completion-label,
-.cm-tooltip.cm-tooltip-autocomplete .cm-completionLabel {
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete .cm-completionLabel {
   min-width: 0;
   font-family: var(--mono);
 }
 
-.cm-tooltip.cm-tooltip-autocomplete .cm-completionLabel {
-  flex: 1 1 auto;
-}
-
 .sb-value-completion-detail,
-.cm-tooltip.cm-tooltip-autocomplete .cm-completionDetail {
-  margin-left: auto;
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete .cm-completionDetail {
   color: var(--muted);
   font-style: normal;
-  text-align: right;
   white-space: nowrap;
+}
+
+.sb-value-completion-detail {
+  margin-left: auto;
+  text-align: right;
+}
+
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete .cm-completionDetail {
+  float: right;
+  margin-left: 0.75rem;
+  text-align: right;
 }
 
 /* Package status icons in the completion popup. */
