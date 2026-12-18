@@ -4,6 +4,7 @@ import htm from "htm";
 import DOMPurify from "../imports/DOMPurify.js";
 import { docsQuery } from "../common/JuliaNames.js";
 import { typesetMath } from "../common/SetupMathJax.js";
+import { highlightCodeBlocks } from "../common/SyntaxHighlight.js";
 
 const html = htm.bind(h);
 const SEARCH_DELAY_MS = 250;
@@ -38,7 +39,9 @@ export function DocsPanel({ docs, onSearch, onClose = null }) {
     : "", [body]);
 
   useEffect(() => {
-    if (markup) typesetMath(bodyRef.current);
+    if (!markup) return;
+    highlightCodeBlocks(bodyRef.current);
+    typesetMath(bodyRef.current);
   }, [markup]);
 
   const search = (value) => {
