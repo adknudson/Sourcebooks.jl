@@ -36,19 +36,6 @@ function scalarRange(min, max) {
   return { min, max };
 }
 
-function rangePlaceholder(min, max) {
-  const range = scalarRange(min, max);
-  if (!range) return "";
-  if (range.min !== undefined && range.min !== null &&
-      range.max !== undefined && range.max !== null) {
-    return `${range.min} to ${range.max}`;
-  }
-  if (range.min !== undefined && range.min !== null) {
-    return `From ${range.min}`;
-  }
-  return `Up to ${range.max}`;
-}
-
 function dragOverClass(from, over, index) {
   if (from === null || from === undefined || over !== index || from === index) {
     return "";
@@ -844,7 +831,6 @@ export function VisualValueEditor({
                   symbols=${symbols}
                   requestSymbols=${requestSymbols}
                   label="Key"
-                  placeholder=${rangePlaceholder(data.key_min, data.key_max)}
                   fieldId=${`${index}:0`}
                   invalid=${keyInvalid}
                   onChange=${(value) => updateDictRow(index, "key", value)}
@@ -855,7 +841,6 @@ export function VisualValueEditor({
                   symbols=${symbols}
                   requestSymbols=${requestSymbols}
                   label="Value"
-                  placeholder=${rangePlaceholder(data.value_min, data.value_max)}
                   fieldId=${`${index}:1`}
                   invalid=${valueInvalid}
                   onChange=${(value) => updateDictRow(index, "value", value)}
