@@ -46,6 +46,52 @@ export function parseScalar(kind, input) {
 }
 
 /**
+ * Find the neighboring field an arrow key should focus in a visual editor grid.
+ *
+ * Left and right only leave a field when the caret is at the matching edge.
+ * Vectors have one column, so those keys never move between entries.
+ *
+ * @param {{
+ *   rows: number,
+ *   columns: number,
+ *   row: number,
+ *   column: number,
+ *   key: string,
+ *   atStart?: boolean,
+ *   atEnd?: boolean,
+ * }} position
+ * @returns {{ row: number, column: number } | null}
+ */
+export function arrowNavigationTarget({
+  rows,
+  columns,
+  row,
+  column,
+  key,
+  atStart = false,
+  atEnd = false,
+}) {
+  if (![rows, columns, row, column].every(Number.isInteger)) return null;
+  if (row < 0 || row >= rows || column < 0 || column >= columns) return null;
+  let nextRow = row;
+  let nextColumn = column;
+  if (key === "ArrowUp") {
+    nextRow -= 1;
+  } else if (key === "ArrowDown") {
+    nextRow += 1;
+  } else if (key === "ArrowLeft" && columns > 1 && atStart) {
+    nextColumn -= 1;
+  } else if (key === "ArrowRight" && columns > 1 && atEnd) {
+    nextColumn += 1;
+  } else {
+    return null;
+  }
+  if (nextRow < 0 || nextRow >= rows) return null;
+  if (nextColumn < 0 || nextColumn >= columns) return null;
+  return { row: nextRow, column: nextColumn };
+}
+
+/**
  * Move one list item to another drag position, keeping the same array identity
  * when the move is a no-op.
  *

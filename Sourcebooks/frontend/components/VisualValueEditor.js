@@ -9,6 +9,7 @@ import {
 import {
   addMatrixColumn,
   addMatrixRow,
+  arrowNavigationTarget,
   moveListItem,
   moveMatrixColumn,
   moveMatrixRow,
@@ -45,6 +46,7 @@ function ScalarField({
   label = "",
   placeholder = "",
   bare = false,
+  fieldId = "",
 }) {
   const inputRef = useRef(null);
   const pendingSelectionRef = useRef(null);
@@ -140,7 +142,9 @@ function ScalarField({
         completions.options.length);
       return;
     }
-    if (completions && event.key === "Enter") {
+    const plainEnter = !event.ctrlKey && !event.metaKey &&
+      !event.altKey && !event.shiftKey;
+    if (completions && event.key === "Enter" && plainEnter) {
       event.preventDefault();
       const option = completions.options[completionIndex] ?? completions.options[0];
       if (option) applyCompletion(completions, option, completionIndex);
@@ -209,12 +213,14 @@ function ScalarField({
       return html`
         <input type="checkbox" class="sb-value-grid-checkbox"
           checked=${Boolean(value)} aria-label=${label || "Value"}
+          data-sb-value-field=${fieldId || undefined}
           onChange=${(event) => onChange(event.currentTarget.checked)} />
       `;
     }
     return html`
       <label class="sb-value-checkbox">
         <input type="checkbox" checked=${Boolean(value)}
+          data-sb-value-field=${fieldId || undefined}
           onChange=${(event) => onChange(event.currentTarget.checked)} />
         <span>${label || "Value"}</span>
       </label>
@@ -245,6 +251,7 @@ function ScalarField({
       placeholder=${placeholder}
       aria-label=${bare ? (label || undefined) : undefined}
       aria-invalid=${invalid ? "true" : undefined}
+      data-sb-value-field=${fieldId || undefined}
       onKeyDown=${handleKeyDown}
       onInput=${onInput}
       onBlur=${onBlur}
@@ -323,6 +330,27 @@ export function VisualValueEditor({
   const [symbols, setSymbols] = useState(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [pendingFocus, setPendingFocus] = useState(
+    /** @type {{ row: number, column: number, caret: "start" | "end" } | null} */ (null),
+  );
+  const formRef = useRef(/** @type {HTMLFormElement | null} */ (null));
+  const saveRef = useRef(/** @type {(() => void) | null} */ (null));
+  const savingRef = useRef(false);
+
+  const focusField = (row, column, caret = "end") => {
+    const field = formRef.current?.querySelector(
+      `[data-sb-value-field="${row}:${column}"]`,
+    );
+    if (!(field instanceof HTMLInputElement)) return false;
+    field.focus();
+    if (field.type !== "checkbox") {
+      const position = caret === "start" ? 0 : field.value.length;
+      field.setSelectionRange(position, position);
+    }
+    field.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    return true;
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -349,6 +377,8 @@ export function VisualValueEditor({
     setLoading(true);
     setLoadError("");
     setSaveError("");
+    setSaved(false);
+    setPendingFocus(null);
     setData(null);
     setItems([]);
     setDictRows([]);
@@ -396,7 +426,24 @@ export function VisualValueEditor({
   }, [target.name, request]);
 
   useEffect(() => {
+    setSaved(false);
+  }, [items, dictRows, matrixRows, matrixColumns]);
+
+  useEffect(() => {
+    if (!pendingFocus) return;
+    if (focusField(pendingFocus.row, pendingFocus.column, pendingFocus.caret)) {
+      setPendingFocus(null);
+    }
+  }, [pendingFocus, items, dictRows, matrixRows, matrixColumns, data]);
+
+  useEffect(() => {
     const onKeyDown = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        event.stopPropagation();
+        saveRef.current?.();
+        return;
+      }
       if (event.key === "Escape" && !saving) {
         event.stopPropagation();
         onClose();
@@ -466,15 +513,55 @@ export function VisualValueEditor({
         : row));
   };
 
-  const handleAddMatrixRow = () => {
-    if (!data) return;
+  const appendVectorItem = () => {
+    if (!data) return -1;
+    const row = items.length;
+    setItems((current) => [...current, {
+      id: nextRowId++,
+      value: emptyFieldValue(data.element_kind),
+    }]);
+    return row;
+  };
+
+  const appendDictRow = () => {
+    if (!data) return -1;
+    const row = dictRows.length;
+    setDictRows((current) => [...current, {
+      id: nextRowId++,
+      key: emptyFieldValue(data.key_kind),
+      value: emptyFieldValue(data.value_kind),
+    }]);
+    return row;
+  };
+
+  const appendMatrixRow = () => {
+    if (!data) return -1;
     const fill = emptyFieldValue(data.element_kind);
     if (matrixRows.length === 0 && matrixColumns === 0) {
       setMatrixColumns(1);
       setMatrixRows([[fill]]);
-      return;
+      return 0;
     }
-    setMatrixRows(addMatrixRow(matrixRows, matrixColumns, fill));
+    const next = addMatrixRow(matrixRows, matrixColumns, fill);
+    setMatrixRows(next);
+    return next.length - 1;
+  };
+
+  const handleAddMatrixRow = () => {
+    appendMatrixRow();
+  };
+
+  const handleAddRowShortcut = () => {
+    if (!data || savingRef.current) return;
+    let row = -1;
+    if (data.editor_kind === "vector") {
+      row = appendVectorItem();
+    } else if (data.editor_kind === "dict") {
+      row = appendDictRow();
+    } else if (data.editor_kind === "matrix") {
+      row = appendMatrixRow();
+    }
+    if (row >= 0) setPendingFocus({ row, column: 0, caret: "end" });
   };
 
   const handleRemoveMatrixRow = (index) => {
@@ -542,9 +629,8 @@ export function VisualValueEditor({
     setMatrixDragOver(null);
   };
 
-  const handleSubmit = async (event) => {
-    event.preventDefault();
-    if (!data || saving) return;
+  const saveValue = async (closeOnSuccess) => {
+    if (!data || savingRef.current) return;
     let payloadValue;
     if (data.editor_kind === "vector") {
       if (!vectorCheck?.ok) return;
@@ -560,17 +646,99 @@ export function VisualValueEditor({
     } else {
       return;
     }
+    savingRef.current = true;
     setSaving(true);
     setSaveError("");
+    setSaved(false);
     try {
       await sendAction("update_visual_value",
         { name: data.name, value: payloadValue }, { quiet: true });
-      onClose();
+      if (closeOnSuccess) {
+        onClose();
+      } else {
+        setSaved(true);
+      }
     } catch (error) {
       setSaveError(error?.message || "Could not save this value.");
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
+  };
+
+  saveRef.current = () => {
+    saveValue(true);
+  };
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    await saveValue(true);
+  };
+
+  const handleDialogKeyDown = (event) => {
+    if (event.defaultPrevented) return;
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    const fieldId = target.dataset.sbValueField;
+    if (!fieldId) return;
+
+    if (event.key === "Enter") {
+      // Enter on a field must never submit the form by accident.
+      event.preventDefault();
+      const modifier = event.ctrlKey || event.metaKey;
+      if (modifier && !event.shiftKey && !event.altKey) {
+        handleAddRowShortcut();
+      } else if (event.shiftKey && !modifier && !event.altKey) {
+        saveValue(false);
+      }
+      return;
+    }
+
+    const plainArrow = !event.ctrlKey && !event.metaKey &&
+      !event.altKey && !event.shiftKey &&
+      (event.key === "ArrowUp" || event.key === "ArrowDown" ||
+        event.key === "ArrowLeft" || event.key === "ArrowRight");
+    if (!plainArrow) return;
+
+    const [row, column] = fieldId.split(":").map(Number);
+    if (!Number.isInteger(row) || !Number.isInteger(column)) return;
+    const rows = data?.editor_kind === "vector"
+      ? items.length
+      : data?.editor_kind === "dict"
+        ? dictRows.length
+        : data?.editor_kind === "matrix"
+          ? matrixRows.length
+          : 0;
+    const columns = data?.editor_kind === "dict"
+      ? 2
+      : data?.editor_kind === "matrix"
+        ? matrixColumns
+        : 1;
+    const checkbox = target.type === "checkbox";
+    let atStart = checkbox;
+    let atEnd = checkbox;
+    if (!checkbox) {
+      const start = target.selectionStart ?? target.value.length;
+      const end = target.selectionEnd ?? target.value.length;
+      if (start !== end) return;
+      atStart = start === 0;
+      atEnd = end === target.value.length;
+    }
+    const next = arrowNavigationTarget({
+      rows,
+      columns,
+      row,
+      column,
+      key: event.key,
+      atStart,
+      atEnd,
+    });
+    if (!next) return;
+    event.preventDefault();
+    const caret = event.key === "ArrowUp" || event.key === "ArrowLeft"
+      ? "end"
+      : "start";
+    focusField(next.row, next.column, caret);
   };
 
   const vectorFields = data?.editor_kind === "vector" ? html`
@@ -605,6 +773,7 @@ export function VisualValueEditor({
                 symbols=${symbols}
                 requestSymbols=${requestSymbols}
                 label=${`Item ${index + 1}`}
+                fieldId=${`${index}:0`}
                 invalid=${Boolean(vectorCheck?.errors?.[index])}
                 onChange=${(value) => updateItem(index, value)}
               />
@@ -625,11 +794,8 @@ export function VisualValueEditor({
           : null}
       </div>
       <button type="button" class="sb-value-grid-add"
-        aria-label="Add item" title="Add item"
-        onClick=${() => setItems((current) => [...current, {
-          id: nextRowId++,
-          value: emptyFieldValue(data.element_kind),
-        }])}>+</button>
+        aria-label="Add item" title="Add item (Ctrl+Enter)"
+        onClick=${() => appendVectorItem()}>+</button>
     </div>
   ` : null;
 
@@ -652,6 +818,7 @@ export function VisualValueEditor({
                   symbols=${symbols}
                   requestSymbols=${requestSymbols}
                   label="Key"
+                  fieldId=${`${index}:0`}
                   invalid=${keyInvalid}
                   onChange=${(value) => updateDictRow(index, "key", value)}
                 />
@@ -661,6 +828,7 @@ export function VisualValueEditor({
                   symbols=${symbols}
                   requestSymbols=${requestSymbols}
                   label="Value"
+                  fieldId=${`${index}:1`}
                   invalid=${valueInvalid}
                   onChange=${(value) => updateDictRow(index, "value", value)}
                 />
@@ -680,12 +848,8 @@ export function VisualValueEditor({
             `;
           })}
     </div>
-    <button type="button" class="secondary"
-      onClick=${() => setDictRows((current) => [...current, {
-        id: nextRowId++,
-        key: emptyFieldValue(data.key_kind),
-        value: emptyFieldValue(data.value_kind),
-      }])}>Add row</button>
+    <button type="button" class="secondary" title="Add row (Ctrl+Enter)"
+      onClick=${() => appendDictRow()}>Add row</button>
   ` : null;
 
   const matrixFields = data?.editor_kind === "matrix" ? html`
@@ -767,6 +931,7 @@ export function VisualValueEditor({
                         symbols=${symbols}
                         requestSymbols=${requestSymbols}
                         label=${`Row ${rowIndex + 1}, column ${columnIndex + 1}`}
+                        fieldId=${`${rowIndex}:${columnIndex}`}
                         invalid=${Boolean(matrixCheck?.errors?.[rowIndex]?.[columnIndex])}
                         onChange=${(value) =>
                           updateMatrixCell(rowIndex, columnIndex, value)}
@@ -790,7 +955,7 @@ export function VisualValueEditor({
           : null}
       </div>
       <div class="sb-value-matrix-actions">
-        <button type="button" class="secondary" title="Add row"
+        <button type="button" class="secondary" title="Add row (Ctrl+Enter)"
           onClick=${handleAddMatrixRow}>Add row</button>
         <button type="button" class="secondary" title="Add column"
           onClick=${handleAddMatrixColumn}>Add column</button>
@@ -804,16 +969,13 @@ export function VisualValueEditor({
 
   const form = html`
     <form
+      ref=${formRef}
       class="sb-value-dialog"
       role="dialog"
       aria-modal="true"
       aria-label=${`Edit ${target.name}`}
       onSubmit=${handleSubmit}
-      onKeyDown=${(event) => {
-        if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
-          event.preventDefault();
-        }
-      }}
+      onKeyDown=${handleDialogKeyDown}
       onClick=${(event) => event.stopPropagation()}
     >
       <header class="sb-value-header">
@@ -853,9 +1015,13 @@ export function VisualValueEditor({
                       : null}
                   </div>
                   <footer class="sb-value-footer">
+                    ${saved
+                      ? html`<span class="sb-value-saved" role="status">Saved</span>`
+                      : null}
                     <button type="button" class="secondary" disabled=${saving}
                       onClick=${onClose}>Cancel</button>
-                    <button type="submit" disabled=${saving}>
+                    <button type="submit" disabled=${saving}
+                      title="Save and close (Ctrl+S)">
                       ${saving ? "Saving…" : "Save"}
                     </button>
                   </footer>

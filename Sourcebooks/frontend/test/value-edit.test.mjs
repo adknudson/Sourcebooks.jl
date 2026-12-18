@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   addMatrixColumn,
   addMatrixRow,
+  arrowNavigationTarget,
   moveListItem,
   moveMatrixColumn,
   moveMatrixRow,
@@ -128,6 +129,70 @@ test("moveMatrixRow and moveMatrixColumn reorder the grid", () => {
   assert.equal(moveMatrixColumn(rows, 1, 1), rows);
   assert.equal(moveMatrixColumn(rows, 9, 0), rows);
   assert.equal(moveMatrixColumn([], 0, 1).length, 0);
+});
+
+test("arrowNavigationTarget moves vertically inside a one-column vector", () => {
+  const base = { rows: 3, columns: 1, row: 1, column: 0 };
+  assert.deepEqual(arrowNavigationTarget({ ...base, key: "ArrowUp" }),
+    { row: 0, column: 0 });
+  assert.deepEqual(arrowNavigationTarget({ ...base, key: "ArrowDown" }),
+    { row: 2, column: 0 });
+  assert.equal(arrowNavigationTarget({
+    ...base, row: 0, key: "ArrowUp",
+  }), null);
+  assert.equal(arrowNavigationTarget({
+    ...base, row: 2, key: "ArrowDown",
+  }), null);
+  assert.equal(arrowNavigationTarget({
+    ...base, key: "ArrowLeft", atStart: true, atEnd: true,
+  }), null);
+  assert.equal(arrowNavigationTarget({
+    ...base, key: "ArrowRight", atStart: true, atEnd: true,
+  }), null);
+});
+
+test("arrowNavigationTarget moves across dictionary and matrix columns at caret edges", () => {
+  const dict = { rows: 2, columns: 2, row: 0, column: 1 };
+  assert.deepEqual(arrowNavigationTarget({
+    ...dict, key: "ArrowLeft", atStart: true, atEnd: false,
+  }), { row: 0, column: 0 });
+  assert.equal(arrowNavigationTarget({
+    ...dict, key: "ArrowLeft", atStart: false, atEnd: false,
+  }), null);
+  assert.deepEqual(arrowNavigationTarget({
+    ...dict, row: 0, column: 0, key: "ArrowRight", atStart: false, atEnd: true,
+  }), { row: 0, column: 1 });
+  assert.equal(arrowNavigationTarget({
+    ...dict, row: 1, column: 1, key: "ArrowRight", atStart: true, atEnd: true,
+  }), null);
+  assert.deepEqual(arrowNavigationTarget({
+    ...dict, row: 1, column: 0, key: "ArrowUp",
+  }), { row: 0, column: 0 });
+
+  const matrix = { rows: 2, columns: 3, row: 1, column: 0 };
+  assert.deepEqual(arrowNavigationTarget({
+    ...matrix, key: "ArrowRight", atEnd: true,
+  }), { row: 1, column: 1 });
+  assert.equal(arrowNavigationTarget({
+    ...matrix, key: "ArrowRight", atEnd: false,
+  }), null);
+  assert.equal(arrowNavigationTarget({
+    ...matrix, key: "ArrowLeft", atStart: true,
+  }), null);
+  assert.deepEqual(arrowNavigationTarget({
+    ...matrix, row: 0, column: 2, key: "ArrowDown",
+  }), { row: 1, column: 2 });
+  assert.equal(arrowNavigationTarget({
+    ...matrix, row: 1, column: 2, key: "ArrowDown",
+  }), null);
+});
+
+test("arrowNavigationTarget rejects invalid grid positions", () => {
+  const base = { rows: 2, columns: 2, row: 0, column: 0, key: "ArrowDown" };
+  assert.equal(arrowNavigationTarget({ ...base, row: -1 }), null);
+  assert.equal(arrowNavigationTarget({ ...base, column: 2 }), null);
+  assert.equal(arrowNavigationTarget({ ...base, rows: 0 }), null);
+  assert.equal(arrowNavigationTarget({ ...base, key: "Tab" }), null);
 });
 
 test("moveListItem reorders items by drag position", () => {
