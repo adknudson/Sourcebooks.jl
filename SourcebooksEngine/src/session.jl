@@ -319,8 +319,8 @@ function evaluate_cell!(methods_by_cell::Dict{UUID,Set{Method}}, workspace::Modu
         isempty(found) || (methods_by_cell[cell.id] = found)
     end
     if failure === nothing && parsed !== nothing
-        binding = Base.invokelatest(doc_binding_for_expression, workspace, parsed)
-        binding === nothing || (output = binding)
+        doc = Base.invokelatest(doc_cellstring_for_expression, workspace, parsed)
+        doc === nothing || (output = doc)
     end
     return output, failure, logs
 end

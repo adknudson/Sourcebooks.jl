@@ -111,6 +111,68 @@ end
     @test isempty(s.logs[id])
 end
 
+@testitem "session_open: function cells show a method summary when undocumented" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+    id = UUID("75000000-0000-4000-8000-000000000001")
+    cell = Cell("my_function(x) = 3x"; id=id, sheet="main.jl")
+    s = open_project(write_temp_project([Sourcebooks.SheetFile("main.jl"; cells=[cell])]))
+
+    output = Sourcebooks.cell_state_payload(s, cell)["output"]
+    @test output["mime"] == "text/html"
+    @test output["function_output"] === true
+    @test occursin("my_function (generic function with 1 method)", output["body"])
+    @test occursin("<li><code>my_function(x)</code></li>", output["body"])
+
+    alias_cell = Cell("alias_function = my_function"; sheet="main.jl")
+    s_alias = open_project(write_temp_project([
+        Sourcebooks.SheetFile("main.jl"; cells=[Cell("my_function(x) = 3x"; sheet="main.jl"), alias_cell]),
+    ]))
+    alias_output = Sourcebooks.cell_state_payload(s_alias, alias_cell)["output"]
+    @test alias_output["mime"] == "text/plain"
+    @test get(alias_output, "function_output", false) === false
+
+    documented_id = UUID("75000000-0000-4000-8000-000000000002")
+    documented = Cell(
+        "\"\"\"\n    documented(x)\n\nDocumented function.\n\"\"\"\ndocumented(x) = 4x";
+        id=documented_id, sheet="main.jl",
+    )
+    s2 = open_project(write_temp_project([
+        Sourcebooks.SheetFile("main.jl"; cells=[documented]),
+    ]))
+    output2 = Sourcebooks.cell_state_payload(s2, documented)["output"]
+    @test output2["docstring"] === true
+    @test get(output2, "function_output", false) === false
+
+    value_cell = Cell(
+        "\"\"\"\nThis should not render.\n\"\"\"\nleft_sum = 5";
+        sheet="main.jl",
+    )
+    s3 = open_project(write_temp_project([
+        Sourcebooks.SheetFile("main.jl"; cells=[value_cell]),
+    ]))
+    value_output = Sourcebooks.cell_state_payload(s3, value_cell)["output"]
+    @test value_output["mime"] == "text/plain"
+    @test value_output["body"] == "5"
+    @test get(value_output, "docstring", false) === false
+
+    first_cell = Cell(
+        "\"\"\"\nFirst method docs.\n\"\"\"\nexpected_value(p, x) = p * x";
+        sheet="main.jl",
+    )
+    second_cell = Cell(
+        "\"\"\"\nSecond method docs.\n\"\"\"\nfunction expected_value(ps::AbstractVector, xs::AbstractVector)\n    dot(ps, xs)\nend";
+        sheet="main.jl",
+    )
+    s4 = open_project(write_temp_project([
+        Sourcebooks.SheetFile("main.jl"; cells=[first_cell, second_cell]),
+    ]))
+    first_output = Sourcebooks.cell_state_payload(s4, first_cell)["output"]
+    second_output = Sourcebooks.cell_state_payload(s4, second_cell)["output"]
+    @test occursin("First method docs.", first_output["body"])
+    @test !occursin("Second method docs.", first_output["body"])
+    @test occursin("Second method docs.", second_output["body"])
+    @test !occursin("First method docs.", second_output["body"])
+end
+
 @testitem "session_open: inspection reports the declared cell effect" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
     volatile_cell = Cell("seed = 1"; metadata=Dict("effect" => "volatile"))
     plain_cell = Cell("value = 2")

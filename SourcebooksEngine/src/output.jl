@@ -7,6 +7,7 @@ const TREE_MIME = "application/vnd.sourcebooks.tree"
 const TREE_DISPLAY_LIMIT = 30
 const TREE_MAX_DEPTH = 3
 const TREE_FIELD_BYTES = 120
+const MAX_FUNCTION_METHODS = 30
 const OUTPUT_MIMES = (MIME"text/html"(), MIME"image/svg+xml"(), MIME"image/png"(),
     MIME"text/markdown"(), MIME"text/plain"())
 
@@ -354,8 +355,41 @@ function render_mime(value, mime::MIME)
     return Dict("mime" => "text/html", "body" => text)
 end
 
-function render_cell_output(value::Base.Docs.Binding; table_rows::Int=TABLE_PAGE_ROWS)
+function render_cell_output(value::CellDocstring; table_rows::Int=TABLE_PAGE_ROWS)
     return doc_binding_output(value)
+end
+
+function method_signature(method::Method)
+    return try
+        sprint(io -> show(IOContext(io, :print_method_signature_only => true),
+            MIME"text/plain"(), method))
+    catch err
+        err isa InterruptException && rethrow()
+        string(method.name)
+    end
+end
+
+function function_output(value::Function)
+    summary = try
+        sprint(show, MIME"text/plain"(), value)
+    catch err
+        err isa InterruptException && rethrow()
+        string(value)
+    end
+    signatures = sort!(String[method_signature(method) for method in methods(value)])
+    shown = signatures[1:min(length(signatures), MAX_FUNCTION_METHODS)]
+    markup = "<div class=\"sb-function-output\"><div class=\"sb-function-summary\">" *
+        html_text(summary) * "</div>"
+    if !isempty(shown)
+        markup *= "<ul class=\"sb-function-methods\">" *
+            join(("<li><code>" * html_text(signature) * "</code></li>" for signature in shown)) *
+            "</ul>"
+    end
+    hidden = length(signatures) - length(shown)
+    hidden > 0 && (markup *= "<p class=\"sb-output-note\">$(hidden) more method" *
+        (hidden == 1 ? "" : "s") * " omitted.</p>")
+    markup *= "</div>"
+    return Dict("mime" => "text/html", "body" => markup, "function_output" => true)
 end
 
 function render_cell_output(value; table_rows::Int=TABLE_PAGE_ROWS)
