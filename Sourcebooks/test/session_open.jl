@@ -122,6 +122,14 @@ end
     @test occursin("my_function (generic function with 1 method)", output["body"])
     @test occursin("<li><code>my_function(x)</code></li>", output["body"])
 
+    alias_cell = Cell("alias_function = my_function"; sheet="main.jl")
+    s_alias = open_project(write_temp_project([
+        Sourcebooks.SheetFile("main.jl"; cells=[Cell("my_function(x) = 3x"; sheet="main.jl"), alias_cell]),
+    ]))
+    alias_output = Sourcebooks.cell_state_payload(s_alias, alias_cell)["output"]
+    @test alias_output["mime"] == "text/plain"
+    @test get(alias_output, "function_output", false) === false
+
     documented_id = UUID("75000000-0000-4000-8000-000000000002")
     documented = Cell(
         "\"\"\"\n    documented(x)\n\nDocumented function.\n\"\"\"\ndocumented(x) = 4x";

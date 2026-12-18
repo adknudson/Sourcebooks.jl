@@ -392,10 +392,6 @@ function function_output(value::Function)
     return Dict("mime" => "text/html", "body" => markup, "function_output" => true)
 end
 
-function render_cell_output(value::Function; table_rows::Int=TABLE_PAGE_ROWS)
-    return Base.invokelatest(function_output, value)
-end
-
 function render_cell_output(value; table_rows::Int=TABLE_PAGE_ROWS)
     value === nothing && return nothing
     return Base.invokelatest() do

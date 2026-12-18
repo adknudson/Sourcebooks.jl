@@ -156,12 +156,27 @@ function visible_cell_output(session::Session, cell::Cell)
     return get(session.outputs, cell.id, nothing)
 end
 
+function cell_defines_function(session::Session, cell::Cell)
+    nodes = session.topology.topology.nodes
+    haskey(nodes, cell) || return false
+    node = nodes[cell]
+    return !isempty(node.funcdefs_with_signatures) ||
+        !isempty(node.funcdefs_without_signatures)
+end
+
+function render_cell_value(session::Session, cell::Cell, value; table_rows::Int=TABLE_PAGE_ROWS)
+    if value isa Function && cell_defines_function(session, cell)
+        return Base.invokelatest(function_output, value)
+    end
+    return render_cell_output(value; table_rows=table_rows)
+end
+
 function rendered_cell_output(session::Session, cell::Cell,
     cache::Union{Nothing,PayloadCache}=nothing; table_rows::Int=TABLE_PAGE_ROWS,
 )
     value = visible_cell_output(session, cell)
     value === nothing && return nothing
-    cache === nothing && return render_cell_output(value; table_rows=table_rows)
+    cache === nothing && return render_cell_value(session, cell, value; table_rows=table_rows)
 
     run_id = get(session.output_runs, cell.id, 0)
     key = output_render_key(table_rows)
@@ -171,7 +186,7 @@ function rendered_cell_output(session::Session, cell::Cell,
         return cached.output
     end
 
-    rendered = render_cell_output(value; table_rows=table_rows)
+    rendered = render_cell_value(session, cell, value; table_rows=table_rows)
     cache_put!(cache.rendered, cell.id,
         RenderedOutputEntry(run_id, key, value, rendered), cache.max_entries)
     return rendered
@@ -485,7 +500,7 @@ function print_card_payload(session::Session, id::UUID)
         "id" => string(id),
         "metadata" => Dict(key => cell.metadata[key] for key in ("title", "width") if haskey(cell.metadata, key)),
         "definitions" => [string(sym) for sym in inspect(session, id).definitions],
-        "output" => render_cell_output(visible_cell_output(session, cell); table_rows=PRINT_TABLE_ROWS),
+        "output" => rendered_cell_output(session, cell; table_rows=PRINT_TABLE_ROWS),
         "error" => cell_error_payload(session, cell, status),
     )
 end
