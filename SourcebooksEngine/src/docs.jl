@@ -170,7 +170,7 @@ function doc_binding_output(binding::Base.Docs.Binding)
     body = doc_html(binding.mod, doc)
     markup = "<div class=\"sb-docs-binding\"><span class=\"sb-docs-binding-title\">" *
         html_text(title) * "</span>" * body * "</div>"
-    return Dict("mime" => "text/html", "body" => markup)
+    return Dict("mime" => "text/html", "body" => markup, "docstring" => true)
 end
 
 function doc_definition_signature(workspace::Module, def)

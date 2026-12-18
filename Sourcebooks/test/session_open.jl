@@ -99,6 +99,7 @@ end
 
     output = Sourcebooks.cell_state_payload(s, cell)["output"]
     @test output["mime"] == "text/html"
+    @test output["docstring"] === true
     @test occursin("sb-docs-binding-title\">my_function<", output["body"])
     @test occursin("my_function&#40;x&#41;", output["body"])
     @test occursin("my function does 3 times x", output["body"])

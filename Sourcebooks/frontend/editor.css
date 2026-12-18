@@ -1098,6 +1098,12 @@ button.sb-explorer-target > .sb-trace-tag {
   height: 1px;
 }
 
+.sb-cell-output.docstring-output .sb-output-body,
+.sb-cell-output.docstring-output .sb-output-html {
+  max-height: none;
+  overflow: visible;
+}
+
 .sb-docs-binding {
   position: relative;
   margin: 0.75rem 0 0.25rem;

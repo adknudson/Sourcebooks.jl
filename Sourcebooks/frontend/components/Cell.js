@@ -123,6 +123,7 @@ export function Cell({
   const richOutput = hasOutput &&
     result.output.mime !== "text/plain" &&
     result.output.mime !== "application/vnd.sourcebooks.tree";
+  const docstringOutput = hasOutput && result.output.docstring === true;
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -318,7 +319,9 @@ export function Cell({
       <div class="sb-cell-body">
         ${hasOutput
           ? html`
-              <div class=${richOutput ? "sb-cell-output rich-output" : "sb-cell-output"}>
+              <div class=${richOutput
+                ? `sb-cell-output rich-output${docstringOutput ? " docstring-output" : ""}`
+                : "sb-cell-output"}>
                 ${definitions.length
                   ? html`<span class="sb-output-name" title="Defined symbols">
                       ${definitions.join(", ")}
