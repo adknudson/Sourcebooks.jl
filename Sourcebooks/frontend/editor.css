@@ -3306,7 +3306,7 @@ button.sb-explorer-target > .sb-trace-tag {
 .sb-value-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 0.35rem;
   padding: 0.35rem;
   border: 1px solid var(--line);
