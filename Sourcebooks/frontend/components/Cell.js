@@ -9,6 +9,7 @@ import { RunArea } from "./RunArea.js";
 import { dependencyLabels } from "../common/Dependencies.js";
 import { usePopoverPosition } from "../common/Popover.js";
 import { cellResult } from "../common/Session.js";
+import { visualEditState } from "../common/ValueEdit.js";
 
 const html = htm.bind(h);
 
@@ -117,6 +118,7 @@ export function Cell({
   lastResult.current = result;
   const otherSheets = compatibleSheets.filter((sheet) => sheet.name !== cell.sheet);
   const definitions = cell.definitions ?? [];
+  const editState = editEntry ? visualEditState(editEntry) : null;
   const hasOutput = Boolean(result?.output);
   const richOutput = hasOutput &&
     result.output.mime !== "text/plain" &&
@@ -165,11 +167,13 @@ export function Cell({
       </div>
 
       <div class="sb-cell-actions" ref=${menuRef}>
-        ${editEntry
+        ${editEntry && editState
           ? html`
               <button
                 type="button"
                 class="secondary sb-edit-value-btn"
+                disabled=${editState.disabled}
+                title=${editState.title}
                 onClick=${(event) => onEditValue?.(editEntry, event.currentTarget)}
               >Edit Value</button>
             `
