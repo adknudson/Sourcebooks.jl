@@ -825,38 +825,42 @@ export function VisualValueEditor({
             const valueInvalid = Boolean(dictCheck?.valueErrors?.[index]);
             return html`
               <div class="sb-value-row sb-value-dict-row" key=${row.id}>
-                <${ScalarField}
-                  kind=${data.key_kind}
-                  value=${row.key}
-                  symbols=${symbols}
-                  requestSymbols=${requestSymbols}
-                  label="Key"
-                  fieldId=${`${index}:0`}
-                  invalid=${keyInvalid}
-                  onChange=${(value) => updateDictRow(index, "key", value)}
-                />
-                <${ScalarField}
-                  kind=${data.value_kind}
-                  value=${row.value}
-                  symbols=${symbols}
-                  requestSymbols=${requestSymbols}
-                  label="Value"
-                  fieldId=${`${index}:1`}
-                  invalid=${valueInvalid}
-                  onChange=${(value) => updateDictRow(index, "value", value)}
-                />
+                <div class="sb-value-dict-field">
+                  <${ScalarField}
+                    kind=${data.key_kind}
+                    value=${row.key}
+                    symbols=${symbols}
+                    requestSymbols=${requestSymbols}
+                    label="Key"
+                    fieldId=${`${index}:0`}
+                    invalid=${keyInvalid}
+                    onChange=${(value) => updateDictRow(index, "key", value)}
+                  />
+                  ${dictCheck?.duplicateRows?.has(index)
+                    ? html`<p class="sb-value-error" role="alert">Duplicate key.</p>`
+                    : null}
+                  ${dictCheck?.keyErrors?.[index]
+                    ? html`<p class="sb-value-error" role="alert">${dictCheck.keyErrors[index]}</p>`
+                    : null}
+                </div>
+                <div class="sb-value-dict-field">
+                  <${ScalarField}
+                    kind=${data.value_kind}
+                    value=${row.value}
+                    symbols=${symbols}
+                    requestSymbols=${requestSymbols}
+                    label="Value"
+                    fieldId=${`${index}:1`}
+                    invalid=${valueInvalid}
+                    onChange=${(value) => updateDictRow(index, "value", value)}
+                  />
+                  ${dictCheck?.valueErrors?.[index]
+                    ? html`<p class="sb-value-error" role="alert">${dictCheck.valueErrors[index]}</p>`
+                    : null}
+                </div>
                 <button type="button" class="danger" aria-label="Remove row"
                   onClick=${() => setDictRows((current) =>
                     current.filter((_, position) => position !== index))}>Remove</button>
-                ${dictCheck?.duplicateRows?.has(index)
-                  ? html`<p class="sb-value-error" role="alert">Duplicate key.</p>`
-                  : null}
-                ${dictCheck?.keyErrors?.[index]
-                  ? html`<p class="sb-value-error" role="alert">${dictCheck.keyErrors[index]}</p>`
-                  : null}
-                ${dictCheck?.valueErrors?.[index]
-                  ? html`<p class="sb-value-error" role="alert">${dictCheck.valueErrors[index]}</p>`
-                  : null}
               </div>
             `;
           })}
