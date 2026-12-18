@@ -114,7 +114,7 @@ function doc_target_reference(e)
     return nothing
 end
 
-function doc_macro_target(expr)
+function doc_macro_definition(expr)
     while expr isa Expr && (expr.head === :toplevel || expr.head === :block)
         inner = nothing
         for arg in expr.args
@@ -134,7 +134,13 @@ function doc_macro_target(expr)
         name == :(Base.var"@doc")
     is_doc_macro || return nothing
     length(expr.args) >= 4 || return nothing
-    return doc_target_reference(expr.args[end])
+    return expr.args[end]
+end
+
+function doc_macro_target(expr)
+    def = doc_macro_definition(expr)
+    def === nothing && return nothing
+    return doc_target_reference(def)
 end
 
 """
@@ -165,6 +171,66 @@ function doc_binding_output(binding::Base.Docs.Binding)
     markup = "<div class=\"sb-docs-binding\"><span class=\"sb-docs-binding-title\">" *
         html_text(title) * "</span>" * body * "</div>"
     return Dict("mime" => "text/html", "body" => markup)
+end
+
+function doc_definition_signature(workspace::Module, def)
+    signature = try
+        Base.Docs.signature(def)
+    catch err
+        err isa InterruptException && rethrow()
+        return nothing
+    end
+    return try
+        Base.invokelatest(Core.eval, workspace, signature)
+    catch err
+        err isa InterruptException && rethrow()
+        nothing
+    end
+end
+
+"""
+    clear_cell_docstring!(workspace, code)
+
+Remove the docstring entry that a cell's code registered. Julia warns when a
+docstring replaces an existing entry; callers clear the old entry before they
+rerun the cell, as Pluto does when it deletes a cell's method docs.
+"""
+function clear_cell_docstring!(workspace::Module, code::AbstractString)
+    expr = try
+        Meta.parseall(String(code))
+    catch err
+        err isa InterruptException && rethrow()
+        return nothing
+    end
+    target = doc_macro_target(expr)
+    target === nothing && return nothing
+    binding = doc_binding(workspace, target)
+    binding === nothing && return nothing
+    meta = Base.Docs.meta(workspace; autoinit=false)
+    meta === nothing && return nothing
+    multidoc = get(meta, binding, nothing)
+    multidoc === nothing && return nothing
+
+    signature = doc_definition_signature(workspace, doc_macro_definition(expr))
+    if signature !== nothing && haskey(multidoc.docs, signature)
+        pop!(multidoc.docs, signature)
+        filter!(item -> item != signature, multidoc.order)
+    end
+    isempty(multidoc.docs) && delete!(meta, binding)
+    return nothing
+end
+
+function clear_cell_docstrings!(workspace::Module,
+    cells::AbstractDict{UUID,Cell}, affected::AbstractSet{UUID},
+)
+    Base.invokelatest() do
+        for id in affected
+            cell = get(cells, id, nothing)
+            cell === nothing && continue
+            clear_cell_docstring!(workspace, cell.code)
+        end
+    end
+    return nothing
 end
 
 function doc_keyword(query::AbstractString)

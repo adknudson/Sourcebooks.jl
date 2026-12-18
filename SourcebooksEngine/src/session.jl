@@ -1023,6 +1023,7 @@ function apply_change!(s::Session;
         import_error = evaluate_import_lines(workspace, final_project.imports,
             joinpath(s.root, "src", final_project.name * ".jl"))
     elseif !isempty(affected)
+        clear_cell_docstrings!(workspace, old_cells, affected)
         clear_cell_bindings!(workspace, s.definitions, affected)
     end
     methods_by_cell = copy(s.methods_by_cell)

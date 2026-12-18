@@ -107,6 +107,7 @@ end
     updated = Sourcebooks.cell_state_payload(s, Sourcebooks.get_cell(s, id))["output"]
     @test occursin("updated docs", updated["body"])
     @test !occursin("my function does 3 times x", updated["body"])
+    @test isempty(s.logs[id])
 end
 
 @testitem "session_open: inspection reports the declared cell effect" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
