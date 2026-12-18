@@ -3317,8 +3317,16 @@ button.sb-explorer-target > .sb-trace-tag {
   flex: 1 1 8rem;
 }
 
-.sb-value-dict-row .sb-value-field {
+.sb-value-dict-field {
+  display: flex;
+  flex-direction: column;
   flex: 1 1 7rem;
+  min-width: 0;
+}
+
+.sb-value-dict-field .sb-value-field {
+  flex: none;
+  width: 100%;
 }
 
 .sb-value-row-actions {
@@ -3331,6 +3339,11 @@ button.sb-explorer-target > .sb-trace-tag {
   align-self: flex-end;
   padding: 0.2rem 0.45rem;
   font-size: 0.75rem;
+}
+
+.sb-value-dict-row > button {
+  align-self: flex-start;
+  margin-top: 1.15rem;
 }
 
 .sb-value-error {
