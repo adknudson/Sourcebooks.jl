@@ -1141,6 +1141,30 @@ button.sb-explorer-target > .sb-trace-tag {
   margin-bottom: 0;
 }
 
+.sb-docs-binding .markdown p {
+  margin: 0.55rem 0;
+  line-height: 1.5;
+}
+
+.sb-docs-binding .markdown ul,
+.sb-docs-binding .markdown ol {
+  margin: 0.35rem 0 0.5rem;
+  padding-left: 1.35rem;
+}
+
+.sb-docs-binding .markdown li {
+  margin: 0.1rem 0;
+}
+
+.sb-docs-binding .markdown li > p {
+  margin: 0;
+}
+
+.sb-docs-binding .markdown li > ul,
+.sb-docs-binding .markdown li > ol {
+  margin: 0.1rem 0;
+}
+
 .sb-docs-binding .markdown pre {
   margin: 0.45rem 0 0.65rem;
   padding: 0.55rem 0.7rem;
@@ -1154,23 +1178,90 @@ button.sb-explorer-target > .sb-trace-tag {
   font-size: 0.86rem;
 }
 
+.sb-docs-binding .markdown h1,
+.sb-docs-binding .markdown h2,
+.sb-docs-binding .markdown h3,
+.sb-docs-binding .markdown h4,
+.sb-docs-binding .markdown h5,
+.sb-docs-binding .markdown h6 {
+  margin: 1.1rem 0 0;
+  padding-bottom: 0.25rem;
+  line-height: 1.25;
+}
+
+.sb-docs-binding .markdown h1,
+.sb-docs-binding .markdown h2 {
+  margin-top: 1.5rem;
+}
+
 .sb-docs-binding .markdown h1 {
-  font-size: 1.25rem;
+  font-size: 1.35rem;
+  border-bottom: 3px solid var(--line);
 }
 
 .sb-docs-binding .markdown h2 {
-  font-size: 1.12rem;
+  font-size: 1.2rem;
+  border-bottom: 2px dotted var(--line);
 }
 
-.sb-docs-binding .markdown h3,
+.sb-docs-binding .markdown h3 {
+  font-size: 1.05rem;
+  border-bottom: 1px dotted var(--line);
+}
+
 .sb-docs-binding .markdown h4,
 .sb-docs-binding .markdown h5,
 .sb-docs-binding .markdown h6 {
   font-size: 1rem;
 }
 
+.sb-docs-binding .markdown h1 + *,
+.sb-docs-binding .markdown h2 + *,
+.sb-docs-binding .markdown h3 + *,
+.sb-docs-binding .markdown h4 + *,
+.sb-docs-binding .markdown h5 + *,
+.sb-docs-binding .markdown h6 + * {
+  margin-top: 0;
+}
+
 .sb-docs-binding .markdown a {
   color: var(--accent);
+}
+
+.sb-output-html .hljs-keyword,
+.sb-output-html .hljs-literal,
+.sb-output-html .hljs-operator {
+  color: var(--cm-color-keyword);
+}
+
+.sb-output-html .hljs-built_in {
+  color: var(--cm-color-typedef-shadow);
+}
+
+.sb-output-html .hljs-string {
+  color: var(--cm-color-string);
+}
+
+.sb-output-html .hljs-number {
+  color: var(--cm-color-literal);
+}
+
+.sb-output-html .hljs-comment {
+  color: var(--cm-color-comment);
+  font-style: italic;
+}
+
+.sb-output-html .hljs-meta {
+  color: var(--cm-color-macro);
+}
+
+.sb-output-html .hljs-meta.prompt_ {
+  color: var(--cm-color-string);
+}
+
+.sb-output-html .hljs-variable,
+.sb-output-html .hljs-subst {
+  color: var(--cm-color-variable);
 }
 
 .sb-output-table {

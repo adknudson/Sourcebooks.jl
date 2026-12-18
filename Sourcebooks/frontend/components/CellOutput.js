@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import DOMPurify from "../imports/DOMPurify.js";
 import { typesetMath } from "../common/SetupMathJax.js";
+import { highlightCodeBlocks } from "../common/SyntaxHighlight.js";
 import { TreeOutput } from "./TreeOutput.js";
 
 const html = htm.bind(h);
@@ -22,6 +23,7 @@ function RichHTML({ body }) {
     SANITIZE_NAMED_PROPS: true,
   }), [body]);
   useEffect(() => {
+    highlightCodeBlocks(containerRef.current);
     typesetMath(containerRef.current);
   }, [markup]);
   return html`<div ref=${containerRef} class="sb-output-html"
