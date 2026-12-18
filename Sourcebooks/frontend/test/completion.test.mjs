@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  juliaCompletionSource,
   operatorCompletionText,
   unicodeCompletionOptions,
   unicodeCompletionQuery,
@@ -56,4 +57,47 @@ test("unicode tab completion prefers exact matches and includes scripts", () => 
   const inline = unicodeTabCompletion("name = \"\\al\"", 11, symbols);
   assert.equal(inline.from, 8);
   assert.equal(inline.options[0].apply, "α");
+});
+
+function completionContext(code, explicit = false) {
+  return {
+    explicit,
+    pos: code.length,
+    aborted: false,
+    state: {
+      doc: { toString: () => code },
+      sliceDoc: (from, to) => code.slice(from, to),
+    },
+    matchBefore: () => null,
+  };
+}
+
+test("automatic completion does not open after a quote", async () => {
+  let calls = 0;
+  const source = juliaCompletionSource(async () => {
+    calls += 1;
+    return { start: 0, stop: 1, items: [{ label: "x", kind: "variable" }] };
+  }, async () => null);
+
+  for (const code of ["\"", "\"\"\"", "'", "'''"]) {
+    assert.equal(await source(completionContext(code)), null);
+  }
+  assert.equal(calls, 0);
+});
+
+test("explicit completion still works after a quote", async () => {
+  let calls = 0;
+  const source = juliaCompletionSource(async () => {
+    calls += 1;
+    return {
+      start: 1,
+      stop: 1,
+      items: [{ label: "data.csv", insert: "data.csv", kind: "path" }],
+    };
+  }, async () => null);
+
+  const result = await source(completionContext("\"", true));
+  assert.equal(calls, 1);
+  assert.equal(result.from, 1);
+  assert.equal(result.options[0].label, "data.csv");
 });

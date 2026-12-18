@@ -171,6 +171,12 @@ function isBoringContext(ctx) {
   return /^\s$/.test(before);
 }
 
+function isAutomaticQuoteCompletion(ctx) {
+  if (ctx.explicit) return false;
+  const before = ctx.state.sliceDoc(Math.max(0, ctx.pos - 1), ctx.pos);
+  return before === "\"" || before === "'";
+}
+
 /**
  * Build a CodeMirror completion source backed by the server. Symbols, names,
  * and operators all come from Julia. A server request that fails or arrives
@@ -183,6 +189,7 @@ export function juliaCompletionSource(requestCompletion, requestSymbols) {
   let sequence = 0;
 
   return async (ctx) => {
+    if (isAutomaticQuoteCompletion(ctx)) return null;
     const symbols = await symbolOptions(ctx, requestSymbols);
     if (symbols) return symbols;
     if (ctx.aborted) return null;
