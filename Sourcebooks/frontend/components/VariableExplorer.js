@@ -2,6 +2,7 @@ import { h } from "preact";
 import { useState } from "preact/hooks";
 import htm from "htm";
 import { dependencyLabels } from "../common/Dependencies.js";
+import { visualEditState } from "../common/ValueEdit.js";
 
 const html = htm.bind(h);
 const layers = ["calculation", "summary"];
@@ -78,6 +79,7 @@ export function VariableExplorer({ entries, activeSheet, marks, tracedCell, onJu
               <ul>
                 ${group.map((entry) => {
                   const mark = marks.get(entry.cell);
+                  const editState = visualEditState(entry);
                   return html`
                     <li key=${entry.name} class="sb-explorer-entry" data-dependency=${mark}>
                       <button type="button" class="secondary sb-explorer-target" onClick=${() => onJump(entry.cell)}>
@@ -91,10 +93,11 @@ export function VariableExplorer({ entries, activeSheet, marks, tracedCell, onJu
                         ${entry.preview !== null ? html`<code class="sb-explorer-preview" title=${entry.preview}>${entry.preview}</code>` : null}
                         ${mark ? html`<span class="sb-trace-tag">${dependencyLabels[mark]}</span>` : null}
                       </button>
-                      ${entry.editable && entry.visual_editor
+                      ${editState
                         ? html`
                             <button type="button" class="secondary sb-explorer-edit-btn"
-                              title=${entry.edit_reason ?? `Edit ${entry.name}`}
+                              disabled=${editState.disabled}
+                              title=${editState.title}
                               onClick=${(event) => onEditValue?.(entry, event.currentTarget)}>
                               Edit Value
                             </button>
@@ -103,6 +106,9 @@ export function VariableExplorer({ entries, activeSheet, marks, tracedCell, onJu
                       <button type="button" class="secondary sb-explorer-trace-btn"
                         aria-label=${`Trace ${entry.name}`} aria-pressed=${tracedCell === entry.cell}
                         onClick=${() => onTrace(tracedCell === entry.cell ? null : entry.cell)}>Trace</button>
+                      ${editState?.reason
+                        ? html`<p class="sb-explorer-edit-reason">${editState.reason}</p>`
+                        : null}
                     </li>
                   `;
                 })}

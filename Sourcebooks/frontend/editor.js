@@ -691,17 +691,18 @@ function EditorApp() {
   const focusedHere = focusedCell && session?.cells?.[focusedCell]?.sheet === activeSheet ? focusedCell : null;
   const marks = useMemo(() => dependencyMarks(graph, tracedCell ?? focusedHere, tracedCell !== null),
     [graph, tracedCell, focusedHere]);
-  const editableByCell = useMemo(() => {
+  const editEntryByCell = useMemo(() => {
     const entries = new Map();
     for (const entry of session?.catalog ?? []) {
-      if (entry.editable && entry.visual_editor) entries.set(entry.cell, entry);
+      if (entry.visual_editor) entries.set(entry.cell, entry);
     }
     return entries;
   }, [session?.catalog]);
   const handleEditValue = useCallback((entry, anchor) => {
+    if (!entry?.editable || !entry.visual_editor) return;
     setValueEditTarget({
       name: entry.name,
-      kind: entry.visual_editor?.kind ?? "scalar",
+      kind: entry.visual_editor.kind,
       anchor: anchor ?? null,
     });
   }, []);
@@ -1815,7 +1816,7 @@ function EditorApp() {
                             focusAfterCreation=${focusCell?.groupId === group.id && focusCell?.cellId === cell.id}
                             isFirst=${index === 0}
                             dependency=${marks.get(cell.id)}
-                            editEntry=${editableByCell.get(cell.id) ?? null}
+                            editEntry=${editEntryByCell.get(cell.id) ?? null}
                             onEditValue=${handleEditValue}
                             onChangeCode=${handleChangeCode}
                             onRunCell=${handleRunCell}

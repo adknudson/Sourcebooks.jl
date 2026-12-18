@@ -677,6 +677,15 @@ button.sb-explorer-target > .sb-trace-tag {
   white-space: nowrap;
 }
 
+.sb-explorer-edit-reason {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0 0.35rem 0.4rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
+
 [data-dependency="source"] { --sb-dependency-ink: var(--ink); }
 [data-dependency="upstream"] { --sb-dependency-ink: var(--sb-calculation-ink); }
 [data-dependency="downstream"],

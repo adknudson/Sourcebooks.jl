@@ -14,6 +14,7 @@ import {
   removeMatrixColumn,
   removeMatrixRow,
   scalarText,
+  visualEditState,
 } from "../common/ValueEdit.js";
 
 test("scalarText formats each scalar kind", () => {
@@ -224,6 +225,39 @@ test("parseScalar checks integer ranges", () => {
   assert.match(negative.error, /from 0 to 255/i);
   assert.equal(parseScalar("integer", "256", uint8).ok, false);
   assert.equal(parseScalar("integer", "1", null).ok, true);
+});
+
+test("visualEditState explains disabled visual editing", () => {
+  assert.equal(visualEditState({ name: "x", editable: true }), null);
+  assert.deepEqual(visualEditState({
+    name: "values",
+    visual_editor: { kind: "vector" },
+    editable: true,
+    edit_reason: null,
+  }), {
+    disabled: false,
+    title: "Edit values",
+    reason: null,
+  });
+  const reason = "Dictionary values of type Symbol cannot be edited visually yet.";
+  assert.deepEqual(visualEditState({
+    name: "settings",
+    visual_editor: { kind: "dict" },
+    editable: false,
+    edit_reason: reason,
+  }), {
+    disabled: true,
+    title: reason,
+    reason,
+  });
+  const fallback = visualEditState({
+    name: "settings",
+    visual_editor: { kind: "dict" },
+    editable: false,
+  });
+  assert.equal(fallback.disabled, true);
+  assert.equal(fallback.title, "Visual editing is not available.");
+  assert.equal(fallback.reason, "Visual editing is not available.");
 });
 
 test("parseDictRows validates keys, values, and duplicate keys", () => {

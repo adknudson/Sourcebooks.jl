@@ -390,6 +390,7 @@ end
         "any_value = Dict{String, Any}()",
         "any_key = Dict{Any, Int}()",
         "vector_value = Dict{String, Vector{Int}}()",
+        "symbol_value = Dict{Int, Symbol}()",
         "char_key = Dict{Char, Int}('a' => 1)",
         "commented = Dict{String, Int}(\"a\" => 1) # note",
         "blocked = missing_name + Dict{String, Int}()",
@@ -406,7 +407,7 @@ end
     @test !mv_check(s, :settings).const_binding
 
     for name in (:untyped_empty, :untyped_nonempty, :any_value, :any_key,
-        :vector_value, :char_key, :commented, :blocked)
+        :vector_value, :symbol_value, :char_key, :commented, :blocked)
         check = mv_check(s, name)
         @test !check.editable
         @test check.reason isa String
@@ -420,6 +421,7 @@ end
     @test occursin("any", lowercase(mv_check(s, :any_value).reason))
     @test occursin("any", lowercase(mv_check(s, :any_key).reason))
     @test occursin("vector", lowercase(mv_check(s, :vector_value).reason))
+    @test occursin("symbol", lowercase(mv_check(s, :symbol_value).reason))
     @test occursin("char", lowercase(mv_check(s, :char_key).reason))
     @test occursin("comment", lowercase(mv_check(s, :commented).reason))
 end

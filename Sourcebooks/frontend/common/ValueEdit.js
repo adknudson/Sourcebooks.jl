@@ -315,6 +315,30 @@ export function moveMatrixColumn(rows, from, to) {
 }
 
 /**
+ * Describe the "Edit Value" button state for one catalog entry.
+ *
+ * Return null when the entry has no visual editor kind.
+ *
+ * @param {{ name?: string, visual_editor?: any, editable?: boolean,
+ *   edit_reason?: string | null }} entry
+ * @returns {{ disabled: boolean, title: string, reason: string | null } | null}
+ */
+export function visualEditState(entry) {
+  if (!entry?.visual_editor) return null;
+  if (entry.editable) {
+    return {
+      disabled: false,
+      title: `Edit ${entry.name ?? ""}`.trim(),
+      reason: null,
+    };
+  }
+  const reason = typeof entry.edit_reason === "string" && entry.edit_reason
+    ? entry.edit_reason
+    : "Visual editing is not available.";
+  return { disabled: true, title: reason, reason };
+}
+
+/**
  * Validate dictionary rows and flag duplicate keys on every affected row.
  *
  * A range limits integer keys or values to the inclusive bounds.
