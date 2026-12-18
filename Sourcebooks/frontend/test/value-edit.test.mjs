@@ -203,6 +203,29 @@ test("moveListItem reorders items by drag position", () => {
   assert.deepEqual(moveListItem(["a", "b"], -1, 1), ["a", "b"]);
 });
 
+test("parseScalar checks integer ranges", () => {
+  const int8 = { min: "-128", max: "127" };
+  const uint8 = { min: "0", max: "255" };
+  assert.deepEqual(parseScalar("integer", "-128", int8), {
+    ok: true,
+    value: "-128",
+    error: null,
+  });
+  assert.deepEqual(parseScalar("integer", "127", int8), {
+    ok: true,
+    value: "127",
+    error: null,
+  });
+  const above = parseScalar("integer", "128", int8);
+  assert.equal(above.ok, false);
+  assert.match(above.error, /from -128 to 127/i);
+  const negative = parseScalar("integer", "-1", uint8);
+  assert.equal(negative.ok, false);
+  assert.match(negative.error, /from 0 to 255/i);
+  assert.equal(parseScalar("integer", "256", uint8).ok, false);
+  assert.equal(parseScalar("integer", "1", null).ok, true);
+});
+
 test("parseDictRows validates keys, values, and duplicate keys", () => {
   const valid = parseDictRows("string", "integer", [
     { key: "a", value: "2" },
@@ -228,4 +251,14 @@ test("parseDictRows validates keys, values, and duplicate keys", () => {
   assert.equal(invalid.ok, false);
   assert.equal(invalid.keyErrors[0], null);
   assert.match(invalid.valueErrors[1], /integer/i);
+
+  const ranged = parseDictRows("integer", "integer", [
+    { key: "1", value: "300" },
+    { key: "256", value: "2" },
+  ], { min: "0", max: "255" }, { min: "-128", max: "127" });
+  assert.equal(ranged.ok, false);
+  assert.equal(ranged.keyErrors[0], null);
+  assert.match(ranged.valueErrors[0], /-128 to 127/);
+  assert.match(ranged.keyErrors[1], /0 to 255/);
+  assert.equal(ranged.valueErrors[1], null);
 });

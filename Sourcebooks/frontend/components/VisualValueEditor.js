@@ -29,6 +29,26 @@ function emptyFieldValue(kind) {
   return kind === "bool" ? false : "";
 }
 
+function scalarRange(min, max) {
+  const hasMin = min !== undefined && min !== null;
+  const hasMax = max !== undefined && max !== null;
+  if (!hasMin && !hasMax) return null;
+  return { min, max };
+}
+
+function rangePlaceholder(min, max) {
+  const range = scalarRange(min, max);
+  if (!range) return "";
+  if (range.min !== undefined && range.min !== null &&
+      range.max !== undefined && range.max !== null) {
+    return `${range.min} to ${range.max}`;
+  }
+  if (range.min !== undefined && range.min !== null) {
+    return `From ${range.min}`;
+  }
+  return `Up to ${range.max}`;
+}
+
 function dragOverClass(from, over, index) {
   if (from === null || from === undefined || over !== index || from === index) {
     return "";
@@ -457,7 +477,13 @@ export function VisualValueEditor({
     ? parseVectorRows(data.element_kind, items.map((item) => item.value))
     : null;
   const dictCheck = data?.editor_kind === "dict"
-    ? parseDictRows(data.key_kind, data.value_kind, dictRows)
+    ? parseDictRows(
+        data.key_kind,
+        data.value_kind,
+        dictRows,
+        scalarRange(data.key_min, data.key_max),
+        scalarRange(data.value_min, data.value_max),
+      )
     : null;
   const matrixCheck = data?.editor_kind === "matrix"
     ? parseMatrixRows(data.element_kind, matrixRows)
@@ -818,6 +844,7 @@ export function VisualValueEditor({
                   symbols=${symbols}
                   requestSymbols=${requestSymbols}
                   label="Key"
+                  placeholder=${rangePlaceholder(data.key_min, data.key_max)}
                   fieldId=${`${index}:0`}
                   invalid=${keyInvalid}
                   onChange=${(value) => updateDictRow(index, "key", value)}
@@ -828,6 +855,7 @@ export function VisualValueEditor({
                   symbols=${symbols}
                   requestSymbols=${requestSymbols}
                   label="Value"
+                  placeholder=${rangePlaceholder(data.value_min, data.value_max)}
                   fieldId=${`${index}:1`}
                   invalid=${valueInvalid}
                   onChange=${(value) => updateDictRow(index, "value", value)}
