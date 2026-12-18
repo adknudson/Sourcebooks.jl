@@ -155,14 +155,19 @@ function doc_definition_is_function(def)
     return false
 end
 
-"""
-    doc_binding_for_expression(workspace, expr)
+struct CellDocstring
+    binding::Base.Docs.Binding
+    doc::Any
+end
 
-Return the documented function binding that a top-level docstring expression
+"""
+    doc_cellstring_for_expression(workspace, expr)
+
+Return the docstring entry that a top-level function docstring expression
 defines. Return `nothing` when the expression is not a function docstring or
 has no docs.
 """
-function doc_binding_for_expression(workspace::Module, expr)
+function doc_cellstring_for_expression(workspace::Module, expr)
     def = doc_macro_definition(expr)
     def === nothing && return nothing
     doc_definition_is_function(def) || return nothing
@@ -171,17 +176,27 @@ function doc_binding_for_expression(workspace::Module, expr)
     binding = doc_binding(workspace, target)
     binding === nothing && return nothing
     doc_has_docs(binding) || return nothing
-    return binding
+
+    signature = doc_definition_signature(workspace, def)
+    signature === nothing && return nothing
+    meta = Base.Docs.meta(workspace; autoinit=false)
+    meta === nothing && return nothing
+    multidoc = get(meta, binding, nothing)
+    multidoc === nothing && return nothing
+    doc = get(multidoc.docs, signature, nothing)
+    doc === nothing && return nothing
+    return CellDocstring(binding, doc)
 end
 
 """
-    doc_binding_output(binding)
+    doc_binding_output(docstring)
 
-Render one documented binding as a cell output card. The card holds the
-binding title, which a reader sees in the cell, above the rendered doc HTML.
+Render one documented function as a cell output card. The card holds the
+binding title above the rendered doc HTML for that cell's docstring only.
 """
-function doc_binding_output(binding::Base.Docs.Binding)
-    doc = Base.invokelatest(Base.Docs.doc, binding)
+function doc_binding_output(value::CellDocstring)
+    binding = value.binding
+    doc = Base.invokelatest(Base.Docs.parsedoc, value.doc)
     title = doc_binding_title(binding.mod, binding)
     body = doc_html(binding.mod, doc)
     markup = "<div class=\"sb-docs-binding\"><span class=\"sb-docs-binding-title\">" *

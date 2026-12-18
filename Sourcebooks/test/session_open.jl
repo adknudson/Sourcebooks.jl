@@ -153,6 +153,24 @@ end
     @test value_output["mime"] == "text/plain"
     @test value_output["body"] == "5"
     @test get(value_output, "docstring", false) === false
+
+    first_cell = Cell(
+        "\"\"\"\nFirst method docs.\n\"\"\"\nexpected_value(p, x) = p * x";
+        sheet="main.jl",
+    )
+    second_cell = Cell(
+        "\"\"\"\nSecond method docs.\n\"\"\"\nfunction expected_value(ps::AbstractVector, xs::AbstractVector)\n    dot(ps, xs)\nend";
+        sheet="main.jl",
+    )
+    s4 = open_project(write_temp_project([
+        Sourcebooks.SheetFile("main.jl"; cells=[first_cell, second_cell]),
+    ]))
+    first_output = Sourcebooks.cell_state_payload(s4, first_cell)["output"]
+    second_output = Sourcebooks.cell_state_payload(s4, second_cell)["output"]
+    @test occursin("First method docs.", first_output["body"])
+    @test !occursin("Second method docs.", first_output["body"])
+    @test occursin("Second method docs.", second_output["body"])
+    @test !occursin("First method docs.", second_output["body"])
 end
 
 @testitem "session_open: inspection reports the declared cell effect" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
