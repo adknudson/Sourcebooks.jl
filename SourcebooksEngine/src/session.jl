@@ -274,12 +274,15 @@ function new_workspace(name::String)
     return workspace
 end
 
-function evaluate_source(workspace::Module, code::String, path::String)
-    expr = Meta.parseall(code; filename=path)
-    # Base.include uses this task-local path to resolve relative includes.
+# Base.include uses this task-local path to resolve relative includes.
+function evaluate_parsed_source(workspace::Module, expr, path::String)
     return task_local_storage(:SOURCE_PATH, path) do
         Base.invokelatest(Core.eval, workspace, expr)
     end
+end
+
+function evaluate_source(workspace::Module, code::String, path::String)
+    return evaluate_parsed_source(workspace, Meta.parseall(code; filename=path), path)
 end
 
 function cell_methods(workspace::Module, node::ExpressionExplorer.ReactiveNode, start_world::UInt)
@@ -305,13 +308,19 @@ end
 function evaluate_cell!(methods_by_cell::Dict{UUID,Set{Method}}, workspace::Module,
     topology::ProjectTopology, cell::Cell, path::String)
     start_world = Base.get_world_counter()
+    parsed = nothing
     output, failure, logs = capture_cell_run() do
-        evaluate_source(workspace, cell.code, path)
+        parsed = Meta.parseall(cell.code; filename=path)
+        evaluate_parsed_source(workspace, parsed, path)
     end
     node = topology.topology.nodes[cell]
     if !isempty(node.funcdefs_with_signatures)
         found = Base.invokelatest(cell_methods, workspace, node, start_world)
         isempty(found) || (methods_by_cell[cell.id] = found)
+    end
+    if failure === nothing && parsed !== nothing
+        binding = Base.invokelatest(doc_binding_for_expression, workspace, parsed)
+        binding === nothing || (output = binding)
     end
     return output, failure, logs
 end

@@ -1098,6 +1098,75 @@ button.sb-explorer-target > .sb-trace-tag {
   height: 1px;
 }
 
+.sb-docs-binding {
+  position: relative;
+  margin: 0.75rem 0 0.25rem;
+  padding: 0.95rem 1rem 0.8rem;
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  border-radius: 10px;
+  background: var(--code-bg);
+  color: var(--ink);
+}
+
+.sb-docs-binding-title {
+  position: absolute;
+  top: 0;
+  left: 0.9rem;
+  transform: translateY(-55%);
+  padding: 0.1rem 0.45rem;
+  border-radius: 5px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.sb-docs-binding .markdown {
+  overflow-wrap: anywhere;
+}
+
+.sb-docs-binding .markdown > :first-child {
+  margin-top: 0;
+}
+
+.sb-docs-binding .markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.sb-docs-binding .markdown pre {
+  margin: 0.45rem 0 0.65rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--sb-cell-bg) 70%, var(--code-bg));
+  overflow-x: auto;
+}
+
+.sb-docs-binding .markdown code {
+  font-family: var(--mono);
+  font-size: 0.86rem;
+}
+
+.sb-docs-binding .markdown h1 {
+  font-size: 1.25rem;
+}
+
+.sb-docs-binding .markdown h2 {
+  font-size: 1.12rem;
+}
+
+.sb-docs-binding .markdown h3,
+.sb-docs-binding .markdown h4,
+.sb-docs-binding .markdown h5,
+.sb-docs-binding .markdown h6 {
+  font-size: 1rem;
+}
+
+.sb-docs-binding .markdown a {
+  color: var(--accent);
+}
+
 .sb-output-table {
   border-collapse: collapse;
   font-family: var(--mono);

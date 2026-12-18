@@ -91,6 +91,24 @@ end
     @test symbol.value_type === Int
 end
 
+@testitem "session_open: docstring cells render as documentation cards" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+    id = UUID("74000000-0000-4000-8000-000000000001")
+    code = "\"\"\"\n    my_function(x)\n\nmy function does 3 times x\n\"\"\"\nmy_function(x) = 3x"
+    cell = Cell(code; id=id, sheet="main.jl")
+    s = open_project(write_temp_project([Sourcebooks.SheetFile("main.jl"; cells=[cell])]))
+
+    output = Sourcebooks.cell_state_payload(s, cell)["output"]
+    @test output["mime"] == "text/html"
+    @test occursin("sb-docs-binding-title\">my_function<", output["body"])
+    @test occursin("my_function&#40;x&#41;", output["body"])
+    @test occursin("my function does 3 times x", output["body"])
+
+    update_cell!(s, id, "\"\"\"\nupdated docs\n\"\"\"\nmy_function(x) = 3x"; force_run=true)
+    updated = Sourcebooks.cell_state_payload(s, Sourcebooks.get_cell(s, id))["output"]
+    @test occursin("updated docs", updated["body"])
+    @test !occursin("my function does 3 times x", updated["body"])
+end
+
 @testitem "session_open: inspection reports the declared cell effect" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
     volatile_cell = Cell("seed = 1"; metadata=Dict("effect" => "volatile"))
     plain_cell = Cell("value = 2")

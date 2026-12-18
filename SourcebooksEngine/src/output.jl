@@ -354,6 +354,10 @@ function render_mime(value, mime::MIME)
     return Dict("mime" => "text/html", "body" => text)
 end
 
+function render_cell_output(value::Base.Docs.Binding; table_rows::Int=TABLE_PAGE_ROWS)
+    return doc_binding_output(value)
+end
+
 function render_cell_output(value; table_rows::Int=TABLE_PAGE_ROWS)
     value === nothing && return nothing
     return Base.invokelatest() do
