@@ -367,6 +367,7 @@ export function CellInput({
       highlightSpecialChars(),
       history(),
       drawSelection(),
+      EditorView.lineWrapping,
       EditorState.allowMultipleSelections.of(true),
       indentOnInput(),
       EditorState.tabSize.of(4),
