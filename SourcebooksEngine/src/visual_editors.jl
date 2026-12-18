@@ -60,82 +60,48 @@ function visual_editor_payload(editor::Union{Nothing,VisualEditor,VisualEditorKi
     return Dict("kind" => visual_editor_kind_name(kind), "options" => options)
 end
 
-function visual_scalar_kind(::Type{Bool})
-    return :bool
-end
-function visual_scalar_kind(::Type{Int})
-    return :integer
-end
-function visual_scalar_kind(::Type{Float64})
-    return :float
-end
-function visual_scalar_kind(::Type{String})
-    return :string
-end
-function visual_scalar_kind(::Type{Symbol})
-    return :symbol
-end
-function visual_scalar_kind(::Type{Char})
-    return :char
-end
-function visual_scalar_kind(::Type{Nothing})
-    return :nothing
-end
-function visual_scalar_kind(::Type{Missing})
-    return :missing
-end
-visual_scalar_kind(::Type) = nothing
+const VISUAL_INTEGER_TYPES = (
+    Int8, Int16, Int32, Int64, Int128,
+    UInt8, UInt16, UInt32, UInt64, UInt128,
+)
+const VISUAL_FLOAT_TYPES = (Float16, Float32, Float64)
+const VisualIntegerType = Union{
+    Int8, Int16, Int32, Int64, Int128,
+    UInt8, UInt16, UInt32, UInt64, UInt128,
+}
+const VisualFloatType = Union{Float16, Float32, Float64}
+const VISUAL_NONFINITE_FLOAT_SYMBOLS = (
+    :Inf, :Inf16, :Inf32, :Inf64, :NaN, :NaN16, :NaN32, :NaN64,
+)
 
-function visual_type_literal(::Type{Int})
-    return "Int"
-end
-function visual_type_literal(::Type{Float64})
-    return "Float64"
-end
-function visual_type_literal(::Type{Bool})
-    return "Bool"
-end
-function visual_type_literal(::Type{String})
-    return "String"
-end
-function visual_type_literal(::Type{Symbol})
-    return "Symbol"
-end
-function visual_type_literal(::Type{Char})
-    return "Char"
-end
-function visual_type_literal(::Type{Nothing})
-    return "Nothing"
-end
-function visual_type_literal(::Type{Missing})
-    return "Missing"
+function visual_scalar_kind(::Type{T}) where {T}
+    T === Bool && return :bool
+    T === String && return :string
+    T in VISUAL_INTEGER_TYPES && return :integer
+    T in VISUAL_FLOAT_TYPES && return :float
+    return nothing
 end
 
-function visual_type_symbol_matches(expr, ::Type{Int})
-    return expr === :Int || expr === :Int64
+function visual_type_literal(::Type{T}) where {T}
+    visual_scalar_kind(T) === nothing &&
+        throw(ArgumentError("Type $(string(T)) cannot be written as a visual literal."))
+    T === Int64 && return "Int"
+    T === UInt64 && return "UInt"
+    return string(T)
 end
-function visual_type_symbol_matches(expr, ::Type{Float64})
-    return expr === :Float64
+
+function visual_type_symbol_matches(expr, ::Type{T}) where {T}
+    expr isa Symbol || return false
+    visual_scalar_kind(T) === nothing && return false
+    T === Int64 && return expr === :Int || expr === :Int64
+    T === UInt64 && return expr === :UInt || expr === :UInt64
+    return expr === Symbol(string(T))
 end
-function visual_type_symbol_matches(expr, ::Type{Bool})
-    return expr === :Bool
+
+function visual_scalar_range(::Type{T}) where {T}
+    T in VISUAL_INTEGER_TYPES || return nothing
+    return (string(typemin(T)), string(typemax(T)))
 end
-function visual_type_symbol_matches(expr, ::Type{String})
-    return expr === :String
-end
-function visual_type_symbol_matches(expr, ::Type{Symbol})
-    return expr === :Symbol
-end
-function visual_type_symbol_matches(expr, ::Type{Char})
-    return expr === :Char
-end
-function visual_type_symbol_matches(expr, ::Type{Nothing})
-    return expr === :Nothing
-end
-function visual_type_symbol_matches(expr, ::Type{Missing})
-    return expr === :Missing
-end
-visual_type_symbol_matches(::Any, ::Type) = false
 
 """
     has_julia_comment(code)
@@ -205,45 +171,43 @@ function top_level_statements(parsed)
     return Any[parsed]
 end
 
+const VISUAL_INTEGER_LITERAL_MACROS = (
+    Symbol("@big_str"), Symbol("@int128_str"), Symbol("@uint128_str"),
+)
+
+function integer_literal_matches(rhs)
+    rhs isa Integer && !(rhs isa Bool) && return true
+    rhs isa Expr && rhs.head === :macrocall && length(rhs.args) == 3 || return false
+    macro_expr = rhs.args[1]
+    name = macro_expr isa Symbol ? macro_expr :
+        macro_expr isa GlobalRef ? macro_expr.name : nothing
+    name in VISUAL_INTEGER_LITERAL_MACROS || return false
+    text = rhs.args[3]
+    return text isa String &&
+        occursin(r"^[+-]?(?:\d+|0x[0-9a-fA-F]+)$", text)
+end
+
 function scalar_literal_matches(rhs, ::Type{Bool})
     return rhs isa Bool
 end
-function scalar_literal_matches(rhs, ::Type{Int})
-    return rhs isa Int && !(rhs isa Bool)
+function scalar_literal_matches(rhs, ::Type{T}) where {T<:VisualIntegerType}
+    return integer_literal_matches(rhs)
 end
-function scalar_literal_matches(rhs, ::Type{Float64})
-    return rhs isa Float64
+function scalar_literal_matches(rhs, ::Type{T}) where {T<:VisualFloatType}
+    rhs isa Real && !(rhs isa Bool) && return true
+    rhs in VISUAL_NONFINITE_FLOAT_SYMBOLS && return true
+    return rhs isa Expr && rhs.head === :call && length(rhs.args) == 2 &&
+        rhs.args[1] === :- && rhs.args[2] in VISUAL_NONFINITE_FLOAT_SYMBOLS
 end
 function scalar_literal_matches(rhs, ::Type{String})
     return rhs isa String
 end
-function scalar_literal_matches(rhs, ::Type{Symbol})
-    if rhs isa QuoteNode
-        return rhs.value isa Symbol
-    end
-    return rhs isa Expr && rhs.head === :call && length(rhs.args) == 2 &&
-        rhs.args[1] === :Symbol && rhs.args[2] isa String
-end
-function scalar_literal_matches(rhs, ::Type{Char})
-    return rhs isa Char
-end
-function scalar_literal_matches(rhs, ::Type{Nothing})
-    return rhs === :nothing
-end
-function scalar_literal_matches(rhs, ::Type{Missing})
-    return rhs === :missing
-end
 scalar_literal_matches(rhs, ::Type) = false
 
 function vector_literal_matches(rhs, element_type::Type)
-    rhs isa Expr || return false
-    if rhs.head === :vect
-        return all(arg -> scalar_literal_matches(arg, element_type), rhs.args)
-    elseif rhs.head === :ref && !isempty(rhs.args)
-        return visual_type_symbol_matches(rhs.args[1], element_type) &&
-            all(arg -> scalar_literal_matches(arg, element_type), rhs.args[2:end])
-    end
-    return false
+    rhs isa Expr && rhs.head === :ref && !isempty(rhs.args) || return false
+    visual_type_symbol_matches(rhs.args[1], element_type) || return false
+    return all(arg -> scalar_literal_matches(arg, element_type), rhs.args[2:end])
 end
 
 function matrix_row_literal_matches(row, element_type::Type)
@@ -259,10 +223,13 @@ function matrix_rows_match(rows, element_type::Type)
     return all(row -> length(row.args) == width, rows)
 end
 
-function matrix_ncat_matches(rhs, element_type::Type)
-    length(rhs.args) == 2 || return false
-    rhs.args[1] == 2 || return false
-    payload = rhs.args[2]
+function matrix_typed_ncat_matches(rhs, element_type::Type)
+    length(rhs.args) >= 2 || return false
+    visual_type_symbol_matches(rhs.args[1], element_type) || return false
+    rhs.args[2] == 2 || return false
+    length(rhs.args) == 2 && return true
+    length(rhs.args) == 3 || return false
+    payload = rhs.args[3]
     if payload isa Expr && payload.head === :nrow
         length(payload.args) >= 3 || return false
         payload.args[1] == 1 || return false
@@ -271,42 +238,18 @@ function matrix_ncat_matches(rhs, element_type::Type)
     return scalar_literal_matches(payload, element_type)
 end
 
-function matrix_empty_constructor_matches(rhs, element_type::Type)
-    length(rhs.args) == 4 || return false
-    callee = rhs.args[1]
-    callee isa Expr && callee.head === :curly && length(callee.args) == 2 &&
-        callee.args[1] === :Matrix || return false
-    visual_type_symbol_matches(callee.args[2], element_type) || return false
-    rhs.args[2] === :undef || return false
-    row_count, column_count = rhs.args[3], rhs.args[4]
-    row_count isa Int && column_count isa Int || return false
-    row_count >= 0 && column_count >= 0 || return false
-    return row_count == 0 || column_count == 0
-end
-
 function matrix_literal_matches(rhs, element_type::Type)
     rhs isa Expr || return false
-    if rhs.head === :hcat
-        return !isempty(rhs.args) &&
-            all(arg -> scalar_literal_matches(arg, element_type), rhs.args)
-    elseif rhs.head === :vcat
-        return matrix_rows_match(rhs.args, element_type)
-    elseif rhs.head === :ncat
-        return matrix_ncat_matches(rhs, element_type)
-    elseif rhs.head === :typed_hcat
+    if rhs.head === :typed_hcat
         return length(rhs.args) >= 2 &&
             visual_type_symbol_matches(rhs.args[1], element_type) &&
             all(arg -> scalar_literal_matches(arg, element_type), rhs.args[2:end])
     elseif rhs.head === :typed_vcat
-        return !isempty(rhs.args) &&
+        return length(rhs.args) >= 2 &&
             visual_type_symbol_matches(rhs.args[1], element_type) &&
             matrix_rows_match(rhs.args[2:end], element_type)
     elseif rhs.head === :typed_ncat
-        return length(rhs.args) == 2 &&
-            visual_type_symbol_matches(rhs.args[1], element_type) &&
-            rhs.args[2] == 2
-    elseif rhs.head === :call
-        return matrix_empty_constructor_matches(rhs, element_type)
+        return matrix_typed_ncat_matches(rhs, element_type)
     end
     return false
 end
@@ -460,57 +403,65 @@ function visual_edit_check(s::Session, entry::CatalogEntry)
     return (editable=true, reason=nothing, const_binding=const_binding)
 end
 
-function visual_coerce_scalar(::Type{Bool}, raw)
-    raw isa Bool || throw(ArgumentError("Expected true or false for Bool."))
-    return raw
+safe_convert(::Type{T}, value) where {T} = convert(T, value)
+
+function safe_convert(::Type{T}, value::AbstractString) where {T<:VisualIntegerType}
+    text = strip(value)
+    if T <: Unsigned && startswith(text, "-")
+        throw(ArgumentError("Unsigned integers cannot be negative."))
+    end
+    return parse(T, text)
 end
-function visual_coerce_scalar(::Type{Int}, raw)
-    raw isa Integer && !(raw isa Bool) ||
-        throw(ArgumentError("Expected an integer for Int."))
-    typemin(Int) <= raw <= typemax(Int) ||
-        throw(ArgumentError("The integer is out of range for Int."))
-    return Int(raw)
+
+function parse_visual_float_constant(text::AbstractString)
+    captures = match(r"^([+-]?)(Inf|NaN)(16|32|64)?$", text)
+    captures === nothing && return nothing
+    sign, word, suffix = captures.captures
+    suffix = something(suffix, "")
+    source_type = suffix == "16" ? Float16 :
+                  suffix == "32" ? Float32 : Float64
+    value = word == "Inf" ? (sign == "-" ? -Inf : Inf) : NaN
+    return convert(source_type, value)
 end
-function visual_coerce_scalar(::Type{Float64}, raw)
-    raw isa Real && !(raw isa Bool) ||
-        throw(ArgumentError("Expected a number for Float64."))
-    value = Float64(raw)
-    isfinite(value) || throw(ArgumentError("Expected a finite number for Float64."))
+
+function safe_convert(::Type{T}, value::AbstractString) where {T<:VisualFloatType}
+    text = strip(value)
+    isempty(text) && throw(ArgumentError("Expected a number."))
+    constant = parse_visual_float_constant(text)
+    constant === nothing || return convert(T, constant)
+    return convert(T, parse(Float64, text))
+end
+
+function safe_convert(::Type{Bool}, value)
+    value isa Bool || throw(ArgumentError("Expected true or false for Bool."))
     return value
 end
-function visual_coerce_scalar(::Type{String}, raw)
-    raw isa AbstractString || throw(ArgumentError("Expected text for String."))
-    return String(raw)
-end
-function visual_coerce_scalar(::Type{Symbol}, raw)
-    if raw isa Symbol
-        return raw
-    elseif raw isa AbstractString
-        isempty(raw) && throw(ArgumentError("A Symbol name cannot be empty."))
-        return Symbol(raw)
+
+safe_convert(::Type{String}, value::AbstractString) = String(value)
+safe_convert(::Type{String}, value) =
+    throw(ArgumentError("Expected text for String."))
+
+function visual_coerce_scalar(::Type{T}, raw) where {T}
+    visual_scalar_kind(T) === nothing &&
+        throw(ArgumentError("Values of type $(string(T)) cannot be edited visually yet."))
+    if T <: Unsigned
+        if raw isa Real && !(raw isa Bool) && raw < 0
+            throw(ArgumentError("Unsigned integers cannot be negative."))
+        elseif raw isa AbstractString && startswith(strip(raw), "-")
+            throw(ArgumentError("Unsigned integers cannot be negative."))
+        end
     end
-    throw(ArgumentError("Expected a Symbol name string."))
-end
-function visual_coerce_scalar(::Type{Char}, raw)
-    if raw isa Char
-        return raw
-    elseif raw isa AbstractString
-        length(raw) == 1 || throw(ArgumentError("Expected one character for Char."))
-        return only(raw)
+    try
+        return safe_convert(T, raw)
+    catch err
+        err isa InterruptException && rethrow()
+        if err isa InexactError || err isa OverflowError
+            throw(ArgumentError("The value is out of range for $(string(T))."))
+        end
+        detail = err isa ArgumentError ? err.msg : sprint(showerror, err)
+        throw(ArgumentError("Invalid $(string(T)) value: $detail"))
     end
-    throw(ArgumentError("Expected one character for Char."))
 end
-function visual_coerce_scalar(::Type{Nothing}, raw)
-    raw === nothing || throw(ArgumentError("Expected nothing for Nothing."))
-    return nothing
-end
-function visual_coerce_scalar(::Type{Missing}, raw)
-    (raw === missing || raw === nothing || raw == "missing") ||
-        throw(ArgumentError("Expected missing for Missing."))
-    return missing
-end
-visual_coerce_scalar(::Type{T}, raw) where {T} =
-    throw(ArgumentError("Values of type $(string(T)) cannot be edited visually yet."))
 
 visual_coerce_value(T::Type, raw) = visual_coerce_scalar(T, raw)
 
@@ -687,21 +638,20 @@ end
 function visual_scalar_literal(value::Bool)
     return value ? "true" : "false"
 end
-visual_scalar_literal(value::Int) = string(value)
-function visual_scalar_literal(value::Float64)
-    isfinite(value) ||
-        throw(ArgumentError("Only finite numbers can be written as literals."))
-    return repr(value)
+visual_scalar_literal(value::Integer) = string(value)
+function visual_scalar_literal(value::T) where {T<:VisualFloatType}
+    isnan(value) && return "NaN"
+    isinf(value) && return value < 0 ? "-Inf" : "Inf"
+    return string(value)
 end
 visual_scalar_literal(value::AbstractString) = repr(String(value))
-visual_scalar_literal(value::Symbol) = repr(value)
-visual_scalar_literal(value::Char) = repr(value)
-visual_scalar_literal(::Nothing) = "nothing"
-visual_scalar_literal(::Missing) = "missing"
 
 function visual_literal(::Type{T}, value) where {T<:Vector}
-    isempty(value) && return visual_type_literal(eltype(T)) * "[]"
-    return "[" * join((visual_scalar_literal(item) for item in value), ", ") * "]"
+    element_type = eltype(T)
+    prefix = visual_type_literal(element_type)
+    isempty(value) && return prefix * "[]"
+    items = [visual_scalar_literal(item) for item in value]
+    return prefix * "[" * join(items, ", ") * "]"
 end
 
 function visual_literal(::Type{T}, value) where {T<:Dict}
@@ -720,13 +670,16 @@ end
 
 function visual_literal(::Type{T}, value) where {T<:Matrix}
     element_type = eltype(T)
+    prefix = visual_type_literal(element_type)
     row_count, column_count = size(value)
     if row_count == 0 || column_count == 0
-        return "Matrix{" * visual_type_literal(element_type) * "}(undef, $row_count, $column_count)"
+        row_count == 0 && column_count == 0 && return prefix * "[;;]"
+        throw(ArgumentError(
+            "Empty matrices with nonzero dimensions cannot be written as typed literals."))
     end
     if column_count == 1
         items = [visual_scalar_literal(value[row_index, 1]) for row_index in 1:row_count]
-        return "[" * join(items, "; ") * ";;]"
+        return prefix * "[" * join(items, "; ") * ";;]"
     end
     rows = String[]
     for row_index in 1:row_count
@@ -734,7 +687,7 @@ function visual_literal(::Type{T}, value) where {T<:Matrix}
                  for column_index in 1:column_count]
         push!(rows, join(cells, " "))
     end
-    return "[" * join(rows, "; ") * "]"
+    return prefix * "[" * join(rows, "; ") * "]"
 end
 
 visual_literal(::Type{T}, value) where {T} = visual_scalar_literal(value)
@@ -744,16 +697,14 @@ function visual_edit_source(value_type::Type, name::Symbol, value, const_binding
     return "$prefix$(name) = $(visual_literal(value_type, value))"
 end
 
-function visual_wire_value(value, ::Type{Missing})
-    return nothing
-end
-visual_wire_value(::Nothing, ::Type{Nothing}) = nothing
-function visual_wire_value(value, ::Type{Symbol})
+function visual_wire_value(value, ::Type{T}) where {T<:VisualIntegerType}
     return string(value)
 end
-function visual_wire_value(value, ::Type{Char})
+function visual_wire_value(value, ::Type{T}) where {T<:VisualFloatType}
     return string(value)
 end
+visual_wire_value(value, ::Type{Bool}) = value
+visual_wire_value(value, ::Type{String}) = String(value)
 visual_wire_value(value, ::Type) = value
 
 function find_catalog_entry(s::Session, name::Symbol)
@@ -792,6 +743,11 @@ function visual_edit_data(s::Session, name::Symbol)
         payload["editor_kind"] = "vector"
         payload["element_kind"] = string(visual_scalar_kind(element_type))
         payload["element_type"] = string(element_type)
+        range = visual_scalar_range(element_type)
+        if range !== nothing
+            payload["element_min"] = range[1]
+            payload["element_max"] = range[2]
+        end
         payload["items"] = Any[visual_wire_value(item, element_type) for item in value]
     elseif kind isa DictEditor
         key_type = keytype(entry.value_type)
@@ -812,6 +768,11 @@ function visual_edit_data(s::Session, name::Symbol)
         payload["editor_kind"] = "matrix"
         payload["element_kind"] = string(visual_scalar_kind(element_type))
         payload["element_type"] = string(element_type)
+        range = visual_scalar_range(element_type)
+        if range !== nothing
+            payload["element_min"] = range[1]
+            payload["element_max"] = range[2]
+        end
         payload["rows"] = row_count
         payload["columns"] = column_count
         payload["items"] = Any[

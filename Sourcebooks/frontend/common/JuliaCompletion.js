@@ -22,6 +22,64 @@ export function unicodeScript(text) {
   return converted || null;
 }
 
+/**
+ * Find a backslash symbol query that ends at the cursor.
+ *
+ * @param {string} text
+ * @param {number} cursor
+ * @returns {{ from: number, to: number, text: string } | null}
+ */
+export function unicodeCompletionQuery(text, cursor) {
+  const before = String(text ?? "").slice(0, cursor);
+  const match = before.match(SYMBOL_QUERY);
+  if (!match) return null;
+  return { from: cursor - match[0].length, to: cursor, text: match[0] };
+}
+
+/**
+ * Return the completion options for one backslash query.
+ *
+ * @param {string} query
+ * @param {{ latex?: Record<string, string>, emoji?: Record<string, string> } | null} symbols
+ * @returns {{ label: string, apply: string, detail: string }[]}
+ */
+export function unicodeCompletionOptions(query, symbols) {
+  const converted = unicodeScript(query);
+  if (converted !== null) {
+    return [{ label: query, apply: converted, detail: converted }];
+  }
+  const options = [];
+  for (const table of [symbols?.latex, symbols?.emoji]) {
+    if (!table) continue;
+    for (const [label, symbol] of Object.entries(table)) {
+      if (label === query) {
+        options.unshift({ label, apply: symbol, detail: symbol });
+      } else if (label.startsWith(query)) {
+        options.push({ label, apply: symbol, detail: symbol });
+      }
+    }
+  }
+  return options;
+}
+
+/**
+ * Complete one backslash query at the cursor. Returns the replacement range
+ * and the matching options, or null when there is no query or no match.
+ *
+ * @param {string} text
+ * @param {number} cursor
+ * @param {{ latex?: Record<string, string>, emoji?: Record<string, string> } | null} symbols
+ * @returns {{ from: number, to: number, query: string,
+ *   options: { label: string, apply: string, detail: string }[] } | null}
+ */
+export function unicodeTabCompletion(text, cursor, symbols) {
+  const query = unicodeCompletionQuery(text, cursor);
+  if (!query) return null;
+  const options = unicodeCompletionOptions(query.text, symbols);
+  if (options.length === 0) return null;
+  return { from: query.from, to: query.to, query: query.text, options };
+}
+
 async function symbolOptions(ctx, requestSymbols) {
   const match = ctx.matchBefore(SYMBOL_QUERY);
   if (!match) return null;

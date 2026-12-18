@@ -1,7 +1,11 @@
-import { h } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { Fragment, h } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { setTransparentDragImage } from "../common/Drag.js";
+import {
+  unicodeCompletionQuery,
+  unicodeTabCompletion,
+} from "../common/JuliaCompletion.js";
 import {
   addMatrixColumn,
   addMatrixRow,
@@ -31,19 +35,175 @@ function dragOverClass(from, over, index) {
   return from < index ? " drop-after" : " drop-before";
 }
 
-function blockNumberArrowKeys(event) {
-  if (event.key === "ArrowUp" || event.key === "ArrowDown") event.preventDefault();
-}
-
 function ScalarField({
   kind,
   value,
   onChange,
+  symbols = null,
+  requestSymbols = null,
   invalid = false,
   label = "",
   placeholder = "",
   bare = false,
 }) {
+  const inputRef = useRef(null);
+  const pendingSelectionRef = useRef(null);
+  const cycleRef = useRef(null);
+  const [completions, setCompletions] = useState(null);
+  const [completionIndex, setCompletionIndex] = useState(0);
+
+  const popupLocation = (input) => {
+    const rect = input.getBoundingClientRect();
+    const width = Math.max(120, rect.width);
+    const maxLeft = Math.max(8, window.innerWidth - width - 8);
+    const above = window.innerHeight - rect.bottom < 180 && rect.top > 180;
+    return {
+      left: Math.max(8, Math.min(rect.left, maxLeft)),
+      top: above ? rect.top - 2 : rect.bottom + 2,
+      minWidth: width,
+      above,
+    };
+  };
+
+  const updateCompletions = (text, cursor, sourceSymbols) => {
+    const completion = unicodeTabCompletion(text, cursor, sourceSymbols);
+    if (!completion) {
+      setCompletions(null);
+      setCompletionIndex(0);
+      return null;
+    }
+    const input = inputRef.current;
+    if (!input) return completion;
+    setCompletions({ ...completion, ...popupLocation(input) });
+    setCompletionIndex(0);
+    return completion;
+  };
+
+  const applyCompletion = (completion, option, index) => {
+    const input = inputRef.current;
+    const text = input ? input.value : String(value ?? "");
+    const nextText = text.slice(0, completion.from) + option.apply +
+      text.slice(completion.to);
+    const nextCursor = completion.from + option.apply.length;
+    cycleRef.current = completion.options.length > 1
+      ? { from: completion.from, cursorAfter: nextCursor,
+          options: completion.options, index }
+      : null;
+    pendingSelectionRef.current = nextCursor;
+    setCompletions(null);
+    setCompletionIndex(0);
+    onChange(nextText);
+  };
+
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input || pendingSelectionRef.current === null) return;
+    const position = pendingSelectionRef.current;
+    pendingSelectionRef.current = null;
+    input.focus();
+    input.setSelectionRange(position, position);
+  });
+
+  useEffect(() => {
+    if (kind !== "string") return;
+    const input = inputRef.current;
+    if (!input || document.activeElement !== input) return;
+    const cursor = input.selectionStart ?? input.value.length;
+    updateCompletions(input.value, cursor, symbols);
+  }, [kind, symbols]);
+
+  const completionOpen = completions !== null;
+  useEffect(() => {
+    if (!completionOpen) return;
+    const reposition = () => {
+      const input = inputRef.current;
+      if (!input) return;
+      setCompletions((current) => current
+        ? { ...current, ...popupLocation(input) }
+        : current);
+    };
+    window.addEventListener("resize", reposition);
+    window.addEventListener("scroll", reposition, true);
+    return () => {
+      window.removeEventListener("resize", reposition);
+      window.removeEventListener("scroll", reposition, true);
+    };
+  }, [completionOpen]);
+
+  const handleKeyDown = async (event) => {
+    if (kind !== "string") return;
+    if (completions && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setCompletionIndex((current) =>
+        (current + step + completions.options.length) %
+        completions.options.length);
+      return;
+    }
+    if (completions && event.key === "Enter") {
+      event.preventDefault();
+      const option = completions.options[completionIndex] ?? completions.options[0];
+      if (option) applyCompletion(completions, option, completionIndex);
+      return;
+    }
+    if (completions && event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setCompletions(null);
+      return;
+    }
+    if (event.key !== "Tab" || event.shiftKey || event.ctrlKey ||
+        event.altKey || event.metaKey) {
+      return;
+    }
+    const input = event.currentTarget;
+    const text = input.value;
+    if (input.selectionStart !== input.selectionEnd) return;
+    const cursor = input.selectionStart ?? text.length;
+    if (completions) {
+      event.preventDefault();
+      const option = completions.options[completionIndex] ?? completions.options[0];
+      if (option) applyCompletion(completions, option, completionIndex);
+      return;
+    }
+    const cycle = cycleRef.current;
+    if (cycle && cursor === cycle.cursorAfter &&
+        text.slice(cycle.from, cycle.cursorAfter) ===
+          cycle.options[cycle.index].apply &&
+        cycle.options.length > 1) {
+      event.preventDefault();
+      const nextIndex = (cycle.index + 1) % cycle.options.length;
+      const option = cycle.options[nextIndex];
+      const nextText = text.slice(0, cycle.from) + option.apply +
+        text.slice(cycle.cursorAfter);
+      const nextCursor = cycle.from + option.apply.length;
+      cycleRef.current = { ...cycle, index: nextIndex, cursorAfter: nextCursor };
+      pendingSelectionRef.current = nextCursor;
+      setCompletions(null);
+      onChange(nextText);
+      return;
+    }
+    let completion = unicodeTabCompletion(text, cursor, symbols);
+    if (!completion && !symbols && requestSymbols &&
+        unicodeCompletionQuery(text, cursor)) {
+      event.preventDefault();
+      let loaded = null;
+      try {
+        loaded = await requestSymbols();
+      } catch {
+        loaded = null;
+      }
+      completion = unicodeTabCompletion(text, cursor, loaded);
+    }
+    if (!completion) {
+      cycleRef.current = null;
+      setCompletions(null);
+      return;
+    }
+    event.preventDefault();
+    applyCompletion(completion, completion.options[0], 0);
+  };
+
   if (kind === "bool") {
     if (bare) {
       return html`
@@ -60,36 +220,70 @@ function ScalarField({
       </label>
     `;
   }
-  const inputType = kind === "integer" || kind === "float" ? "number" : "text";
-  const step = kind === "integer" ? "1" : kind === "float" ? "any" : null;
+  const inputMode = kind === "integer"
+    ? "numeric"
+    : kind === "float" ? "decimal" : null;
+  const onInput = (event) => {
+    cycleRef.current = null;
+    const nextValue = event.currentTarget.value;
+    const cursor = event.currentTarget.selectionStart ?? nextValue.length;
+    onChange(nextValue);
+    if (kind === "string") {
+      updateCompletions(nextValue, cursor, symbols);
+    } else {
+      setCompletions(null);
+    }
+  };
+  const onBlur = () => setCompletions(null);
+  const input = html`
+    <input
+      ref=${inputRef}
+      class=${bare ? "sb-value-grid-input" : undefined}
+      type="text"
+      inputmode=${inputMode ?? undefined}
+      value=${value ?? ""}
+      placeholder=${placeholder}
+      aria-label=${bare ? (label || undefined) : undefined}
+      aria-invalid=${invalid ? "true" : undefined}
+      onKeyDown=${handleKeyDown}
+      onInput=${onInput}
+      onBlur=${onBlur}
+    />
+  `;
+  const popup = completions
+    ? html`
+      <div
+        class=${`sb-value-completion-popup${completions.above ? " above" : ""}`}
+        role="listbox"
+        style=${`left:${completions.left}px; top:${completions.top}px; min-width:${completions.minWidth}px;`}>
+        ${completions.options.slice(0, 50).map((option, index) => html`
+          <button
+            type="button"
+            role="option"
+            key=${`${option.label}:${index}`}
+            class=${`sb-value-completion-option${index === completionIndex ? " selected" : ""}`}
+            aria-selected=${index === completionIndex ? "true" : "false"}
+            onMouseDown=${(event) => event.preventDefault()}
+            onMouseEnter=${() => setCompletionIndex(index)}
+            onClick=${() => applyCompletion(completions, option, index)}>
+            <span class="sb-value-completion-label">${option.label}</span>
+            <span class="sb-value-completion-detail">${option.detail}</span>
+          </button>
+        `)}
+      </div>
+    `
+    : null;
   if (bare) {
-    return html`
-      <input
-        class="sb-value-grid-input"
-        type=${inputType}
-        step=${step ?? undefined}
-        value=${value ?? ""}
-        placeholder=${placeholder}
-        aria-label=${label || undefined}
-        aria-invalid=${invalid ? "true" : undefined}
-        onKeyDown=${inputType === "number" ? blockNumberArrowKeys : undefined}
-        onInput=${(event) => onChange(event.currentTarget.value)}
-      />
-    `;
+    return html`<${Fragment}>${input}${popup}</${Fragment}>`;
   }
   return html`
-    <label class="sb-value-field">
-      ${label ? html`<span class="sb-value-label">${label}</span>` : null}
-      <input
-        type=${inputType}
-        step=${step ?? undefined}
-        value=${value ?? ""}
-        placeholder=${placeholder}
-        aria-invalid=${invalid ? "true" : undefined}
-        onKeyDown=${inputType === "number" ? blockNumberArrowKeys : undefined}
-        onInput=${(event) => onChange(event.currentTarget.value)}
-      />
-    </label>
+    <${Fragment}>
+      <label class="sb-value-field">
+        ${label ? html`<span class="sb-value-label">${label}</span>` : null}
+        ${input}
+      </label>
+      ${popup}
+    </${Fragment}>
   `;
 }
 
@@ -99,11 +293,18 @@ function ScalarField({
  * @param {{
  *   target: { name: string, kind: string, anchor: Element | null },
  *   request: (type: string, payload?: any) => Promise<any>,
+ *   requestSymbols?: () => Promise<any>,
  *   sendAction: (type: string, payload?: any, options?: any) => Promise<any>,
  *   onClose: () => void,
  * }} props
  */
-export function VisualValueEditor({ target, request, sendAction, onClose }) {
+export function VisualValueEditor({
+  target,
+  request,
+  requestSymbols = null,
+  sendAction,
+  onClose,
+}) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [data, setData] = useState(/** @type {any} */ (null));
@@ -119,8 +320,27 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
   const [matrixDragOver, setMatrixDragOver] = useState(
     /** @type {{ kind: "row" | "column", index: number } | null} */ (null),
   );
+  const [symbols, setSymbols] = useState(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = requestSymbols
+      ? requestSymbols
+      : () => request("complete_symbols").then((reply) => ({
+          latex: reply.latex || {},
+          emoji: reply.emoji || {},
+        }));
+    load()
+      .then((loaded) => {
+        if (!cancelled) setSymbols(loaded || null);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [request, requestSymbols]);
   const [dragIndex, setDragIndex] = useState(/** @type {number | null} */ (null));
   const [dragOverIndex, setDragOverIndex] = useState(/** @type {number | null} */ (null));
 
@@ -382,6 +602,8 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
                 bare=${true}
                 kind=${data.element_kind}
                 value=${item.value}
+                symbols=${symbols}
+                requestSymbols=${requestSymbols}
                 label=${`Item ${index + 1}`}
                 invalid=${Boolean(vectorCheck?.errors?.[index])}
                 onChange=${(value) => updateItem(index, value)}
@@ -427,6 +649,8 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
                 <${ScalarField}
                   kind=${data.key_kind}
                   value=${row.key}
+                  symbols=${symbols}
+                  requestSymbols=${requestSymbols}
                   label="Key"
                   invalid=${keyInvalid}
                   onChange=${(value) => updateDictRow(index, "key", value)}
@@ -434,6 +658,8 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
                 <${ScalarField}
                   kind=${data.value_kind}
                   value=${row.value}
+                  symbols=${symbols}
+                  requestSymbols=${requestSymbols}
                   label="Value"
                   invalid=${valueInvalid}
                   onChange=${(value) => updateDictRow(index, "value", value)}
@@ -538,6 +764,8 @@ export function VisualValueEditor({ target, request, sendAction, onClose }) {
                         bare=${true}
                         kind=${data.element_kind}
                         value=${cell}
+                        symbols=${symbols}
+                        requestSymbols=${requestSymbols}
                         label=${`Row ${rowIndex + 1}, column ${columnIndex + 1}`}
                         invalid=${Boolean(matrixCheck?.errors?.[rowIndex]?.[columnIndex])}
                         onChange=${(value) =>

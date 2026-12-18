@@ -2424,6 +2424,7 @@ function EditorApp() {
               key=${`${valueEditTarget.name}:${valueEditTarget.kind}`}
               target=${valueEditTarget}
               request=${request}
+              requestSymbols=${requestCompletionSymbols}
               sendAction=${sendAction}
               onClose=${closeValueEditor}
             />
