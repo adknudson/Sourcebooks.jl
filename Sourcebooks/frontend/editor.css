@@ -2949,6 +2949,13 @@ button.sb-explorer-target > .sb-trace-tag {
   border-top: 1px solid var(--line);
 }
 
+.sb-value-saved {
+  align-self: center;
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
 .sb-value-field {
   display: flex;
   flex-direction: column;
