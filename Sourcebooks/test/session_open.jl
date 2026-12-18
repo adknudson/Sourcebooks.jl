@@ -111,6 +111,30 @@ end
     @test isempty(s.logs[id])
 end
 
+@testitem "session_open: function cells show a method summary when undocumented" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+    id = UUID("75000000-0000-4000-8000-000000000001")
+    cell = Cell("my_function(x) = 3x"; id=id, sheet="main.jl")
+    s = open_project(write_temp_project([Sourcebooks.SheetFile("main.jl"; cells=[cell])]))
+
+    output = Sourcebooks.cell_state_payload(s, cell)["output"]
+    @test output["mime"] == "text/html"
+    @test output["function_output"] === true
+    @test occursin("my_function (generic function with 1 method)", output["body"])
+    @test occursin("<li><code>my_function(x)</code></li>", output["body"])
+
+    documented_id = UUID("75000000-0000-4000-8000-000000000002")
+    documented = Cell(
+        "\"\"\"\n    documented(x)\n\nDocumented function.\n\"\"\"\ndocumented(x) = 4x";
+        id=documented_id, sheet="main.jl",
+    )
+    s2 = open_project(write_temp_project([
+        Sourcebooks.SheetFile("main.jl"; cells=[documented]),
+    ]))
+    output2 = Sourcebooks.cell_state_payload(s2, documented)["output"]
+    @test output2["docstring"] === true
+    @test get(output2, "function_output", false) === false
+end
+
 @testitem "session_open: inspection reports the declared cell effect" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
     volatile_cell = Cell("seed = 1"; metadata=Dict("effect" => "volatile"))
     plain_cell = Cell("value = 2")
