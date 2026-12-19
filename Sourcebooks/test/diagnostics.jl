@@ -6,6 +6,9 @@
 end
 
 @testitem "diagnostics: syntax errors, incomplete input, and unmatched delimiters" tags=[:diagnostics, :fast] setup=[DiagnosticsSetup] begin
+    @test isempty(Sourcebooks.syntax_diagnostics("x = 1"))
+    @test isempty(Sourcebooks.syntax_diagnostics(""))
+
     syntax_error = Sourcebooks.syntax_diagnostics("x = )")
     @test !isempty(syntax_error)
     @test all(d -> d["severity"] == "error", syntax_error)
@@ -22,11 +25,6 @@ end
     @test any(d -> occursin("]", d["message"]), unmatched)
     @test all(d -> d["severity"] == "error", unmatched)
     @test all(d -> d["from"] == 9 && d["to"] == 9, unmatched)
-end
-
-@testitem "diagnostics: a valid cell has no diagnostics" tags=[:diagnostics, :fast] setup=[DiagnosticsSetup] begin
-    @test isempty(Sourcebooks.syntax_diagnostics("x = 1"))
-    @test isempty(Sourcebooks.syntax_diagnostics(""))
 end
 
 @testitem "diagnostics: ranges use UTF-16 offsets for ASCII and non-ASCII source" tags=[:diagnostics, :fast] setup=[DiagnosticsSetup] begin

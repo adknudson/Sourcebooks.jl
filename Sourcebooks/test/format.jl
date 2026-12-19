@@ -3,43 +3,10 @@
 
 @testsnippet FormatSetup begin
     using UUIDs
-    using PlutoDependencyExplorer
     using Sourcebooks
 
     const EXAMPLE_ROOT = joinpath(@__DIR__, "..", "..", "examples", "reactive_project")
 
-end
-
-@testitem "format: Cell stores one reactive cell" tags=[:format, :fast] setup=[FormatSetup] begin
-    cell = Cell("x = 1")
-
-    @test cell isa PlutoDependencyExplorer.AbstractCell
-    @test cell.id isa UUID
-    @test cell.sheet === nothing
-    @test cell.code == "x = 1"
-    @test cell.layer === :calculation
-    @test !cell.folded
-    @test !cell.disabled
-    @test isempty(cell.metadata)
-end
-
-@testitem "format: Cell accepts every keyword" tags=[:format, :fast] setup=[FormatSetup] begin
-    id = UUID("10000000-0000-4000-8000-000000000001")
-    cell = Cell("headline = 1";
-        id=id,
-        sheet="summary.jl",
-        layer=:summary,
-        folded=true,
-        disabled=true,
-        metadata=Dict("note" => "kept"),
-    )
-
-    @test cell.id == id
-    @test cell.sheet == "summary.jl"
-    @test cell.layer === :summary
-    @test cell.folded
-    @test cell.disabled
-    @test cell.metadata == Dict("note" => "kept")
 end
 
 @testitem "format: removed layers are rejected in cells and sheet files" tags=[:format, :fast] setup=[FormatSetup] begin

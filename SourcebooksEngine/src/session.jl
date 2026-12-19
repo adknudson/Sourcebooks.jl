@@ -1202,7 +1202,7 @@ function add_cell!(s::Session, sheet::AbstractString, code::AbstractString;
 )
     sheet_file = same_sheet_cells(s.sheets, String(sheet))
     cell_layer = layer === nothing ? default_cell_layer(sheet_file.kind) : layer
-    cell_folded = folded === nothing ? sheet_file.kind === :summary : folded
+    cell_folded = something(folded, false)
     return add_cell!(s, Cell(code; id=id, sheet=sheet, layer=cell_layer,
         folded=cell_folded, disabled=disabled, metadata=metadata); index=index)
 end
