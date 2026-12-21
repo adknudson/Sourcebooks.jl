@@ -1426,6 +1426,25 @@ end
     end
 end
 
+@testitem "server: print report renders live remote outputs" tags=[:server, :slow] setup=[ServerSetup] begin
+    state, _ = start_test_server()
+    root = copy_server_example()
+    try
+        id, running = open_active_session!(state, root)
+        report = Sourcebooks.worker_read(running, "print_report",
+            Dict("sheets" => ["reports/summary.jl"]))["report"]
+        cells = only(report["sheets"])["cells"]
+        @test length(cells) == 3
+        @test all(cell -> cell["output"] !== nothing, cells)
+        @test all(cell -> cell["error"] === nothing, cells)
+        @test any(cell -> cell["output"]["mime"] == Sourcebooks.TABLE_MIME, cells)
+        @test any(cell -> cell["output"]["mime"] == "text/html", cells)
+        @test Sourcebooks.close_session!(state, id)
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
 @testitem "server: saved server edits load in plain Julia" tags=[:server, :slow] setup=[ServerSetup] begin
     state, _ = start_test_server()
     try
