@@ -613,6 +613,11 @@ function EditorApp() {
     });
   }, []);
 
+  const renderMarkdown = useCallback(async (text) => {
+    const reply = await request("render_markdown", { text });
+    return typeof reply?.body === "string" ? reply.body : "";
+  }, [request]);
+
   const sheetListKey = sheetNamesOf(session).join("|");
   const folderListKey = (session?.folders || []).join("|");
   const projectTreeKey = `${sheetListKey}::${folderListKey}`;
@@ -1121,10 +1126,10 @@ function EditorApp() {
     updateEditors((current) => pinTab(current, groupId, key));
   }, [updateEditors]);
 
-  const openFile = useCallback((path) => {
+  const openFile = useCallback((path, groupId = null) => {
     setNarrowTool(null);
-    const groupId = layoutRef.current.editors.activeGroup;
-    updateEditors((current) => openDocument(current, groupId, { kind: "file", id: path }));
+    const targetGroup = groupId || layoutRef.current.editors.activeGroup;
+    updateEditors((current) => openDocument(current, targetGroup, { kind: "file", id: path }));
   }, [updateEditors]);
 
   const openTabFromGroup = useCallback((groupId, key) => {
@@ -1806,13 +1811,17 @@ function EditorApp() {
     } else if (tab.kind === "file") {
       body = html`
         <${TextViewer}
+          key=${tab.id}
           path=${tab.id}
+          sessionId=${session.id}
           viewKey=${fileViewKey(group.id, tab.id)}
           viewStates=${fileViewStates.current}
           entry=${fileDocs.get(tab.id)}
           onReload=${() => loadFile(tab.id, { reload: true })}
           onAcceptChanged=${() => acceptChangedFile(tab.id)}
           onClose=${() => closeTabFromGroup(group.id, tabKey(tab))}
+          onRenderMarkdown=${renderMarkdown}
+          onOpenProjectFile=${(target) => openFile(target, group.id)}
         />
       `;
     } else if (tab.kind !== "sheet") {

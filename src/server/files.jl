@@ -1,4 +1,6 @@
 const MAX_TEXT_BYTES = 1_048_576
+const MAX_PROJECT_IMAGE_BYTES = 8 * 1_048_576
+const PROJECT_IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg")
 const MAX_PROJECT_TREE_ENTRIES = 5_000
 const HEAVY_PROJECT_NAMES = Set(("node_modules", ".CondaPkg", ".venv", "venv", "__pycache__", ".cache"))
 
@@ -216,5 +218,63 @@ function read_text_file_payload(root::AbstractString, relative::AbstractString;
         "truncated" => truncated,
         "binary" => binary,
         "invalid_utf8" => invalid_utf8,
+    )
+end
+
+"""
+    project_image_file(root, relative; limit=MAX_PROJECT_IMAGE_BYTES)
+
+Read one supported image from a project for a Markdown preview. The path stays
+inside the project, symbolic links are rejected, and the size is capped.
+"""
+function project_image_file(root::AbstractString, relative::AbstractString;
+    limit::Integer=MAX_PROJECT_IMAGE_BYTES,
+)
+    clean = realpath(canonical_path(root))
+    wire = project_wire_path(relative)
+    extension = lowercase(splitext(wire)[2])
+    extension in PROJECT_IMAGE_EXTENSIONS || throw(ArgumentError("Unsupported image type."))
+    path = safe_project_path(clean, wire)
+    expected = lstat(path)
+    isfile(expected) || throw(ArgumentError("File not found: $(relative)."))
+    Int(expected.size) <= limit || throw(ArgumentError(
+        "The image is larger than $(limit) bytes.",
+    ))
+    retry = ArgumentError("The image changed while it was read. Try again.")
+    revision(stats) = (stats.device, stats.inode, stats.size, stats.mtime, stats.ctime)
+    bytes = try
+        with_project_parent(clean, split(wire, '/')) do child
+            fs = Base.Filesystem
+            io = fs.open(child, fs.JL_O_RDONLY | fs.JL_O_NOFOLLOW | fs.JL_O_NONBLOCK)
+            try
+                before = stat(io)
+                isfile(before) && revision(before) == revision(expected) || throw(retry)
+                count = Int(before.size)
+                count <= limit || throw(ArgumentError(
+                    "The image is larger than $(limit) bytes.",
+                ))
+                data = read(io, count)
+                length(data) == count && revision(stat(io)) == revision(before) || throw(retry)
+                return data
+            finally
+                close(io)
+            end
+        end
+    catch err
+        err isa Union{Base.IOError,SystemError,EOFError} || rethrow()
+        throw(retry)
+    end
+    current = try
+        lstat(safe_project_path(clean, wire))
+    catch err
+        err isa Union{Base.IOError,SystemError,ArgumentError} || rethrow()
+        throw(retry)
+    end
+    revision(current) == revision(expected) || throw(retry)
+    mime = MIMEs.mime_from_path(path)
+    mime === nothing && throw(ArgumentError("Unsupported image type."))
+    return Dict{String,Any}(
+        "bytes" => bytes,
+        "content_type" => String(MIMEs.contenttype_from_mime(mime)),
     )
 end
