@@ -1,0 +1,32 @@
+### A Sourcebooks.jl sheet ###
+# v0.1.0
+
+# ╔═╡ 20000000-0000-4000-8000-000000000001
+conversions = round.(Int, segments.visitors .* segments.conversion_rate)
+
+# ╔═╡ 20000000-0000-4000-8000-000000000002
+revenue = round.(Int, conversions .* ticket_price)
+
+# ╔═╡ 20000000-0000-4000-8000-000000000003
+total_visitors = sum(segments.visitors)
+
+# ╔═╡ 20000000-0000-4000-8000-000000000004
+total_conversions = sum(conversions)
+
+# ╔═╡ 20000000-0000-4000-8000-000000000005
+total_revenue = sum(revenue)
+
+# ╔═╡ 20000000-0000-4000-8000-000000000006
+blended_rate = total_conversions / total_visitors
+
+# ╔═╡ 20000000-0000-4000-8000-000000000007
+leading_channel = segments.channel[argmax(revenue)]
+
+# ╔═╡ Cell order:
+# ╠═20000000-0000-4000-8000-000000000001
+# ╠═20000000-0000-4000-8000-000000000002
+# ╠═20000000-0000-4000-8000-000000000003
+# ╠═20000000-0000-4000-8000-000000000004
+# ╠═20000000-0000-4000-8000-000000000005
+# ╠═20000000-0000-4000-8000-000000000006
+# ╠═20000000-0000-4000-8000-000000000007

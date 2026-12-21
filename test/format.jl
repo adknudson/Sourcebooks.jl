@@ -41,6 +41,38 @@ end
     @test project.folders == ["model", "notes", "reports"]
 end
 
+@testitem "format: the summary report example parses with report metadata" tags=[:format, :fast] setup=[FormatSetup] begin
+    root = joinpath(@__DIR__, "..", "examples", "report_project")
+    source = Sourcebooks.read_project_files(root)
+    @test source.project.name == "ReportProject"
+    @test source.project.imports == ["using Plots", "using PrettyTables"]
+    @test source.project.includes == [
+        "inputs.jl",
+        "calculations.jl",
+        "report_helpers.jl",
+        "reports/appendix.jl",
+        "reports/overview.jl",
+    ]
+    @test source.project.folders == ["reports"]
+
+    sheets = Dict(sheet.name => sheet for sheet in source.sheets)
+    overview = sheets["reports/overview.jl"]
+    appendix = sheets["reports/appendix.jl"]
+    @test overview.kind === :summary
+    @test overview.metadata["title"] == "Acquisition report"
+    @test overview.metadata["contents"] === true
+    @test overview.metadata["report_order"] == 1
+    @test appendix.metadata["report_order"] == 2
+    @test [sheet.name for sheet in Sourcebooks.sort_report_sheets([appendix, overview])] ==
+          ["reports/overview.jl", "reports/appendix.jl"]
+    table_cell = only(filter(cell -> get(cell.metadata, "label", "") == "tbl-channels",
+        overview.cells))
+    @test table_cell.metadata["caption"] == "Conversions and revenue by acquisition channel."
+    @test any(cell -> get(cell.metadata, "label", "") == "eq-blended-rate", overview.cells)
+    @test all(sheet -> Sourcebooks.parse_sheet(Sourcebooks.format_sheet(sheet);
+        name=sheet.name) == sheet, source.sheets)
+end
+
 @testitem "format: disabled sheet includes round-trip" tags=[:format, :fast] setup=[FormatSetup] begin
     text = """
     ### A Sourcebooks.jl project ###

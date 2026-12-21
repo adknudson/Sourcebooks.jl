@@ -132,6 +132,15 @@ Julia package:
 julia --startup-file=no --project=examples/reactive_project -e 'using ReactiveProject'
 ```
 
+`examples/report_project/` focuses on linear summary reports. It shows ordered
+summary sheets, report front matter, a styled PrettyTables table, a Plots
+figure, a numbered equation, contents, captions, and cross-sheet references.
+It also runs without Sourcebooks installed:
+
+```sh
+julia --startup-file=no --project=examples/report_project -e 'using ReportProject'
+```
+
 ## Development
 
 The repository holds three packages in one monorepo:
