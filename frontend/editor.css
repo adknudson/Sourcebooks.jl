@@ -1578,6 +1578,16 @@ button.sb-explorer-target > .sb-trace-tag {
   border: 1px solid var(--line);
   border-radius: 999px;
   padding: 0.12rem 0.5rem 0.12rem 0.25rem;
+  opacity: 0.45;
+  transition: opacity 140ms ease;
+}
+
+.sb-cell:hover .sb-runarea,
+.sb-cell:focus-within .sb-runarea,
+.sb-runarea.running,
+.sb-runarea:hover,
+.sb-runarea:focus-within {
+  opacity: 1;
 }
 
 .sb-runarea.dirty {
@@ -2183,7 +2193,8 @@ button.sb-explorer-target > .sb-trace-tag {
 
 @media (hover: none) {
   .sb-group-tab-close,
-  .sb-cell-actions .sb-icon-btn {
+  .sb-cell-actions .sb-icon-btn,
+  .sb-runarea {
     opacity: 1;
   }
 }
