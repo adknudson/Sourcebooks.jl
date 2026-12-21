@@ -367,6 +367,74 @@ end
     @test inspect(reopened, blocked.id).status === :blocked
 end
 
+@testitem "package_parity: folder duplication copies sheets and folders as disabled cells" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
+    mktempdir() do root
+        s = new_project(root; name="DuplicateFolder")
+        leaf_id = UUID("92000000-0000-4000-8000-000000000001")
+        note_id = UUID("92000000-0000-4000-8000-000000000002")
+        add_cell!(s, "sheet1.jl", "base_value = 9")
+        add_sheet!(s, "reports/leaf.jl")
+        add_sheet!(s, "reports/nested/notes.jl"; kind=:summary)
+        add_cell!(s, "reports/leaf.jl",
+            Cell("leaf_value = base_value + 1"; id=leaf_id, folded=true,
+                metadata=Dict("title" => "Leaf")))
+        add_cell!(s, "reports/nested/notes.jl",
+            Cell("nested_value = 3"; id=note_id, layer=:summary))
+        add_folder!(s, "reports/empty/deep")
+
+        duplicate_folder!(s, "reports", "copies/reports_copy")
+        @test inspect(s).stats.cells_evaluated == 0
+        @test value(s, :base_value) == 9
+        @test value(s, :leaf_value) == 10
+        @test value(s, :nested_value) == 3
+        @test "copies/reports_copy/leaf.jl" in s.project.includes
+        @test "copies/reports_copy/nested/notes.jl" in s.project.includes
+        for folder in ("copies/reports_copy", "copies/reports_copy/nested",
+            "copies/reports_copy/empty", "copies/reports_copy/empty/deep")
+            @test folder in s.project.folders
+        end
+        @test isempty(s.project.disabled_sheets)
+
+        copied_leaf = Sourcebooks.same_sheet_cells(s.sheets, "copies/reports_copy/leaf.jl")
+        @test copied_leaf.kind === :calculation
+        copied_cell = only(copied_leaf.cells)
+        @test copied_cell.id != leaf_id
+        @test copied_cell.disabled
+        @test copied_cell.folded
+        @test copied_cell.metadata == Dict("title" => "Leaf")
+        @test inspect(s, copied_cell.id).status === :disabled
+        copied_note = only(Sourcebooks.same_sheet_cells(
+            s.sheets, "copies/reports_copy/nested/notes.jl").cells)
+        @test copied_note.layer === :summary
+        @test copied_note.disabled
+
+        update_cell!(s, copied_cell.id, "copy_only_value = 123")
+        save_project(s)
+        entry = joinpath(root, "src", "DuplicateFolder.jl")
+        @test occursin("include(\"copies/reports_copy/leaf.jl\")", read(entry, String))
+        @test isfile(joinpath(root, "src", "copies", "reports_copy", "leaf.jl"))
+        copied_text = read(joinpath(root, "src", "copies", "reports_copy", "leaf.jl"), String)
+        @test occursin("#=╠═╡", copied_text)
+        plain = Base.include(Module(:PlainDuplicateFolder), entry)
+        @test plain_value(plain, :base_value) == 9
+        @test plain_value(plain, :leaf_value) == 10
+        @test plain_value(plain, :nested_value) == 3
+        @test !isdefined(plain, :copy_only_value)
+
+        reopened = open_project(root)
+        @test "copies/reports_copy/leaf.jl" in inspect(reopened).sheets
+        @test inspect(reopened, copied_cell.id).status === :disabled
+        @test value(reopened, :leaf_value) == 10
+
+        @test_throws ArgumentError duplicate_folder!(reopened, "reports", "reports")
+        @test_throws ArgumentError duplicate_folder!(reopened, "reports", "reports/inside")
+        @test_throws ArgumentError duplicate_folder!(reopened, "reports", "copies/reports_copy")
+        @test_throws ArgumentError duplicate_folder!(reopened, "missing", "other")
+        @test_throws ArgumentError Sourcebooks.session_action!(reopened,
+            "duplicate_folder", Dict("name" => "reports", "new_name" => "copies/reports_copy"))
+    end
+end
+
 @testitem "package_parity: disabled sheets save as commented includes" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
     mktempdir() do root
         s = new_project(root; name="ParityDisabledSheet")

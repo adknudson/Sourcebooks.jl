@@ -247,6 +247,90 @@ end
     @test value(s, :total) == 17
 end
 
+@testitem "reactivity: duplicate sheet creates disabled cells with new ids" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
+    s = new_project(mktempdir(); name="DuplicateSheet")
+    base = Cell("base = 1")
+    source = Cell("source_value = 2"; folded=true, metadata=Dict("title" => "Source"))
+    add_cell!(s, "sheet1.jl", base)
+    add_cell!(s, "sheet1.jl", source)
+    add_sheet!(s, "report.jl"; kind=:summary)
+    add_cell!(s, "report.jl", "summary_value = source_value + 1"; layer=:summary)
+
+    duplicate_sheet!(s, "sheet1.jl", "copies/sheet1_copy")
+    copied_name = "copies/sheet1_copy.jl"
+    @test copied_name in s.project.includes
+    @test !(copied_name in s.project.disabled_sheets)
+    @test !Sourcebooks.sheet_disabled(s, copied_name)
+    @test inspect(s).stats.cells_evaluated == 0
+    @test value(s, :base) == 1
+    @test value(s, :summary_value) == 3
+
+    original = Sourcebooks.same_sheet_cells(s.sheets, "sheet1.jl")
+    copied = Sourcebooks.same_sheet_cells(s.sheets, copied_name)
+    @test copied.version == original.version
+    @test copied.kind === original.kind
+    @test [cell.code for cell in copied.cells] == [cell.code for cell in original.cells]
+    @test all(cell -> cell.disabled, copied.cells)
+    @test all(cell -> cell.sheet == copied_name, copied.cells)
+    @test isdisjoint(Set(cell.id for cell in copied.cells), Set(cell.id for cell in original.cells))
+    @test Set(copied.display_order) == Set(cell.id for cell in copied.cells)
+    copied_source = only(filter(cell -> cell.code == "source_value = 2", copied.cells))
+    @test copied_source.folded
+    @test copied_source.metadata == Dict("title" => "Source")
+    @test inspect(s, copied_source.id).status === :disabled
+
+    set_disabled!(s, copied_source.id, false)
+    @test inspect(s, copied_source.id).status === :error
+    @test inspect(s, copied_source.id).error isa Sourcebooks.MultipleDefinitionsError
+    set_disabled!(s, copied_source.id, true)
+    update_cell!(s, copied_source.id, "copied_value = source_value + 10")
+    @test inspect(s, copied_source.id).status === :disabled
+    set_disabled!(s, copied_source.id, false)
+    @test value(s, :copied_value) == 12
+
+    reply = Sourcebooks.session_action!(s, "duplicate_sheet",
+        Dict("name" => "report.jl", "new_name" => "report_copy"))
+    @test reply["sheet"] == "report_copy.jl"
+    copied_report = Sourcebooks.same_sheet_cells(s.sheets, "report_copy.jl")
+    @test copied_report.kind === :summary
+    @test all(cell -> cell.disabled && cell.layer === :summary, copied_report.cells)
+    @test inspect(s).stats.cells_evaluated == 0
+
+    @test_throws ArgumentError duplicate_sheet!(s, "sheet1.jl", "sheet1.jl")
+    @test_throws ArgumentError duplicate_sheet!(s, "sheet1.jl", "report.jl")
+    @test_throws ArgumentError duplicate_sheet!(s, "sheet1.jl", "DuplicateSheet.jl")
+    @test_throws ArgumentError duplicate_sheet!(s, "sheet1.jl", "../outside.jl")
+    @test_throws ArgumentError duplicate_sheet!(s, "missing.jl", "other.jl")
+end
+
+@testitem "reactivity: duplicate selected solution items into a folder" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
+    s = new_project(mktempdir(); name="DuplicateItems")
+    add_cell!(s, "sheet1.jl", "one = 1")
+    add_sheet!(s, "models/a.jl")
+    add_cell!(s, "models/a.jl", "two = 2")
+
+    reply = Sourcebooks.session_action!(s, "duplicate_solution_items", Dict(
+        "sheets" => ["sheet1.jl", "models/a.jl"],
+        "folders" => ["models"],
+        "folder" => "copies",
+    ))
+    @test reply["duplicated"] == Dict(
+        "sheet1.jl" => "copies/sheet1.jl",
+        "models/a.jl" => "copies/models/a.jl",
+    )
+    @test "copies/sheet1.jl" in s.project.includes
+    @test "copies/models/a.jl" in s.project.includes
+    @test "copies/models" in s.project.folders
+    @test inspect(s).stats.cells_evaluated == 0
+    for name in ("copies/sheet1.jl", "copies/models/a.jl")
+        copied = Sourcebooks.same_sheet_cells(s.sheets, name)
+        @test all(cell -> cell.disabled, copied.cells)
+        @test all(cell -> cell.sheet == name, copied.cells)
+    end
+    @test_throws ArgumentError Sourcebooks.duplicate_solution_items!(s;
+        folders=["models"], folder="models")
+end
+
 @testitem "reactivity: add and delete sheets" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
     s = open_project(REACTIVITY_EXAMPLE_ROOT)
     extra_id = UUID("83000000-0000-4000-8000-000000000001")

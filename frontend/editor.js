@@ -1121,6 +1121,31 @@ function EditorApp() {
     [sendAction],
   );
 
+  const handleDuplicateSheet = useCallback(
+    async (name, newName) => {
+      const reply = await sendAction("duplicate_sheet", { name, new_name: newName });
+      const sheet = reply?.sheet ?? newName;
+      const groupId = layoutRef.current.editors.activeGroup;
+      updateEditors((current) => openDocument(current, groupId, sheetTab(sheet)));
+      return reply;
+    },
+    [sendAction, updateEditors],
+  );
+
+  const handleDuplicateFolder = useCallback(
+    async (name, newName) => {
+      return await sendAction("duplicate_folder", { name, new_name: newName });
+    },
+    [sendAction],
+  );
+
+  const handleDuplicateItems = useCallback(
+    async ({ sheets = [], folders = [], folder = "" }) => {
+      return await sendAction("duplicate_solution_items", { sheets, folders, folder });
+    },
+    [sendAction],
+  );
+
   const handleDeleteItems = useCallback(
     async ({ sheets = [], folders = [] }) => {
       const reply = await sendAction("delete_solution_items", { sheets, folders });
@@ -1649,6 +1674,9 @@ function EditorApp() {
             onPinSheet=${pinSheet}
             onAddSheet=${handleAddSheet}
             onRenameSheet=${handleRenameSheet}
+            onDuplicateSheet=${handleDuplicateSheet}
+            onDuplicateFolder=${handleDuplicateFolder}
+            onDuplicateItems=${handleDuplicateItems}
             onToggleSheetDisabled=${handleSetSheetDisabled}
             onDeleteItems=${handleDeleteItems}
             onMoveItems=${handleMoveItems}
