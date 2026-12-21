@@ -17,6 +17,7 @@
     const REACTIVE_TOTAL_ID = UUID("20000000-0000-4000-8000-000000000004")
     const REACTIVE_TABLE_ID = UUID("30000000-0000-4000-8000-000000000001")
     const REACTIVE_HEADLINE_ID = UUID("30000000-0000-4000-8000-000000000002")
+    const REACTIVE_REPORT_ID = UUID("30000000-0000-4000-8000-000000000003")
 
     """
         write_reactivity_project(sheets; imports, name)
@@ -67,7 +68,7 @@ end
 
     @test (value(s, :left_sum), value(s, :right_sum), value(s, :total)) == (10, 12, 22)
     @test value(s, :headline) == "Total across branches: 22"
-    @test inspect(s).stats.cells_evaluated == 5
+    @test inspect(s).stats.cells_evaluated == 6
     @test inspect(s, REACTIVE_INPUT_RIGHT_ID).runtime == untouched_runtime
 
     s = open_project(REACTIVITY_EXAMPLE_ROOT)
@@ -75,7 +76,7 @@ end
 
     @test (value(s, :left_sum), value(s, :right_sum), value(s, :total)) == (15, 12, 27)
     @test value(s, :headline) == "Total across branches: 27"
-    @test inspect(s).stats.cells_evaluated == 5
+    @test inspect(s).stats.cells_evaluated == 6
 
     s = open_project(REACTIVITY_EXAMPLE_ROOT)
     update_cell!(s, REACTIVE_LEFT_SUM_ID, "left_sum = headline")
@@ -90,7 +91,8 @@ end
     @test inspect(s).stats.cells_evaluated == 0
 
     s = open_project(REACTIVITY_EXAMPLE_ROOT)
-    update_cell!(s, REACTIVE_TOTAL_ID, "total = left_sum + right_sum")
+    update_cell!(s, REACTIVE_TOTAL_ID,
+        "total = only(branch_weights * [left_sum, right_sum])")
 
     @test inspect(s).stats.cells_evaluated == 0
     @test value(s, :total) == 17
@@ -114,13 +116,18 @@ end
     s = open_project(REACTIVITY_EXAMPLE_ROOT)
     delete_sheet!(s, "calculations.jl")
 
-    @test inspect(s).sheets == ["inputs.jl", "summary.jl"]
+    @test inspect(s).sheets == [
+        "inputs.jl",
+        "model/shares.jl",
+        "notes/methodology.jl",
+        "reports/summary.jl",
+    ]
     @test !isdefined(s.workspace, :weighted_sum)
     @test !isdefined(s.workspace, :total)
     @test inspect(s, REACTIVE_TABLE_ID).status === :error
     @test inspect(s, REACTIVE_TABLE_ID).error isa UndefVarError
     @test inspect(s, REACTIVE_HEADLINE_ID).status === :error
-    @test inspect(s).stats.cells_evaluated == 2
+    @test inspect(s).stats.cells_evaluated == 3
 
     s = open_project(REACTIVITY_EXAMPLE_ROOT)
     delete_sheet!(s, "inputs.jl")
@@ -187,7 +194,7 @@ end
 
     @test inspect(s, REACTIVE_INPUT_WEIGHT_ID).status === :ok
     @test (value(s, :left_sum), value(s, :right_sum), value(s, :total)) == (5, 12, 17)
-    @test inspect(s).stats.cells_evaluated == 5
+    @test inspect(s).stats.cells_evaluated == 6
 end
 
 @testitem "reactivity: add and delete sheets" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
@@ -196,7 +203,14 @@ end
 
     add_sheet!(s, "extras.jl")
 
-    @test inspect(s).sheets == ["inputs.jl", "calculations.jl", "summary.jl", "extras.jl"]
+    @test inspect(s).sheets == [
+        "inputs.jl",
+        "model/shares.jl",
+        "calculations.jl",
+        "notes/methodology.jl",
+        "reports/summary.jl",
+        "extras.jl",
+    ]
     @test inspect(s).stats.cells_evaluated == 0
 
     add_cell!(s, "extras.jl", "extra_value = total + 1"; id=extra_id)
@@ -206,7 +220,13 @@ end
 
     delete_sheet!(s, "extras.jl")
 
-    @test inspect(s).sheets == ["inputs.jl", "calculations.jl", "summary.jl"]
+    @test inspect(s).sheets == [
+        "inputs.jl",
+        "model/shares.jl",
+        "calculations.jl",
+        "notes/methodology.jl",
+        "reports/summary.jl",
+    ]
     @test !isdefined(s.workspace, :extra_value)
     @test inspect(s).stats.cells_evaluated == 0
 end
@@ -318,9 +338,11 @@ end
 @testitem "reactivity: dedicated calculation and summary sheets enforce allowed cell layers" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
     s = open_project(REACTIVITY_EXAMPLE_ROOT)
     @test inspect(s).sheet_kinds == Dict(
-        "summary.jl" => :summary,
         "inputs.jl" => :calculation,
+        "model/shares.jl" => :calculation,
         "calculations.jl" => :calculation,
+        "notes/methodology.jl" => :summary,
+        "reports/summary.jl" => :summary,
     )
 
     add_sheet!(s, "report.jl"; kind=:summary)
@@ -342,8 +364,8 @@ end
     @test_throws ArgumentError move_cell!(s, summary_id, 1; sheet="calculations.jl")
 
     # Valid same-kind moves and explicit cross-kind layer conversions still succeed.
-    move_cell!(s, summary_id, 1; sheet="summary.jl")
-    @test inspect(s, summary_id).sheet == "summary.jl"
+    move_cell!(s, summary_id, 1; sheet="reports/summary.jl")
+    @test inspect(s, summary_id).sheet == "reports/summary.jl"
     @test value(s, :report_total) == 170
 
     update_cell!(s, summary_id; sheet="calculations.jl", layer=:calculation)

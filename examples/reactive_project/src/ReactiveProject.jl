@@ -8,7 +8,14 @@ using Markdown
 using TOML
 
 include("inputs.jl")
+include("model/shares.jl")
 include("calculations.jl")
-include("summary.jl")
+include("notes/methodology.jl")
+include("reports/summary.jl")
 
 end
+
+# ╔═╡ Solution folders:
+# ╠═model
+# ╠═notes
+# ╠═reports

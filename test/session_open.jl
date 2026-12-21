@@ -42,26 +42,67 @@ end
     @test s isa Session
     @test report.status == :ready
     @test all(==(:ok), values(s.statuses))
-    @test length(report.cells) == 9
+    @test length(report.cells) == 15
     @test isempty(report.diagnostics)
 
     @test value(s, :left_sum) == 5
     @test value(s, :right_sum) == 12
     @test value(s, :total) == 17
     @test value(s, :headline) == "Total across branches: 17"
+    @test value(s, :report) isa Sourcebooks.Markdown.MD
 
     # The left cell reads data/left.toml through @__DIR__, so this value
     # proves the evaluator uses the sheet path as the source file.
     @test value(s, :left) == [2, 3]
     @test isdefined(s.workspace, :TOML)
 
-    @test report.stats.cells_analyzed == 9
-    @test report.stats.cells_evaluated == 9
+    @test report.stats.cells_analyzed == 15
+    @test report.stats.cells_evaluated == 15
     @test report.stats.topology_time >= 0
     @test report.stats.evaluation_time >= 0
     @test all(runtime -> runtime >= 0, values(s.runtimes))
 
     @test occursin("ReactiveProject", sprint(show, s))
+end
+
+@testitem "session_open: example project shows visual editors, markdown, and docstrings" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+    s = open_project(SESSION_EXAMPLE_ROOT)
+    entries = Dict(entry.name => entry for entry in catalog(s))
+
+    for name in (:right, :branch_adjustments, :branch_weights)
+        check = Sourcebooks.visual_edit_check(s, entries[name])
+        @test entries[name].visual_editor !== nothing
+        @test check.editable
+        @test check.reason === nothing
+    end
+
+    for name in (:weighted_sum, :branch_share)
+        output = Sourcebooks.cell_state_payload(s,
+            Sourcebooks.get_cell(s, entries[name].cell))["output"]
+        @test output["mime"] == "text/html"
+        @test output["docstring"] === true
+    end
+
+    notes = Sourcebooks.same_sheet_cells(s.sheets, "notes/methodology.jl")
+    notes_output = Sourcebooks.cell_state_payload(s, first(notes.cells))["output"]
+    @test occursin("class=\"tex\"", notes_output["body"])
+
+    report_output(cell) = Sourcebooks.cell_state_payload(s,
+        Sourcebooks.get_cell(s, cell.cell))["output"]["body"]
+    @test occursin("<table>", report_output(entries[:report]))
+    @test occursin("17", report_output(entries[:report]))
+
+    Sourcebooks.set_visual_value!(s, :branch_weights, [["2", "1"]])
+    @test value(s, :total) == 22
+    @test occursin("22", report_output(entries[:report]))
+
+    Sourcebooks.set_visual_value!(s, :branch_adjustments, [["left", "3"], ["right", "0"]])
+    @test value(s, :left_sum) == 8
+    @test value(s, :total) == 28
+
+    Sourcebooks.set_visual_value!(s, :right, ["6", "8"])
+    @test value(s, :right_sum) == 14
+    @test value(s, :total) == 30
 end
 
 @testitem "session_open: value reads one cell or one symbol" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
@@ -187,12 +228,18 @@ end
     s = open_project(SESSION_EXAMPLE_ROOT)
     report = inspect(s)
 
-    @test report.sheets == ["inputs.jl", "calculations.jl", "summary.jl"]
+    @test report.sheets == [
+        "inputs.jl",
+        "model/shares.jl",
+        "calculations.jl",
+        "notes/methodology.jl",
+        "reports/summary.jl",
+    ]
     @test report.cells[1].sheet == "inputs.jl"
     @test report.cells[1].id == INPUT_LEFT_ID
     @test report.symbols[:total] == CALC_TOTAL_ID
     @test report.symbols[:headline] == SUMMARY_HEADLINE_ID
-    @test length(report.symbols) == 9
+    @test length(report.symbols) == 13
     @test all(cell -> cell.status === :ok, report.cells)
 end
 
