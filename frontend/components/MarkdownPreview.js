@@ -1,5 +1,5 @@
 import { h } from "preact";
-import { useEffect, useMemo, useRef } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef } from "preact/hooks";
 import htm from "htm";
 import DOMPurify from "../imports/DOMPurify.js";
 import { prepareMarkdownDom } from "../common/MarkdownPreview.js";
@@ -17,6 +17,8 @@ const html = htm.bind(h);
  *   sessionId: string,
  *   loading: boolean,
  *   error: string,
+ *   viewportRef?: { current: HTMLDivElement | null },
+ *   onLayoutChange?: () => void,
  *   onOpenProjectFile?: (path: string) => void,
  * }} props
  */
@@ -26,9 +28,13 @@ export function MarkdownPreview({
   sessionId,
   loading,
   error,
+  viewportRef,
+  onLayoutChange,
   onOpenProjectFile,
 }) {
   const containerRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const onLayoutChangeRef = useRef(onLayoutChange);
+  onLayoutChangeRef.current = onLayoutChange;
   const markup = useMemo(() => source
     ? DOMPurify.sanitize(source, {
         FORBID_TAGS: ["style"],
@@ -39,9 +45,16 @@ export function MarkdownPreview({
   useEffect(() => {
     const root = containerRef.current?.querySelector(".sb-markdown-content");
     if (!root || !markup) return;
+    let cancelled = false;
     prepareMarkdownDom(root, { path, sessionId });
     highlightCodeBlocks(root);
-    typesetMath(root);
+    onLayoutChangeRef.current?.();
+    Promise.resolve(typesetMath(root)).then(() => {
+      if (!cancelled && root.isConnected) onLayoutChangeRef.current?.();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [markup, path, sessionId]);
 
   const followProjectLink = (event) => {
@@ -55,8 +68,13 @@ export function MarkdownPreview({
     if (destination) onOpenProjectFile?.(destination);
   };
 
+  const setContainerRef = useCallback((element) => {
+    containerRef.current = element;
+    if (viewportRef) viewportRef.current = element;
+  }, [viewportRef]);
+
   return html`
-    <div class="sb-markdown-preview" ref=${containerRef} onClick=${followProjectLink}>
+    <div class="sb-markdown-preview" ref=${setContainerRef} onClick=${followProjectLink}>
       ${loading
         ? html`<p class="muted sb-markdown-loading">Rendering preview…</p>`
         : null}

@@ -894,14 +894,38 @@ end
     Inline `code`, [Guide](docs/guide.md), and $(dollar)x^2$(dollar) math.
     """
     html = Sourcebooks.markdown_preview_html(text)
-    @test occursin("<h1>Heading</h1>", html)
-    @test occursin("<ul>", html)
-    @test occursin("<table>", html)
-    @test occursin("<blockquote>", html)
+    @test occursin("<h1 data-line=\"1\">Heading</h1>", html)
+    @test occursin("<ul data-line=\"3\">", html)
+    @test occursin("<li data-line=\"4\">", html)
+    @test occursin("<table data-line=\"6\" data-line-end=\"8\">", html)
+    @test occursin("<tr data-line=\"8\">", html)
+    @test occursin("<blockquote data-line=\"10\">", html)
+    @test occursin("<pre data-line=\"12\" data-line-end=\"14\">", html)
+    @test occursin("<p data-line=\"16\">", html)
     @test occursin("language-julia", html)
     @test occursin("<code>code</code>", html)
     @test occursin("<a href=\"docs/guide.md\">Guide</a>", html)
     @test occursin("<span class=\"tex\">$(dollar)x^2$(dollar)</span>", html)
+
+    nested = Sourcebooks.markdown_preview_html("""
+    - first
+      - nested
+    - second
+
+    ```julia
+    x = 1
+    y = 2
+    ```
+
+    Setext
+    ===
+    """)
+    @test occursin("<ul data-line=\"1\">", nested)
+    @test occursin("<li data-line=\"1\">", nested)
+    @test occursin("<ul data-line=\"2\">", nested)
+    @test occursin("<li data-line=\"2\">", nested)
+    @test occursin("<pre data-line=\"5\" data-line-end=\"8\">", nested)
+    @test occursin("<h1 data-line=\"10\" data-line-end=\"11\">Setext</h1>", nested)
     @test_throws ArgumentError Sourcebooks.markdown_preview_html(repeat("x", Sourcebooks.MAX_MARKDOWN_PREVIEW_BYTES))
 
     root = mktempdir()

@@ -24,6 +24,12 @@ import {
   toml,
 } from "../imports/CodemirrorSetup.js";
 import { MarkdownPreview } from "./MarkdownPreview.js";
+import {
+  collectLineMap,
+  createScrollFeedbackGuard,
+  lineForPreviewOffset,
+  offsetForSourceLine,
+} from "../common/MarkdownScrollSync.js";
 import { buildThemeHighlightStyle } from "../theme-highlight.js";
 import { languageIdForPath } from "../theme-scopes.js";
 import { getActiveTheme, isDarkTheme, subscribeTheme } from "../theme.js";
@@ -113,6 +119,17 @@ export function TextViewer({
   const [mode, setMode] = useState(/** @type {"source" | "preview" | "split"} */ ("source"));
   const showPreview = showEditor && isMarkdown && mode !== "source";
   const showSource = showEditor && (!isMarkdown || mode !== "preview");
+  const [syncEnabled, setSyncEnabled] = useState(true);
+  const syncEnabledRef = useRef(syncEnabled);
+  syncEnabledRef.current = syncEnabled;
+  const splitActiveRef = useRef(false);
+  splitActiveRef.current = showPreview && showSource;
+  const previewScrollRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const lineMapRef = useRef(/** @type {ReturnType<typeof collectLineMap> | null} */ (null));
+  const scrollGuardRef = useRef(createScrollFeedbackGuard());
+  const lastSyncSourceRef = useRef(/** @type {"editor" | "preview" | null} */ (null));
+  const editorScrollSyncRef = useRef(/** @type {(() => void) | null} */ (null));
+  const previewScrollSyncRef = useRef(/** @type {(() => void) | null} */ (null));
   const previewRequestRef = useRef(0);
   const [preview, setPreview] = useState(
     /** @type {{ text: string | null, html: string, loading: boolean, error: string }} */ ({
@@ -128,9 +145,128 @@ export function TextViewer({
   const [saveError, setSaveError] = useState("");
   const saveRef = useRef(/** @type {((options?: { overwrite?: boolean }) => Promise<void>) | null} */ (null));
 
+  function currentLineMap() {
+    if (lineMapRef.current) return lineMapRef.current;
+    const container = previewScrollRef.current;
+    if (!container) return null;
+    const root = container.querySelector(".sb-markdown-content") || container;
+    const map = collectLineMap(root, container);
+    lineMapRef.current = map;
+    return map;
+  }
+
+  function syncPreviewFromEditor() {
+    if (!syncEnabledRef.current || !splitActiveRef.current) return;
+    const view = viewRef.current;
+    const container = previewScrollRef.current;
+    if (!view || !container) return;
+    const scrollTop = view.scrollDOM.scrollTop;
+    const block = view.lineBlockAtHeight(scrollTop);
+    const line = view.state.doc.lineAt(block.from).number;
+    const blockHeight = block.height || 0;
+    const fraction = blockHeight > 0
+      ? Math.min(1, Math.max(0, (scrollTop - block.top) / blockHeight))
+      : 0;
+    const sourceLine = line + fraction;
+    const map = currentLineMap();
+    if (!map) return;
+    const target = offsetForSourceLine(map, sourceLine);
+    if (target === null) return;
+    const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+    const clamped = Math.max(0, Math.min(maxScroll, target));
+    if (Math.abs(container.scrollTop - clamped) < 0.5) return;
+    scrollGuardRef.current.suppress("preview");
+    lastSyncSourceRef.current = "editor";
+    container.scrollTop = clamped;
+  }
+
+  function syncEditorFromPreview() {
+    if (!syncEnabledRef.current || !splitActiveRef.current) return;
+    const view = viewRef.current;
+    const container = previewScrollRef.current;
+    if (!view || !container) return;
+    const map = currentLineMap();
+    if (!map) return;
+    const sourceLine = lineForPreviewOffset(map, container.scrollTop);
+    if (sourceLine === null) return;
+    const doc = view.state.doc;
+    const lineNumber = Math.max(1, Math.min(doc.lines, Math.floor(sourceLine)));
+    const line = doc.line(lineNumber);
+    const block = view.lineBlockAt(line.from);
+    const fraction = Math.max(0, sourceLine - lineNumber);
+    const maxScroll = Math.max(0, view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight);
+    const target = Math.max(0, Math.min(maxScroll, block.top + fraction * block.height));
+    if (Math.abs(view.scrollDOM.scrollTop - target) < 0.5) return;
+    scrollGuardRef.current.suppress("editor");
+    lastSyncSourceRef.current = "preview";
+    view.scrollDOM.scrollTop = target;
+  }
+
+  function resyncAfterLayout() {
+    lineMapRef.current = null;
+    if (!syncEnabledRef.current || !splitActiveRef.current) return;
+    if (lastSyncSourceRef.current === "preview") {
+      syncEditorFromPreview();
+    } else {
+      syncPreviewFromEditor();
+    }
+  }
+  editorScrollSyncRef.current = syncPreviewFromEditor;
+  previewScrollSyncRef.current = syncEditorFromPreview;
+
   useEffect(() => {
     onDirtyChange?.(path, dirty);
   }, [path, dirty, onDirtyChange]);
+
+  useEffect(() => {
+    lineMapRef.current = null;
+    if (!showPreview) return;
+    const frame = typeof requestAnimationFrame === "function"
+      ? requestAnimationFrame(() => resyncAfterLayout())
+      : null;
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [preview.html, preview.loading, showPreview, syncEnabled, path, mode]);
+
+  useEffect(() => {
+    if (!showPreview) return;
+    const container = previewScrollRef.current;
+    if (!container) return;
+    const onPreviewScroll = () => {
+      if (scrollGuardRef.current.isSuppressed("preview")) return;
+      previewScrollSyncRef.current?.();
+    };
+    container.addEventListener("scroll", onPreviewScroll);
+    return () => container.removeEventListener("scroll", onPreviewScroll);
+  }, [showPreview, path, viewKey]);
+
+  useEffect(() => {
+    if (!showPreview) return;
+    const container = previewScrollRef.current;
+    const resync = () => resyncAfterLayout();
+    let observer = null;
+    if (container && typeof ResizeObserver === "function") {
+      observer = new ResizeObserver(resync);
+      observer.observe(container);
+      const root = container.querySelector(".sb-markdown-content");
+      if (root) observer.observe(root);
+    }
+    const unsubscribe = subscribeTheme(resync);
+    let cancelled = false;
+    if (typeof document !== "undefined" && document.fonts?.ready) {
+      document.fonts.ready.then(() => {
+        if (!cancelled) resync();
+      }).catch(() => {});
+    }
+    window.addEventListener("resize", resync);
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      unsubscribe?.();
+      window.removeEventListener("resize", resync);
+    };
+  }, [showPreview, path, viewKey, preview.html]);
 
   useEffect(() => {
     if (!showPreview) return;
@@ -274,6 +410,7 @@ export function TextViewer({
           draftRef.current = next;
           draftOverrideRef.current = override;
           viewState.draft = override;
+          lastSyncSourceRef.current = "editor";
           setDraftOverride(override);
           setSaveError("");
         }
@@ -286,7 +423,11 @@ export function TextViewer({
     });
     viewRef.current = view;
     viewStates.set(viewKey, viewState);
-    const onScroll = () => { viewState.scroll = view.scrollSnapshot(); };
+    const onScroll = () => {
+      viewState.scroll = view.scrollSnapshot();
+      if (scrollGuardRef.current.isSuppressed("editor")) return;
+      editorScrollSyncRef.current?.();
+    };
     view.scrollDOM.addEventListener("scroll", onScroll);
     const unsubscribe = subscribeTheme(() => {
       view.dispatch({
@@ -374,6 +515,19 @@ export function TextViewer({
                     onClick=${() => setMode(value)}
                   >${label}</button>
                 `)}
+              </div>
+            `
+          : null}
+        ${showPreview && showSource
+          ? html`
+              <div class="sb-text-modes" role="group" aria-label="Markdown scroll sync">
+                <button
+                  type="button"
+                  class="sb-text-mode ${syncEnabled ? "active" : ""}"
+                  aria-pressed=${syncEnabled}
+                  title="Sync scrolling between source and preview"
+                  onClick=${() => setSyncEnabled((enabled) => !enabled)}
+                >Sync scroll</button>
               </div>
             `
           : null}
@@ -503,6 +657,8 @@ export function TextViewer({
                       sessionId=${sessionId}
                       loading=${preview.loading}
                       error=${preview.error}
+                      viewportRef=${previewScrollRef}
+                      onLayoutChange=${resyncAfterLayout}
                       onOpenProjectFile=${onOpenProjectFile}
                     />
                   `
