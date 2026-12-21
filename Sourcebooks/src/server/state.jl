@@ -20,6 +20,7 @@ mutable struct RunningSession
     worker::Union{Nothing,Malt.Worker}
     starting::Union{Nothing,Malt.Worker}
     closed::Bool
+    runner_status::Symbol
     save_error::Union{Nothing,String}
     const lock::ReentrantLock
     const worker_lock::ReentrantLock
@@ -34,9 +35,36 @@ end
 function RunningSession(root::String, layout::Union{Nothing,String})
     opened = timestamp()
     return RunningSession(root, opened, opened, 0, 0, layout, 0, Dict{String,Any}(),
-        nothing, PayloadCache(), nothing, nothing, false, nothing,
+        nothing, PayloadCache(), nothing, nothing, false, :starting, nothing,
         ReentrantLock(), ReentrantLock(),
         String[], :idle, "", nothing, 0, nothing)
+end
+
+function mark_worker_lost!(running::RunningSession, worker)
+    lock(running.lock) do
+        if running.worker === worker || running.worker === nothing
+            running.worker = nothing
+            running.runner_status = :lost
+            if !isempty(running.payload)
+                running.payload = stale_session_payload(running.payload)
+            end
+        end
+    end
+    return nothing
+end
+
+function stale_session_payload(payload::Dict{String,Any})
+    stale = copy(payload)
+    cells = Dict{String,Any}()
+    for (id, cell) in payload["cells"]
+        copy_cell = Dict{String,Any}(cell)
+        copy_cell["stale"] = true
+        cells[id] = copy_cell
+    end
+    stale["cells"] = cells
+    stale["stale"] = true
+    stale["runner_status"] = "lost"
+    return stale
 end
 
 """

@@ -48,8 +48,8 @@ function apply_remote_change!(s::Session, plan::ReactivePlan)
     evaluation_started = time_ns()
     import_error = s.import_error
     if execution.workspace === :replace
-        response = s.backend(SourcebooksRunner.ResetWorkspace(
-            plan.project.name, plan.project.imports,
+        response = s.backend(SourcebooksRunner.OpenWorkspace(
+            s.root, plan.project.name, plan.project.imports,
         ))
         if response isa SourcebooksRunner.ErrorResponse
             import_error = RemoteImportError(response.error.message)

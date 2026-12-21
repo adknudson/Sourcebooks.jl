@@ -908,3 +908,52 @@ end
         Sourcebooks.stop_server!(state)
     end
 end
+
+@testitem "server: worker loss keeps the model and hydrates a new worker" tags=[:server, :slow] setup=[ServerSetup] begin
+    using SourcebooksRunner
+
+    state, _ = start_test_server()
+    try
+        root = copy_server_example()
+        id, running = Sourcebooks.open_session!(state, root)
+        weight_id = "10000000-0000-4000-8000-000000000003"
+        total_id = "20000000-0000-4000-8000-000000000004"
+        @test running.runner_status === :ready
+        @test running.payload["runner_status"] == "ready"
+        @test !running.payload["stale"]
+
+        worker = running.worker
+        Sourcebooks.stop_project_worker(worker)
+        @test_throws Sourcebooks.WorkerLostError Sourcebooks.runner_request!(
+            running, SourcebooksRunner.CompleteRequest("wei", 3),
+        )
+        @test running.runner_status === :lost
+        @test running.worker === nothing
+        @test running.payload["runner_status"] == "lost"
+        @test running.payload["stale"]
+        @test all(cell -> cell["stale"], values(running.payload["cells"]))
+        @test running.session !== nothing
+        @test length(running.session.cells) == 9
+        @test running.session.statuses[UUID(weight_id)] === :ok
+
+        frame = Sourcebooks.restart_worker!(running, id)
+        @test frame.kind == "structural"
+        @test running.runner_status === :ready
+        @test Sourcebooks.worker_alive(running.worker)
+        @test running.payload["runner_status"] == "ready"
+        @test !running.payload["stale"]
+        @test all(cell -> !get(cell, "stale", false), values(running.payload["cells"]))
+        @test running.payload["cells"][total_id]["output"]["body"] == "17"
+
+        frame, _ = Sourcebooks.worker_mutate!(state, id, running, "update_cell", Dict(
+            "cell_id" => weight_id,
+            "code" => "weight = 2",
+            "force_run" => true,
+        ))
+        @test frame.kind == "value"
+        @test frame.session["cells"][total_id]["output"]["body"] == "22"
+        @test running.session.statuses[UUID(total_id)] === :ok
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end

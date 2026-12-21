@@ -182,6 +182,8 @@ function install_payload!(running::RunningSession, payload::Dict{String,Any})
     payload["opened_at"] = running.opened_at
     payload["layout"] = running.layout
     payload["layout_version"] = running.layout_version
+    payload["runner_status"] = string(running.runner_status)
+    payload["stale"] = running.runner_status !== :ready
     running.payload = payload
 end
 

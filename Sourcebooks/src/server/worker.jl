@@ -117,9 +117,7 @@ function project_worker_call(f::Function, running::RunningSession)
     catch err
         error = worker_call_error(err)
         if error isa WorkerLostError
-            lock(running.lock) do
-                running.worker === worker && (running.worker = nothing)
-            end
+            mark_worker_lost!(running, worker)
             stop_project_worker(worker)
         end
         throw(error)
@@ -155,6 +153,7 @@ function restart_worker!(running::RunningSession, session_id::UUID)
             lock(running.lock) do
                 running.closed && throw(ArgumentError("The project is closed."))
                 running.starting = worker
+                running.runner_status = :starting
             end
             backend = request -> runner_call(worker, request)
             if session === nothing
@@ -163,6 +162,7 @@ function restart_worker!(running::RunningSession, session_id::UUID)
                     cache=running.payload_cache)
                 frame = lock(running.lock) do
                     running.closed && throw(ArgumentError("The project is closed."))
+                    running.runner_status = :ready
                     install_payload!(running, payload)
                     running.session = session
                     running.worker = worker
@@ -187,6 +187,7 @@ function restart_worker!(running::RunningSession, session_id::UUID)
                         running.version += 1
                         running.seq += 1
                     end
+                    running.runner_status = :ready
                     install_payload!(running, payload)
                     running.worker = worker
                     running.starting = nothing
@@ -197,6 +198,11 @@ function restart_worker!(running::RunningSession, session_id::UUID)
         catch
             closed = lock(running.lock) do
                 running.starting = nothing
+                if running.worker === nothing
+                    mark_worker_lost!(running, nothing)
+                else
+                    running.runner_status = :ready
+                end
                 return running.closed
             end
             stop_project_worker(worker)
