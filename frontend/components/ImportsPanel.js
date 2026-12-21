@@ -156,18 +156,6 @@ export function ImportsPanel({
         </div>
       </form>
 
-      ${pkg && onCancel
-        ? html`
-            <section class="sb-imports-process" aria-label="Package output">
-              <${ProcessPanel}
-                pkg=${pkg}
-                onCancel=${onCancel}
-                onExpand=${onExpand}
-              />
-            </section>
-          `
-        : null}
-
       <section class="sb-package-list" aria-label="Installed packages">
         <h3>Packages</h3>
         ${packages?.registry_installed === false
@@ -232,6 +220,18 @@ export function ImportsPanel({
                 disabled=${saving || packages?.writable === false}
                 onClick=${onEditProjectToml}>Edit Project.toml</button>
             </div>
+          `
+        : null}
+
+      ${pkg && onCancel
+        ? html`
+            <section class="sb-imports-process" aria-label="Package output">
+              <${ProcessPanel}
+                pkg=${pkg}
+                onCancel=${onCancel}
+                onExpand=${onExpand}
+              />
+            </section>
           `
         : null}
 
