@@ -4,6 +4,8 @@
 building and encoding a full session payload for the example project.
 `startup.jl` measures the server and worker path for the first project open,
 warm project opens, worker startup, and the first editor actions.
+`protocol.jl` measures encoded runner request and response sizes against the
+full session snapshot.
 
 ## Run them
 
@@ -11,6 +13,7 @@ warm project opens, worker startup, and the first editor actions.
 julia --project=Sourcebooks benchmark/reactivity.jl
 julia --project=Sourcebooks benchmark/payload.jl
 julia --project=Sourcebooks benchmark/startup.jl
+julia --project=Sourcebooks benchmark/protocol.jl
 ```
 
 The reactivity script builds a throwaway package in a temporary directory. It
@@ -104,11 +107,11 @@ run counter, so the edited cell renders again.
 
 ## Startup benchmark
 
-`startup.jl` records the browser-facing baseline for issue #123. It opens the
-example copy, measures the first edit, completion, and output page fetch over
-one editor WebSocket, closes the session, then measures warm opens. Runner
-startup measures `start_project_worker` with `stop_project_worker` after each
-sample.
+`startup.jl` records the browser-facing startup and action path for issue #123.
+It opens the example copy, waits for background hydration, measures the first
+edit, completion, and output page fetch over one editor WebSocket, then
+measures warm opens and hydrations. Runner startup measures
+`start_project_worker` with `stop_project_worker` after each sample.
 
 Recorded on 2026-12-20 with Julia 1.13.5 on the same machine as the tables
 above.
@@ -119,6 +122,11 @@ Command:
 julia --startup-file=no --project=Sourcebooks benchmark/startup.jl
 ```
 
+### Before server-owned state
+
+The original baseline used worker-owned sessions. An open started a worker and
+returned only after every cell ran.
+
 | Action | Samples | p50 | p95 | First |
 | --- | ---: | ---: | ---: | ---: |
 | First open | 1 | 4502.8 ms | 4502.8 ms | 4502.8 ms |
@@ -128,15 +136,44 @@ julia --startup-file=no --project=Sourcebooks benchmark/startup.jl
 | First completion | 1 | 956.6 ms | 956.6 ms | 956.6 ms |
 | Output page fetch | 1 | 4.2 ms | 4.2 ms | 4.2 ms |
 
-`first open` includes the first worker start and the first server open path.
-A warm open still starts a fresh worker because the current worker owns the
-session. The first edit and first completion include first-use compilation in
-the worker. The output page fetch uses a table built by the fixture copy.
+### After server-owned state and async hydration
 
-The precompile work from PR #122 stays. The runner workload warms project
-opening, snapshot rendering, cell and sheet reorder, and saving to a temporary
-directory. The server model now lives in `Sourcebooks`, and project workers
+Open now returns a server frame before the worker starts. Hydration time is
+measured separately from the open return. First edit and completion now run in
+the server model with typed runner calls.
+
+| Action | Samples | p50 | p95 | First |
+| --- | ---: | ---: | ---: | ---: |
+| First open | 1 | 568.0 ms | 568.0 ms | 568.0 ms |
+| First hydration | 1 | 4278.7 ms | 4278.7 ms | 4278.7 ms |
+| Warm open | 3 | 1.3 ms | 1.4 ms | 1.3 ms |
+| Warm hydration | 3 | 2616.4 ms | 2704.3 ms | 2491.6 ms |
+| Runner startup | 3 | 1923.5 ms | 1970.7 ms | 1970.7 ms |
+| First edit | 1 | 597.1 ms | 597.1 ms | 597.1 ms |
+| First completion | 1 | 132.3 ms | 132.3 ms | 132.3 ms |
+| Output page fetch | 1 | 59.1 ms | 59.1 ms | 59.1 ms |
+
+The runner precompile workload warms workspace evaluation, output formatting,
+queries, cleanup, and protocol handling. The server workload warms project
+reading, topology analysis, session payload creation, MessagePack encoding,
+revision frames, planning, and saving to a temporary directory. Project workers
 load only `SourcebooksRunner`.
+
+## Protocol payload benchmark
+
+`protocol.jl` measures the serialized request and response sizes for running the
+example project cells and one weight edit. The full snapshot row uses
+MessagePack encoding of `session_state_payload`.
+
+Recorded on 2026-12-20 with Julia 1.13.5.
+
+| Item | Cells | Bytes |
+| --- | ---: | ---: |
+| All cells run request | 9 | 1242 |
+| All cells run response | 9 | 1978 |
+| Weight edit request | 5 | 886 |
+| Weight edit response | 5 | 1181 |
+| Full session snapshot | 9 | 7071 |
 
 ## Reading the numbers
 

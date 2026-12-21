@@ -72,9 +72,8 @@ export CatalogEntry, catalog, has_visual_editor
 end
 
 @compile_workload begin
-    # Keep this workload free of side effects. It precompiles the parser, the
-    # topology analysis, the first project open, and the first cell and sheet
-    # reorder actions. Starting a server would bind a port.
+    # Keep this workload free of side effects. It precompiles server project
+    # reading, topology analysis, payload creation, revision frames, and saving.
     cells = [
         Cell("x = 1"; sheet="sheet1.jl"),
         Cell("y = x + 1"; sheet="sheet1.jl"),
@@ -88,23 +87,65 @@ end
         for (dir, _, files) in walkdir(example_root), file in files
             include_dependency(joinpath(dir, file))
         end
-        session = open_project(read_project_files(example_root))
+        example_copy = mktempdir()
+        for entry in readdir(example_root)
+            cp(joinpath(example_root, entry), joinpath(example_copy, entry);
+                force=true)
+        end
+        session = prepare_remote_session(example_copy)
+        workspace_module = SourcebooksRunner.create_workspace_module(
+            "PrecompileProject"; parent=@__MODULE__)
+        workspace = SourcebooksRunner.Workspace(
+            example_copy,
+            "PrecompileProject",
+            workspace_module,
+            Dict{UUID,Set{Method}}(),
+            Dict{UUID,String}(),
+            Dict{UUID,Any}(),
+        )
+        SourcebooksRunner.RUNNER_STATE.workspace = workspace
+        evaluate_import_lines(workspace.mod, session.project.imports,
+            joinpath(example_copy, "src", session.project.name * ".jl"))
+        backend = request -> SourcebooksRunner.handle_request(request)
+        set_backend!(session, backend)
+        apply_change!(session; sheets=session.sheets,
+            seeds=Set(keys(session.cells)))
         cache = PayloadCache()
         payload_id = UUID("00000000-0000-4000-8000-000000000000")
-        session_state_payload(payload_id, session; cache=cache)
-        session_action!(session, "move_cell", Dict{String,Any}(
-            "cell_id" => "20000000-0000-4000-8000-000000000004",
-            "index" => 1,
-        ))
-        session_action!(session, "move_sheet", Dict{String,Any}(
-            "name" => "summary.jl",
-            "index" => 1,
-        ))
-        session_state_payload(payload_id, session; cache=cache)
-        # A temporary target warms project saving without leaving files behind.
-        mktempdir() do target
-            save_project(session, target)
-        end
+        payload = session_state_payload(payload_id, session; cache=cache)
+        pack_msgpack(Dict("type" => "session", "session" => payload))
+        running = RunningSession(example_copy, nothing)
+        running.session = session
+        running.runner_status = :ready
+        install_payload!(running, payload)
+        state_lock = ReentrantLock()
+        state = ServerState(
+            SourcebooksOptions(),
+            0,
+            "",
+            "",
+            FRONTEND_DIR,
+            Dict{UUID,RunningSession}(payload_id => running),
+            Dict{String,RunningSession}(),
+            Dict{UUID,ClientConnection}(),
+            state_lock,
+            Threads.Condition(state_lock),
+            ReentrantLock(),
+            nothing,
+        )
+        client = ClientConnection(uuid4(), nothing, ReentrantLock(), payload_id)
+        update = Dict{String,Any}(
+            "type" => "update_cell",
+            "request_id" => "precompile",
+            "session_id" => string(payload_id),
+            "cell_id" => "10000000-0000-4000-8000-000000000003",
+            "code" => "weight = 2",
+            "force_run" => true,
+        )
+        reply = execute_editor_action(state, client, "update_cell", update,
+            "precompile")
+        pack_msgpack(unpack_msgpack(pack_msgpack(reply)))
+        SourcebooksRunner.RUNNER_STATE.workspace = nothing
     end
 end
 
