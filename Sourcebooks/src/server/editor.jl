@@ -134,6 +134,7 @@ function worker_mutate!(state::ServerState, session_id::UUID, running::RunningSe
     kind::AbstractString, data::AbstractDict; sender_id::Union{Nothing,UUID}=nothing,
     package_job::Union{Nothing,Int}=nothing,
 )
+    wait_for_session_ready(running)
     started = time_ns()
     frame = nothing
     extra = Dict{String,Any}()

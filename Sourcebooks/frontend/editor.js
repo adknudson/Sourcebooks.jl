@@ -2078,9 +2078,9 @@ function EditorApp() {
             <a class="sb-home-btn" href="/" title="Back to Home">← Home</a>
             <span class="sb-divider" aria-hidden="true"></span>
             <h1 class="sb-project-title" title=${session.root}>${session.name}</h1>
-            <span class="sb-status-pill ${session.status}">
-              <span class="status-dot ${session.status}"></span>
-              ${session.status}
+            <span class="sb-status-pill ${session.runner_status && session.runner_status !== "ready" ? session.runner_status : session.status}">
+              <span class="status-dot ${session.runner_status && session.runner_status !== "ready" ? session.runner_status : session.status}"></span>
+              ${session.runner_status && session.runner_status !== "ready" ? session.runner_status : session.status}
             </span>
           </div>
 

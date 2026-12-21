@@ -192,13 +192,12 @@ function apply_remote_change!(s::Session, plan::ReactivePlan)
 end
 
 """
-    open_remote_project(root, backend)
+    prepare_remote_session(root)
 
-Build the server-side session model for a project and run it through a remote
-runner backend. The backend is a callable that takes one typed runner request
-and returns one typed runner response.
+Read and analyze a project on the server and build its session model without
+starting a worker or running cells.
 """
-function open_remote_project(root::AbstractString, backend)
+function prepare_remote_session(root::AbstractString)
     directory = abspath(String(root))
     isfile(joinpath(directory, "Project.toml")) || throw(ArgumentError(
         "No Project.toml in $(repr(directory)).",
@@ -229,15 +228,29 @@ function open_remote_project(root::AbstractString, backend)
         Set(source.project.includes),
         0,
         Dict{UUID,Int}(),
-        backend,
+        nothing,
         Dict{UUID,Vector{WorkspaceValue}}(),
     )
+    record_definitions!(session)
+    return session
+end
+
+"""
+    open_remote_project(root, backend)
+
+Build the server-side session model for a project and run it through a remote
+runner backend. The backend is a callable that takes one typed runner request
+and returns one typed runner response.
+"""
+function open_remote_project(root::AbstractString, backend)
+    session = prepare_remote_session(root)
+    session.backend = backend
     response = backend(SourcebooksRunner.OpenWorkspace(
-        source.root, source.project.name, source.project.imports,
+        session.root, session.project.name, session.project.imports,
     ))
     if response isa SourcebooksRunner.ErrorResponse
         session.import_error = RemoteImportError(response.error.message)
-        for (id, status) in topology.statuses
+        for (id, status) in session.topology.statuses
             status === :ok && (session.statuses[id] = :blocked)
         end
         record_definitions!(session)

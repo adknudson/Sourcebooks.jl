@@ -182,9 +182,13 @@ function install_payload!(running::RunningSession, payload::Dict{String,Any})
     payload["opened_at"] = running.opened_at
     payload["layout"] = running.layout
     payload["layout_version"] = running.layout_version
-    payload["runner_status"] = string(running.runner_status)
-    payload["stale"] = running.runner_status !== :ready
-    running.payload = payload
+    if running.runner_status === :ready
+        payload["runner_status"] = "ready"
+        payload["stale"] = false
+        running.payload = payload
+    else
+        running.payload = stale_session_payload(payload, string(running.runner_status))
+    end
 end
 
 """

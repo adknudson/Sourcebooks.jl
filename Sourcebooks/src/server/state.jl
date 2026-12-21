@@ -46,14 +46,16 @@ function mark_worker_lost!(running::RunningSession, worker)
             running.worker = nothing
             running.runner_status = :lost
             if !isempty(running.payload)
-                running.payload = stale_session_payload(running.payload)
+                running.payload = stale_session_payload(running.payload, "lost")
             end
         end
     end
     return nothing
 end
 
-function stale_session_payload(payload::Dict{String,Any})
+function stale_session_payload(payload::Dict{String,Any},
+    status::AbstractString="lost",
+)
     stale = copy(payload)
     cells = Dict{String,Any}()
     for (id, cell) in payload["cells"]
@@ -63,8 +65,29 @@ function stale_session_payload(payload::Dict{String,Any})
     end
     stale["cells"] = cells
     stale["stale"] = true
-    stale["runner_status"] = "lost"
+    stale["runner_status"] = String(status)
     return stale
+end
+
+function update_runner_status!(running::RunningSession, status::Symbol)
+    lock(running.lock) do
+        running.runner_status = status
+        if !isempty(running.payload) && status !== :ready
+            running.payload = stale_session_payload(running.payload, string(status))
+        end
+    end
+    return nothing
+end
+
+function wait_for_session_ready(running::RunningSession)
+    while true
+        status = lock(running.lock) do
+            running.closed && throw(ArgumentError("The project is closed."))
+            return running.runner_status
+        end
+        (status === :ready || status === :lost) && return status
+        sleep(0.01)
+    end
 end
 
 """
@@ -357,6 +380,7 @@ function session_payload(id::UUID, running::RunningSession)
             "name" => payload["name"],
             "root" => payload["root"],
             "status" => payload["status"],
+            "runner_status" => string(running.runner_status),
             "opened_at" => running.opened_at,
             "last_saved" => running.last_saved,
             "cells" => length(payload["cells"]),
@@ -418,7 +442,16 @@ function open_session!(state::ServerState, root::AbstractString)
         return uuid4(), running, true
     end
     try
-        is_new && restart_worker!(running, id)
+        if is_new
+            session = prepare_remote_session(path)
+            payload = session_state_payload(id, session;
+                cache=running.payload_cache)
+            lock(running.lock) do
+                running.session = session
+                running.runner_status = :starting
+                install_payload!(running, payload)
+            end
+        end
         name = session_payload(id, running)["name"]
         lock(state.load_lock) do
             record_recent!(running.root; name, config_path=state.config_path, limit=state.options.recent_limit)
@@ -439,6 +472,9 @@ function open_session!(state::ServerState, root::AbstractString)
                 notify(state.opened)
             end
         end
+    end
+    if is_new
+        @async hydrate_session!(state, id, running)
     end
     broadcast_home!(state)
     return id, running

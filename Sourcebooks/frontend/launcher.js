@@ -123,9 +123,9 @@ function RunningSessions({ sessions, onClose, onReopen, busy }) {
           <li class="project-row" key=${session.id}>
             <div class="project-main">
               <strong>
-                <${StatusDot} status=${session.status} />
+                <${StatusDot} status=${session.runner_status && session.runner_status !== "ready" ? session.runner_status : session.status} />
                 ${session.name}
-                <span class="badge">${session.status}</span>
+                <span class="badge">${session.runner_status && session.runner_status !== "ready" ? session.runner_status : session.status}</span>
               </strong>
               <code class="path">${session.root}</code>
               <span class="muted">
