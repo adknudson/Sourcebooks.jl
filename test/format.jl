@@ -264,7 +264,9 @@ end
     # ╠═╡ kind = "summary"
 
     # ╔═╡ 43000000-0000-4000-8000-000000000001
-    # ╠═╡ note = "Branch totals"
+    # ╠═╡ label = "fig-branch"
+    # ╠═╡ caption = "Branch totals"
+    # ╠═╡ alt = "Bar chart of branch totals"
     rows = [(branch = :left, subtotal = 5)]
 
     # ╔═╡ Cell order:
@@ -274,15 +276,69 @@ end
     sheet = Sourcebooks.parse_sheet(text; name="report.jl")
     cell = only(sheet.cells)
     @test sheet.kind === :summary
-    @test cell.metadata == Dict("note" => "Branch totals")
+    @test cell.metadata == Dict(
+        "label" => "fig-branch",
+        "caption" => "Branch totals",
+        "alt" => "Bar chart of branch totals",
+    )
 
     reparsed = Sourcebooks.parse_sheet(Sourcebooks.format_sheet(sheet); name="report.jl")
     @test reparsed == sheet
-    @test reparsed.cells[1].metadata["note"] == "Branch totals"
+    @test reparsed.cells[1].metadata == cell.metadata
 
     # Validation runs on writes and keeps unknown metadata keys.
     @test Sourcebooks.validate_cell_metadata(Dict("note" => "kept")) ==
           Dict{String,Any}("note" => "kept")
+    @test Sourcebooks.validate_cell_metadata(Dict("label" => "fig-a", "caption" => "A", "alt" => "Alt")) ==
+          Dict{String,Any}("label" => "fig-a", "caption" => "A", "alt" => "Alt")
+    @test_throws ArgumentError Sourcebooks.validate_cell_metadata(Dict("label" => 2))
+    @test_throws ArgumentError Sourcebooks.validate_cell_metadata(Dict("caption" => 2))
+    @test_throws ArgumentError Sourcebooks.validate_cell_metadata(Dict("alt" => 2))
+end
+
+@testitem "format: summary sheet report metadata round-trip" tags=[:format, :fast] setup=[FormatSetup] begin
+    text = """
+    ### A Sourcebooks.jl sheet ###
+    # v0.1.0
+    # ╠═╡ kind = "summary"
+    # ╠═╡ title = "Branch report"
+    # ╠═╡ authors = ["Alex Knudson", "Ada Lovelace"]
+    # ╠═╡ date = "2026-12-21"
+    # ╠═╡ contents = true
+    # ╠═╡ report_order = 2
+    # ╠═╡ note = "kept"
+
+    # ╔═╡ 44000000-0000-4000-8000-000000000001
+    report = 1
+
+    # ╔═╡ Cell order:
+    # ╠═44000000-0000-4000-8000-000000000001
+    """
+
+    sheet = Sourcebooks.parse_sheet(text; name="report.jl")
+    @test sheet.metadata == Dict(
+        "title" => "Branch report",
+        "authors" => ["Alex Knudson", "Ada Lovelace"],
+        "date" => "2026-12-21",
+        "contents" => true,
+        "report_order" => 2,
+        "note" => "kept",
+    )
+    formatted = Sourcebooks.format_sheet(sheet)
+    @test occursin("# ╠═╡ kind = \"summary\"", formatted)
+    @test occursin("# ╠═╡ report_order = 2", formatted)
+    @test Sourcebooks.parse_sheet(formatted; name="report.jl") == sheet
+
+    @test_throws ArgumentError Sourcebooks.SheetFile("bad.jl"; kind=:summary,
+        metadata=Dict("title" => 2))
+    @test_throws ArgumentError Sourcebooks.SheetFile("bad.jl"; kind=:summary,
+        metadata=Dict("authors" => "Alex"))
+    @test_throws ArgumentError Sourcebooks.SheetFile("bad.jl"; kind=:summary,
+        metadata=Dict("contents" => "yes"))
+    @test_throws ArgumentError Sourcebooks.SheetFile("bad.jl"; kind=:summary,
+        metadata=Dict("report_order" => true))
+    @test_throws ArgumentError Sourcebooks.SheetFile("bad.jl"; kind=:summary,
+        metadata=Dict("kind" => "summary"))
 end
 
 @testitem "format: project files hide the automatic Markdown import" tags=[:format, :fast] setup=[FormatSetup] begin

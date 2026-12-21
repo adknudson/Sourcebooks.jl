@@ -489,6 +489,7 @@ function update_multiple_cells!(session::Session, updates; format_codes::Bool=fa
 
     sheets = SheetFile[
         SheetFile(file.name; version=file.version, kind=file.kind,
+            metadata=file.metadata,
             cells=Cell[get(replacements, cell.id, cell) for cell in file.cells],
             display_order=copy(file.display_order))
         for file in session.sheets

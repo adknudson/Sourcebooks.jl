@@ -137,9 +137,9 @@ end
 """
     validate_cell_metadata(metadata)
 
-Check metadata before a cell update. `effect` must name a `CellEffect`. All
-values must be writable as TOML. Throw `ArgumentError` if a value fails
-validation.
+Check metadata before a cell update. `effect` must name a `CellEffect`, and
+`label`, `caption`, and `alt` must be text. All values must be writable as
+TOML. Throw `ArgumentError` if a value fails validation.
 """
 function validate_cell_metadata(metadata::AbstractDict)
     checked = Dict{String,Any}()
@@ -147,6 +147,9 @@ function validate_cell_metadata(metadata::AbstractDict)
         name = string(key)
         if name == "effect"
             checked[name] = cell_effect_name(cell_effect_from_tag(value))
+        elseif name in ("label", "caption", "alt")
+            value isa AbstractString || throw(ArgumentError("The cell $name must be text."))
+            checked[name] = String(value)
         else
             checked[name] = value
         end
