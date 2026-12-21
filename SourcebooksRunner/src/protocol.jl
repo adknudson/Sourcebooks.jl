@@ -69,14 +69,6 @@ end
 ClearWorkspace(; symbols=Symbol[], cells=UUID[]) =
     ClearWorkspace(Symbol[Symbol(name) for name in symbols], UUID[UUID(id) for id in cells])
 
-struct ResetWorkspace <: RunnerRequest
-    module_name::String
-    imports::Vector{String}
-end
-
-ResetWorkspace(module_name::AbstractString, imports::AbstractVector{<:AbstractString}) =
-    ResetWorkspace(String(module_name), String[String(line) for line in imports])
-
 struct CloseWorkspace <: RunnerRequest end
 struct Ping <: RunnerRequest end
 
@@ -116,7 +108,6 @@ struct WorkspaceValue
 end
 
 struct WorkspaceOpened <: RunnerResponse end
-struct WorkspaceReset <: RunnerResponse end
 struct WorkspaceCleared <: RunnerResponse end
 struct WorkspaceClosed <: RunnerResponse end
 

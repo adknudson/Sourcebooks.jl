@@ -891,9 +891,9 @@ end
         ]))
         @test after_clear.results[1].status === :error
 
-        reset = Sourcebooks.runner_call(worker,
-            SourcebooksRunner.ResetWorkspace("RunnerProtocolTest", ["using TOML"]))
-        @test reset isa SourcebooksRunner.WorkspaceReset
+        reopened = Sourcebooks.runner_call(worker,
+            SourcebooksRunner.OpenWorkspace(root, "RunnerProtocolTest", ["using TOML"]))
+        @test reopened isa SourcebooksRunner.WorkspaceOpened
         closed = Sourcebooks.runner_call(worker, SourcebooksRunner.CloseWorkspace())
         @test closed isa SourcebooksRunner.WorkspaceClosed
         missing = Sourcebooks.runner_call(worker,
@@ -1008,6 +1008,28 @@ end
             @test session_message["session"]["runner_status"] == "ready"
             @test session_message["session"]["cells"]["20000000-0000-4000-8000-000000000004"]["output"]["body"] == "17"
         end
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
+@testitem "server: saved server edits load in plain Julia" tags=[:server, :slow] setup=[ServerSetup] begin
+    state, _ = start_test_server()
+    try
+        root = copy_server_example()
+        id, running = Sourcebooks.open_session!(state, root)
+        @test Sourcebooks.wait_for_session_ready(running) === :ready
+        Sourcebooks.worker_mutate!(state, id, running, "update_cell", Dict(
+            "cell_id" => "10000000-0000-4000-8000-000000000003",
+            "code" => "weight = 2",
+            "force_run" => true,
+        ))
+        entry = joinpath(root, "src", "ReactiveProject.jl")
+        plain = Base.include(Module(:PlainServerParity), entry)
+        @test Base.invokelatest(getproperty, plain, :weight) == 2
+        @test Base.invokelatest(getproperty, plain, :total) == 22
+        @test Base.invokelatest(getproperty, plain, :headline) ==
+              "Total across branches: 22"
     finally
         Sourcebooks.stop_server!(state)
     end

@@ -45,10 +45,10 @@ export evaluate_source, evaluate_import_lines, cell_methods
 export clear_cell_methods!, clear_symbols!
 export worker_boot_project, worker_set_project
 export RunnerRequest, RunnerResponse, RunnerError, ErrorResponse
-export OpenWorkspace, CellSpec, RunCells, ClearWorkspace, ResetWorkspace
+export OpenWorkspace, CellSpec, RunCells, ClearWorkspace
 export CloseWorkspace, Ping, CompleteRequest, DocsRequest, OutputPageRequest
 export ValueRequest, FormatCellRequest
-export WorkspaceOpened, WorkspaceReset, WorkspaceCleared, WorkspaceClosed, Pong
+export WorkspaceOpened, WorkspaceCleared, WorkspaceClosed, Pong
 export CellResult, WorkspaceValue, RunResponse, CompleteResponse, DocsResponse, OutputPageResponse
 export ValueResponse, FormatCellResponse
 export handle_request
