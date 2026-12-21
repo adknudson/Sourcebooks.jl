@@ -34,9 +34,10 @@ yourself, call `Sourcebooks.run(; host="127.0.0.1", port=1234,
 launch_browser=false)`. Press `Ctrl+C` in Julia to stop the server.
 
 Sourcebooks saves compact render snapshots under
-`~/.config/Sourcebooks/projects/`. A reopened project shows the stored results
-while the workspace loads. Use **Open paused** or set `paused = true` on
-`/api/open` to review and edit the stored view without starting a Julia worker.
+`~/.config/Sourcebooks/projects/`. Every project opens paused and shows the
+stored results until you click **Run code** in the editor. That starts a Julia
+worker and runs the cells. Opening a project that is already live reuses the
+running session without pausing it.
 
 ### Configuration
 

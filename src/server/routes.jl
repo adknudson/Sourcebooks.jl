@@ -321,8 +321,7 @@ end
 function api_open(state::ServerState, req::HTTP.Request)
     payload = read_msgpack_body(req)
     path = required_string(payload, "path")
-    paused = something(optional_bool_field(payload, "paused"), false)
-    id, running = open_session!(state, path; paused=paused)
+    id, running = open_session!(state, path)
     return msgpack_response(200, Dict(
         "session" => session_payload(id, running),
         "home" => home_payload(state),
@@ -338,9 +337,8 @@ function api_new(state::ServerState, req::HTTP.Request)
     root = required_string(payload, "root")
     module_name = get(payload, "module", "")
     module_name isa AbstractString || throw(ArgumentError("The module name must be text."))
-    paused = something(optional_bool_field(payload, "paused"), false)
     id, running = create_session!(state; folder=folder, module_name=module_name,
-        root=root, paused=paused)
+        root=root)
     return msgpack_response(201, Dict(
         "session" => session_payload(id, running),
         "home" => home_payload(state),

@@ -180,15 +180,16 @@ function main()
     try
         root = copy_example()
 
-        # The first open returns a server frame before hydration; the worker
-        # starts in the background and results arrive as batches finish.
+        # The first open returns a paused server frame. The user starts the
+        # worker with start_session!, then results arrive as batches finish.
         (opened, first_open) = timed(() -> Sourcebooks.open_session!(state, root))
         id, running = opened
         (_, first_hydration) = timed() do
+            Sourcebooks.start_session!(state, id, running)
             Sourcebooks.wait_for_session_ready(running) === :ready ||
                 error("First hydration did not reach ready.")
         end
-        Sourcebooks.worker_alive(running.worker) || error("First open did not start a worker.")
+        Sourcebooks.worker_alive(running.worker) || error("First run did not start a worker.")
         first_timings = measure_first_actions(state, id)
         Sourcebooks.close_session!(state, id)
 
@@ -198,6 +199,7 @@ function main()
             (opened, elapsed) = timed(() -> Sourcebooks.open_session!(state, root))
             warm_id, warm_running = opened
             (_, hydration_elapsed) = timed() do
+                Sourcebooks.start_session!(state, warm_id, warm_running)
                 Sourcebooks.wait_for_session_ready(warm_running) === :ready ||
                     error("Warm hydration did not reach ready.")
             end

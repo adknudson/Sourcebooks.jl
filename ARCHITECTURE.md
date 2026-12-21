@@ -73,12 +73,13 @@ runtime, and value summaries. They never return a full session snapshot.
 1. `open_session!` reads and analyzes the project on the server, loads the
    stored render snapshot when one matches, and builds an initial `Session`.
    Cells that match the snapshot show its output and every cell is marked
-   stale.
-2. The server returns that frame immediately. A normal open starts hydration
-   in the background. A paused open stops here and starts no worker.
-3. Hydration starts a worker, sends `OpenWorkspace`, and sends `RunCells` in
-   small batches. Each batch updates the server model, removes finished cells
-   from the stale set, keeps stored output for the cells that still wait, and
+   stale. A new session starts paused and starts no worker.
+2. Opening a project that is already live returns the existing session. It
+   does not pause or restart the running workspace.
+3. Clicking **Run code** sends `start_project`, which starts hydration. The
+   server starts a worker, sends `OpenWorkspace`, and sends `RunCells` in small
+   batches. Each batch updates the server model, removes finished cells from
+   the stale set, keeps stored output for the cells that still wait, and
    broadcasts a partial frame.
 4. The final batch installs a ready frame with no stale markers and writes a
    fresh snapshot.

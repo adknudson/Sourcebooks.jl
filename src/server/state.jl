@@ -138,7 +138,7 @@ end
 function wait_for_session_active(running::RunningSession)
     status = wait_for_session_ready(running)
     status === :paused && throw(ProjectPausedError(
-        "The project is paused. Start the project before using the workspace.",
+        "The project is paused. Click Run code before using the workspace.",
     ))
     return status
 end
@@ -472,16 +472,14 @@ function home_payload(state::ServerState)
 end
 
 """
-    open_session!(state, root; paused=false)
+    open_session!(state, root)
 
-Open a project and register it. Opening a project that is already live returns
-the existing session. A stored snapshot is served immediately when one matches
-the current project files. With `paused=true`, the server keeps that snapshot
-and does not start a worker until the user starts the project.
+Open a project and register it in the paused state. A stored snapshot is
+served immediately when one matches the current project files. Opening a
+project that is already live returns the existing session without pausing or
+restarting it. New sessions start no worker until `start_session!` runs.
 """
-function open_session!(state::ServerState, root::AbstractString;
-    paused::Bool=false,
-)
+function open_session!(state::ServerState, root::AbstractString)
     path = canonical_path(root)
     isdir(path) || throw(ArgumentError("Project directory not found: $path."))
 
@@ -509,9 +507,8 @@ function open_session!(state::ServerState, root::AbstractString;
                 running.session = session
                 running.snapshot = snapshot
                 running.stale_cells = Set(keys(session.cells))
-                applied = apply_snapshot!(payload, snapshot, running.stale_cells)
-                running.runner_status = paused ? :paused :
-                    (applied > 0 ? :stored : :starting)
+                apply_snapshot!(payload, snapshot, running.stale_cells)
+                running.runner_status = :paused
                 install_payload!(running, payload)
             end
         end
@@ -535,9 +532,6 @@ function open_session!(state::ServerState, root::AbstractString;
                 notify(state.opened)
             end
         end
-    end
-    if is_new && !paused
-        @async hydrate_session!(state, id, running)
     end
     broadcast_home!(state)
     return id, running
@@ -575,7 +569,6 @@ function create_session!(state::ServerState;
     folder::AbstractString,
     module_name::AbstractString = "",
     root::AbstractString,
-    paused::Bool=false,
 )
     clean_folder = validate_project_folder(folder)
 
@@ -599,7 +592,7 @@ function create_session!(state::ServerState;
         # the first evaluation already uses the workbook environment.
         new_project(path; name=module_name)
     end
-    return open_session!(state, path; paused=paused)
+    return open_session!(state, path)
 end
 
 """
