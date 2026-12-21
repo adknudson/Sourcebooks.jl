@@ -152,6 +152,7 @@ export function Cell({
     cell.disabled ? "disabled" : "",
     codeDiffers ? "code-differs" : "",
     running ? "running" : "",
+    menuOpen ? "menu-open" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -387,14 +388,14 @@ export function Cell({
             onMoveCell=${(delta) => onMoveDelta(cell.id, delta)}
             onFold=${(nextFolded) => onToggleFold(cell.id, nextFolded)}
           />
-          <${RunArea}
-            runtimeNs=${result?.runtime_ns}
-            running=${running}
-            disabled=${cell.disabled}
-            codeDiffers=${codeDiffers}
-            onRun=${() => onRunCell(cell.id)}
-          />
         </div>
+        <${RunArea}
+          runtimeNs=${result?.runtime_ns}
+          running=${running}
+          disabled=${cell.disabled}
+          codeDiffers=${codeDiffers}
+          onRun=${() => onRunCell(cell.id)}
+        />
       </div>
 
       <button
