@@ -35,6 +35,7 @@ struct ReactivePlan
     statuses::Dict{UUID,Symbol}
     outputs::Dict{UUID,Any}
     output_runs::Dict{UUID,Int}
+    value_summaries::Dict{UUID,Vector{WorkspaceValue}}
     logs::Dict{UUID,Vector{CellLog}}
     diagnostics::Dict{UUID,Exception}
     runtimes::Dict{UUID,Float64}
@@ -162,6 +163,7 @@ function plan_change(s::Session;
     old_statuses = copy(s.statuses)
     old_outputs = copy(s.outputs)
     old_output_runs = copy(s.output_runs)
+    old_summaries = copy(s.value_summaries)
     old_logs = copy(s.logs)
     old_diagnostics = copy(s.diagnostics)
     old_runtimes = copy(s.runtimes)
@@ -221,6 +223,7 @@ function plan_change(s::Session;
     statuses = Dict{UUID,Symbol}()
     outputs = Dict{UUID,Any}()
     output_runs = Dict{UUID,Int}()
+    value_summaries = Dict{UUID,Vector{WorkspaceValue}}()
     logs = Dict{UUID,Vector{CellLog}}()
     diagnostics = Dict{UUID,Exception}()
     runtimes = Dict{UUID,Float64}()
@@ -236,6 +239,7 @@ function plan_change(s::Session;
             statuses[id] = old_statuses[id]
             haskey(old_outputs, id) && (outputs[id] = old_outputs[id])
             haskey(old_output_runs, id) && (output_runs[id] = old_output_runs[id])
+            haskey(old_summaries, id) && (value_summaries[id] = old_summaries[id])
             haskey(old_logs, id) && (logs[id] = old_logs[id])
             haskey(old_diagnostics, id) && (diagnostics[id] = old_diagnostics[id])
             haskey(old_runtimes, id) && (runtimes[id] = old_runtimes[id])
@@ -276,6 +280,7 @@ function plan_change(s::Session;
         statuses,
         outputs,
         output_runs,
+        value_summaries,
         logs,
         diagnostics,
         runtimes,

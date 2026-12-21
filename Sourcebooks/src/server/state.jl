@@ -15,6 +15,8 @@ mutable struct RunningSession
     layout::Union{Nothing,String}
     layout_version::Int
     payload::Dict{String,Any}
+    session::Any
+    payload_cache::Any
     worker::Union{Nothing,Malt.Worker}
     starting::Union{Nothing,Malt.Worker}
     closed::Bool
@@ -32,7 +34,8 @@ end
 function RunningSession(root::String, layout::Union{Nothing,String})
     opened = timestamp()
     return RunningSession(root, opened, opened, 0, 0, layout, 0, Dict{String,Any}(),
-        nothing, nothing, false, nothing, ReentrantLock(), ReentrantLock(),
+        nothing, PayloadCache(), nothing, nothing, false, nothing,
+        ReentrantLock(), ReentrantLock(),
         String[], :idle, "", nothing, 0, nothing)
 end
 

@@ -23,7 +23,6 @@ REPL = "3fa0cd96-eef1-5676-8a61-b3b8758bbffb"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 RelocatableFolders = "05181044-ff0b-4ac5-8273-598c1e38db00"
 Runic = "62bfec6d-59d7-401d-8490-b29ee721c001"
-SourcebooksEngine = "7adf320e-d8bc-4a69-aaea-57d994fdf646"
 SourcebooksRunner = "dc3b34b5-0279-435b-b346-921790a78e1e"
 SourcebooksVisualEditorInterface = "ae15d604-d33b-4934-8a5a-9758843f1d41"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
@@ -43,16 +42,12 @@ PlutoDependencyExplorer = "1.2"
 PrecompileTools = "1"
 RelocatableFolders = "1"
 Runic = "1"
-SourcebooksEngine = "0.1"
 SourcebooksRunner = "0.1"
 SourcebooksVisualEditorInterface = "0.1"
 Tables = "1"
 TestItemRunner = "1"
 TestItems = "1.1"
 julia = "1.13"
-
-[sources.SourcebooksEngine]
-path = "../SourcebooksEngine"
 
 [sources.SourcebooksRunner]
 path = "../SourcebooksRunner"
@@ -61,9 +56,10 @@ path = "../SourcebooksRunner"
 path = "../SourcebooksVisualEditorInterface"
 
 [extras]
+Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 TestItemRunner = "f8b46487-2199-4994-9208-9a1283c18c0a"
 TestItems = "1c621080-faea-4a02-84b6-bbd5e436b8fe"
 
 [targets]
-test = ["Test", "TestItemRunner", "TestItems"]
+test = ["Serialization", "Test", "TestItemRunner", "TestItems"]

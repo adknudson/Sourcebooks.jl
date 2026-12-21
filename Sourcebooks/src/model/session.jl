@@ -107,7 +107,7 @@ mutable struct Session
     project::ProjectFile
     sheets::Vector{SheetFile}
     topology::ProjectTopology
-    workspace::Module
+    workspace::Any
     cells::Dict{UUID,Cell}
     statuses::Dict{UUID,Symbol}
     outputs::Dict{UUID,Any}
@@ -122,7 +122,11 @@ mutable struct Session
     saved_sheets::Set{String}
     run_counter::Int
     output_runs::Dict{UUID,Int}
+    backend::Any
+    value_summaries::Dict{UUID,Vector{WorkspaceValue}}
 end
+
+is_remote(s::Session) = s.backend !== nothing
 
 """
     all_cells(s)
@@ -243,86 +247,20 @@ function record_definitions!(s::Session)
     return s
 end
 
-function install_workspace_markdown!(workspace::Module, name::String)
-    # Bind the standard library module directly so the workbook environment
-    # never needs Markdown as a dependency while cells run.
-    if name == "Markdown"
-        Core.eval(workspace, Expr(:const, Expr(:(=), :_SourcebooksMarkdown, Markdown)))
-        Core.eval(workspace, :(using ._SourcebooksMarkdown: @md_str))
-    else
-        Core.eval(workspace, Expr(:const, Expr(:(=), :Markdown, Markdown)))
-        Core.eval(workspace, :(using .Markdown))
-    end
-    return workspace
-end
-
 function new_workspace(name::String)
-    # Package precompilation closes Main, so the precompile workload must create
-    # its temporary workspace as a submodule of this open module.
-    workspace = if Base.generating_output()
-        Core.eval(@__MODULE__, Expr(:module, true, gensym(Symbol(name)), Expr(:block)))
-    else
-        workspace = Module(Symbol(name))
-        Core.eval(workspace, quote
-            eval(expr) = Core.eval($workspace, expr)
-            include(path) = Base.include($workspace, path)
-            include(mapexpr::Function, path) = Base.include(mapexpr, $workspace, path)
-        end)
-        workspace
-    end
-    install_workspace_markdown!(workspace, name)
-    return workspace
-end
-
-# Base.include uses this task-local path to resolve relative includes.
-function evaluate_parsed_source(workspace::Module, expr, path::String)
-    return task_local_storage(:SOURCE_PATH, path) do
-        Base.invokelatest(Core.eval, workspace, expr)
-    end
-end
-
-function evaluate_source(workspace::Module, code::String, path::String)
-    return evaluate_parsed_source(workspace, Meta.parseall(code; filename=path), path)
-end
-
-function cell_methods(workspace::Module, node::ExpressionExplorer.ReactiveNode, start_world::UInt)
-    found = Set{Method}()
-    paths = Set(signature.name.parts for signature in node.funcdefs_with_signatures)
-    for path in paths
-        binding = workspace
-        for name in path
-            binding = binding isa Module && isdefined(binding, name) ? getfield(binding, name) : nothing
-        end
-        (binding isa Function || binding isa Type) || continue
-
-        # Julia stores keyword dispatch in a separate method table.
-        callee = binding isa Type ? Type{binding} : typeof(binding)
-        keyword_methods = methods(Core.kwcall, Tuple{NamedTuple,callee,Vararg{Any}}, workspace)
-        for method in Iterators.flatten((methods(binding, workspace), keyword_methods))
-            method.primary_world > start_world && push!(found, method)
-        end
-    end
-    return found
+    return SourcebooksRunner.create_workspace_module(name; parent=@__MODULE__)
 end
 
 function evaluate_cell!(methods_by_cell::Dict{UUID,Set{Method}}, workspace::Module,
     topology::ProjectTopology, cell::Cell, path::String)
-    start_world = Base.get_world_counter()
-    parsed = nothing
-    output, failure, logs = capture_cell_run() do
-        parsed = Meta.parseall(cell.code; filename=path)
-        evaluate_parsed_source(workspace, parsed, path)
-    end
     node = topology.topology.nodes[cell]
-    if !isempty(node.funcdefs_with_signatures)
-        found = Base.invokelatest(cell_methods, workspace, node, start_world)
-        isempty(found) || (methods_by_cell[cell.id] = found)
-    end
-    if failure === nothing && parsed !== nothing
-        doc = Base.invokelatest(doc_cellstring_for_expression, workspace, parsed)
-        doc === nothing || (output = doc)
-    end
-    return output, failure, logs
+    method_paths = Vector{Symbol}[
+        Symbol[Symbol(part) for part in signature.name.parts]
+        for signature in node.funcdefs_with_signatures
+    ]
+    result = SourcebooksRunner.run_cell!(workspace, methods_by_cell,
+        cell.id, cell.code, path, method_paths)
+    return result.output, result.failure, result.logs
 end
 
 """
@@ -342,24 +280,6 @@ function block_downstream!(s::Session, cell::Cell, blocked::Set{UUID})
         end
     end
     return blocked
-end
-
-"""
-    evaluate_import_lines(workspace, imports, path)
-
-Run module-level `using` and `import` lines in `workspace`. Return `nothing`
-on success, or the exception that stopped the imports.
-"""
-function evaluate_import_lines(workspace::Module, imports::Vector{String}, path::String)
-    for line in imports
-        try
-            evaluate_source(workspace, line, path)
-        catch err
-            err isa InterruptException && rethrow()
-            return err isa Exception ? err : ErrorException(sprint(showerror, err))
-        end
-    end
-    return nothing
 end
 
 """
@@ -461,6 +381,8 @@ function evaluate_project(source::ProjectSource, cells::Dict{UUID,Cell},
         Set(source.project.includes),
         0,
         Dict{UUID,Int}(),
+        nothing,
+        Dict{UUID,Vector{WorkspaceValue}}(),
     )
     evaluation_started = time_ns()
     session.import_error = evaluate_imports!(session)
@@ -486,11 +408,13 @@ Static diagnostics stay in place, while runtime outputs, errors, method records,
 and timings are cleared before the pass.
 """
 function restart!(s::Session)
+    is_remote(s) && return apply_change!(s; project=s.project, sheets=s.sheets, reimport=true)
     evaluation_started = time_ns()
     s.workspace = new_workspace(s.project.name)
     s.statuses = copy(s.topology.statuses)
     s.outputs = Dict{UUID,Any}()
     s.output_runs = Dict{UUID,Int}()
+    s.value_summaries = Dict{UUID,Vector{WorkspaceValue}}()
     s.logs = Dict{UUID,Vector{CellLog}}()
     # Parse, layer, and cycle diagnostics still describe cells that do not run.
     s.diagnostics = copy(s.topology.diagnostics)
@@ -801,15 +725,6 @@ function replace_sheet(sheets::Vector{SheetFile}, replacement::SheetFile)
     ]
 end
 
-function clear_cell_methods!(methods_by_cell::Dict{UUID,Set{Method}}, affected::Set{UUID})
-    for id in affected
-        for method in pop!(methods_by_cell, id, ())
-            # Julia sets the dispatch status to zero if another method replaces it.
-            method.dispatch_status != 0 && Base.delete_method(method)
-        end
-    end
-end
-
 function clear_cell_docstrings!(workspace::Module,
     cells::AbstractDict{UUID,Cell}, affected::AbstractSet{UUID},
 )
@@ -836,18 +751,6 @@ function clear_cell_bindings!(workspace::Module, definitions::Dict{UUID,Set{Symb
     end
 end
 
-function clear_symbols!(workspace::Module, symbols::AbstractSet{Symbol})
-    Base.invokelatest() do
-        for name in symbols
-            if isdefined(workspace, name) &&
-               Base.binding_module(workspace, name) === workspace
-                Base.delete_binding(workspace, name)
-            end
-        end
-    end
-    return nothing
-end
-
 """
     apply_change!(s; project, sheets, seeds, reimport)
 
@@ -862,6 +765,7 @@ function apply_change!(s::Session;
     reimport::Bool=false,
 )
     plan = plan_change(s; project, sheets, seeds, reimport)
+    is_remote(s) && return apply_remote_change!(s, plan)
     execution = plan.execution
     stats = plan.stats
     evaluation_started = time_ns()
@@ -948,6 +852,7 @@ function apply_change!(s::Session;
     s.statuses = statuses
     s.outputs = outputs
     s.output_runs = output_runs
+    s.value_summaries = plan.value_summaries
     s.logs = logs
     s.diagnostics = diagnostics
     s.definitions = plan.definitions
@@ -1461,6 +1366,13 @@ function inspect(s::Session, id::UUID)
 end
 
 function workspace_binding(s::Session, name::Symbol)
+    if is_remote(s)
+        try
+            return (true, value(s, name))
+        catch
+            return (false, nothing)
+        end
+    end
     # The caller can still be in the world from before the session ran.
     return Base.invokelatest() do
         isdefined(s.workspace, name) || return (false, nothing)
@@ -1536,6 +1448,12 @@ function value(s::Session, name::Symbol)
 
     status = get(s.statuses, id, :error)
     status === :ok || throw(ValueUnavailableError(name, status, status_detail(s, id)))
+    if is_remote(s)
+        response = runner_call_or_error(s, SourcebooksRunner.ValueRequest(name))
+        response isa SourcebooksRunner.ValueResponse ||
+            throw(ValueUnavailableError(name, status, "The runner did not return a value."))
+        return response.value
+    end
     has_value, symbol_value = workspace_binding(s, name)
     has_value || throw(ValueUnavailableError(
         name, status, "Cell $(id) is :ok but the workspace has no binding for $(repr(name)).",

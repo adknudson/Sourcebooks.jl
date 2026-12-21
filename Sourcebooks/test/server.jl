@@ -820,3 +820,91 @@ end
         Sourcebooks.stop_server!(state)
     end
 end
+
+@testitem "server: typed runner protocol worker" tags=[:server, :slow] setup=[ServerSetup] begin
+    using SourcebooksRunner
+
+    state, _ = start_test_server()
+    worker = Sourcebooks.start_project_worker()
+    try
+        root = copy_server_example()
+        pong = Sourcebooks.runner_call(worker, SourcebooksRunner.Ping())
+        @test pong isa SourcebooksRunner.Pong
+        @test pong.pid == Malt.remote_eval_fetch(worker, :(getpid()))
+
+        opened = Sourcebooks.runner_call(worker,
+            SourcebooksRunner.OpenWorkspace(root, "RunnerProtocolTest", ["using TOML"]))
+        @test opened isa SourcebooksRunner.WorkspaceOpened
+
+        weight_id = uuid4()
+        path = joinpath(root, "src", "sheet.jl")
+        ran = Sourcebooks.runner_call(worker, SourcebooksRunner.RunCells([
+            SourcebooksRunner.CellSpec(weight_id, "weight = 1", path),
+        ]))
+        @test ran isa SourcebooksRunner.RunResponse
+        @test length(ran.results) == 1
+        @test ran.results[1].status === :ok
+        @test ran.results[1].output["body"] == "1"
+
+        completion = Sourcebooks.runner_call(worker,
+            SourcebooksRunner.CompleteRequest("wei", 3))
+        @test completion isa SourcebooksRunner.CompleteResponse
+        @test any(item -> item["label"] == "weight", completion.payload["items"])
+
+        docs = Sourcebooks.runner_call(worker, SourcebooksRunner.DocsRequest(""))
+        @test docs isa SourcebooksRunner.DocsResponse
+        @test docs.payload["query"] == ""
+
+        table_id = uuid4()
+        table = Sourcebooks.runner_call(worker, SourcebooksRunner.RunCells([
+            SourcebooksRunner.CellSpec(table_id,
+                "page_table = (value = collect(1:25),)", path),
+        ]))
+        @test table.results[1].status === :ok
+        page = Sourcebooks.runner_call(worker,
+            SourcebooksRunner.OutputPageRequest(table_id, 1))
+        @test page isa SourcebooksRunner.OutputPageResponse
+        @test length(page.output["body"]["rows"]) == 10
+        @test page.output["body"]["has_more"]
+        invalid_page = Sourcebooks.runner_call(worker,
+            SourcebooksRunner.OutputPageRequest(table_id, -1))
+        @test invalid_page isa SourcebooksRunner.ErrorResponse
+        @test invalid_page.error.code == "invalid_argument"
+
+        failed = Sourcebooks.runner_call(worker, SourcebooksRunner.RunCells([
+            SourcebooksRunner.CellSpec(uuid4(), "broken = (1 +", path),
+            SourcebooksRunner.CellSpec(uuid4(), "not_run = 1", path),
+        ]))
+        @test failed isa SourcebooksRunner.RunResponse
+        @test length(failed.results) == 1
+        @test failed.results[1].status === :error
+        @test failed.results[1].error.code == "evaluation_error"
+
+        cleared = Sourcebooks.runner_call(worker,
+            SourcebooksRunner.ClearWorkspace(; symbols=[:weight], cells=[weight_id]))
+        @test cleared isa SourcebooksRunner.WorkspaceCleared
+        after_clear = Sourcebooks.runner_call(worker, SourcebooksRunner.RunCells([
+            SourcebooksRunner.CellSpec(uuid4(), "weight + 1", path),
+        ]))
+        @test after_clear.results[1].status === :error
+
+        reset = Sourcebooks.runner_call(worker,
+            SourcebooksRunner.ResetWorkspace("RunnerProtocolTest", ["using TOML"]))
+        @test reset isa SourcebooksRunner.WorkspaceReset
+        closed = Sourcebooks.runner_call(worker, SourcebooksRunner.CloseWorkspace())
+        @test closed isa SourcebooksRunner.WorkspaceClosed
+        missing = Sourcebooks.runner_call(worker,
+            SourcebooksRunner.DocsRequest("weight"))
+        @test missing isa SourcebooksRunner.ErrorResponse
+        @test missing.error.code == "not_found"
+
+        dead_worker = Sourcebooks.start_project_worker()
+        Sourcebooks.stop_project_worker(dead_worker)
+        @test_throws Sourcebooks.WorkerLostError Sourcebooks.runner_call(
+            dead_worker, SourcebooksRunner.Ping(),
+        )
+    finally
+        Sourcebooks.stop_project_worker(worker)
+        Sourcebooks.stop_server!(state)
+    end
+end

@@ -17,7 +17,7 @@ deprecation paths, compatibility shims, or migrations unless the task asks.
 | `README.md` | Project design and basic usage. |
 | `Sourcebooks/src/` | Public package and server code. Entry point: `Sourcebooks/src/Sourcebooks.jl`. |
 | `Sourcebooks/src/server/` | Local HTTP and WebSocket launcher. |
-| `SourcebooksEngine/src/` | Workbook engine and worker-facing code. Entry point: `SourcebooksEngine/src/SourcebooksEngine.jl`. |
+| `Sourcebooks/src/model/` | Notebook model, files, topology, reactive plan, payload, and catalog. |
 | `SourcebooksRunner/src/` | Worker execution, output formatting, and workspace queries. Entry point: `SourcebooksRunner/src/SourcebooksRunner.jl`. |
 | `Sourcebooks/frontend/` | Buildless browser assets. |
 | `Sourcebooks/test/` | Test items and `runtests.jl`. |
