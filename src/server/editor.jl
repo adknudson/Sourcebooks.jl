@@ -41,6 +41,7 @@ const EDITOR_MESSAGE_TYPES = Set((
     "set_layout",
     "list_project_files",
     "read_text_file",
+    "render_markdown",
 ))
 
 
@@ -411,6 +412,16 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         response = Dict{String,Any}("type" => "text_file")
         merge!(response, payload)
         return with_request_id(response, request_id)
+    elseif kind == "render_markdown"
+        text = optional_string_field(data, "text")
+        text === nothing && throw(ArgumentError("Missing text field \"text\"."))
+        ncodeunits(text) <= 2 * MAX_TEXT_BYTES || throw(ArgumentError(
+            "The Markdown text is larger than $(2 * MAX_TEXT_BYTES) bytes.",
+        ))
+        return with_request_id(Dict{String,Any}(
+            "type" => "markdown_preview",
+            "body" => markdown_preview_html(text),
+        ), request_id)
     elseif kind == "set_layout"
         body = optional_string_field(data, "layout")
         body === nothing && throw(ArgumentError("Missing text field \"layout\"."))

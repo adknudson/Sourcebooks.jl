@@ -497,6 +497,16 @@ end
             @test state.sessions[session_id] === running
             @test running.runner_status === :ready
 
+            write(joinpath(root, "pixel.png"), UInt8[0x89, 0x50, 0x4e, 0x47])
+            response = server_get("$base/api/sessions/$id/file?path=pixel.png";
+                headers=cookie_headers())
+            @test response.status == 200
+            @test HTTP.header(response, "Content-Type") == "image/png"
+            @test response.body == UInt8[0x89, 0x50, 0x4e, 0x47]
+            response = server_get("$base/api/sessions/$id/file?path=../pixel.png";
+                headers=cookie_headers())
+            @test response.status == 400
+
             response = server_post(base * "/api/sessions/$id/close", SERVER_TOKEN)
             @test response.status == 200
             @test isempty(response_msgpack(response)["home"]["sessions"])
@@ -552,6 +562,11 @@ end
             @test occursin(")", diagnostics["diagnostics"][1]["message"])
             @test isempty(ws_send_action(ws, "diagnostics", Dict("code" => "x = 1"))["diagnostics"])
             @test isempty(ws_send_action(ws, "diagnostics", Dict("code" => ""))["diagnostics"])
+
+            preview = ws_send_action(ws, "render_markdown", Dict("text" => "# Preview\n\n**bold**"))
+            @test preview["type"] == "markdown_preview"
+            @test occursin("<h1>Preview</h1>", preview["body"])
+            @test occursin("<strong>bold</strong>", preview["body"])
 
             # Update a cell and confirm reactive recomputation and auto-save on disk.
             ack = ws_send_action(ws, "update_cell", Dict(
@@ -716,6 +731,46 @@ end
 
         @test isfile(Sourcebooks.safe_project_path(root, "src/sheet1.jl"))
     end
+end
+
+@testitem "server: markdown preview renders rich content safely" tags=[:server, :fast] setup=[ServerSetup] begin
+    dollar = string(Char(36))
+    text = """
+    # Heading
+
+    - first
+    - second
+
+    | A | B |
+    | --- | --- |
+    | 1 | 2 |
+
+    > quoted
+
+    ```julia
+    x = 1
+    ```
+
+    Inline `code`, [Guide](docs/guide.md), and $(dollar)x^2$(dollar) math.
+    """
+    html = Sourcebooks.markdown_preview_html(text)
+    @test occursin("<h1>Heading</h1>", html)
+    @test occursin("<ul>", html)
+    @test occursin("<table>", html)
+    @test occursin("<blockquote>", html)
+    @test occursin("language-julia", html)
+    @test occursin("<code>code</code>", html)
+    @test occursin("<a href=\"docs/guide.md\">Guide</a>", html)
+    @test occursin("<span class=\"tex\">$(dollar)x^2$(dollar)</span>", html)
+    @test_throws ArgumentError Sourcebooks.markdown_preview_html(repeat("x", Sourcebooks.MAX_MARKDOWN_PREVIEW_BYTES))
+
+    root = mktempdir()
+    write(joinpath(root, "pixel.png"), UInt8[0x89, 0x50, 0x4e, 0x47])
+    image = Sourcebooks.project_image_file(root, "pixel.png")
+    @test image["content_type"] == "image/png"
+    @test String(image["bytes"]) == "\x89PNG"
+    @test_throws ArgumentError Sourcebooks.project_image_file(root, "notes.md")
+    @test_throws ArgumentError Sourcebooks.project_image_file(root, "../pixel.png")
 end
 @testitem "server: shutdown closes active websockets" tags=[:server, :slow] setup=[ServerSetup] begin
     state, _ = start_test_server()

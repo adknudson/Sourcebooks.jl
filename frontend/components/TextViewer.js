@@ -1,5 +1,5 @@
 import { h } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import {
   Compartment,
@@ -20,6 +20,7 @@ import {
   syntaxHighlighting,
   toml,
 } from "../imports/CodemirrorSetup.js";
+import { MarkdownPreview } from "./MarkdownPreview.js";
 import { buildThemeHighlightStyle } from "../theme-highlight.js";
 import { languageIdForPath } from "../theme-scopes.js";
 import { getActiveTheme, isDarkTheme, subscribeTheme } from "../theme.js";
@@ -45,25 +46,85 @@ function languageForPath(path) {
  *
  * @param {{
  *   path: string,
+ *   sessionId: string,
  *   viewKey: string,
  *   viewStates: Map,
  *   entry: { data?: any, error?: string, loading?: boolean, pending?: any } | undefined,
  *   onReload: () => void,
  *   onAcceptChanged: () => void,
  *   onClose: () => void,
+ *   onRenderMarkdown: (text: string) => Promise<string>,
+ *   onOpenProjectFile?: (path: string) => void,
  * }} props
  */
-export function TextViewer({ path, viewKey, viewStates, entry, onReload, onAcceptChanged, onClose }) {
+export function TextViewer({
+  path,
+  sessionId,
+  viewKey,
+  viewStates,
+  entry,
+  onReload,
+  onAcceptChanged,
+  onClose,
+  onRenderMarkdown,
+  onOpenProjectFile,
+}) {
   const hostRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const data = entry?.data;
   const hasData = Boolean(data);
   const binary = Boolean(data?.binary);
   const showEditor = hasData && !binary;
   const text = typeof data?.text === "string" ? data.text : "";
+  const isMarkdown = languageIdForPath(path) === "markdown";
+  const [mode, setMode] = useState(/** @type {"source" | "preview" | "split"} */ ("source"));
+  const showPreview = showEditor && isMarkdown && mode !== "source";
+  const showSource = showEditor && (!isMarkdown || mode !== "preview");
+  const previewRequestRef = useRef(0);
+  const [preview, setPreview] = useState(
+    /** @type {{ text: string | null, html: string, loading: boolean, error: string }} */ ({
+      text: null,
+      html: "",
+      loading: false,
+      error: "",
+    }),
+  );
+  const previewRef = useRef(preview);
+  previewRef.current = preview;
+
+  useEffect(() => {
+    if (!showPreview) return;
+    const previous = previewRef.current;
+    if (previous.text === text && !previous.loading && !previous.error) return;
+    const ticket = ++previewRequestRef.current;
+    setPreview({ text, html: "", loading: true, error: "" });
+    Promise.resolve()
+      .then(() => onRenderMarkdown?.(text))
+      .then((body) => {
+        if (previewRequestRef.current !== ticket) return;
+        setPreview({
+          text,
+          html: typeof body === "string" ? body : "",
+          loading: false,
+          error: "",
+        });
+      })
+      .catch((error) => {
+        if (previewRequestRef.current !== ticket) return;
+        setPreview({
+          text,
+          html: "",
+          loading: false,
+          error: error?.message || "Could not render the Markdown preview.",
+        });
+      });
+    return () => {
+      if (previewRequestRef.current === ticket) previewRequestRef.current += 1;
+    };
+  }, [showPreview, text, onRenderMarkdown]);
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host || !showEditor) return;
+    if (!host || !showSource) return;
     const themeCompartment = new Compartment();
     const languageId = languageIdForPath(path);
     const themeExtensions = () => {
@@ -108,12 +169,33 @@ export function TextViewer({ path, viewKey, viewStates, entry, onReload, onAccep
       view.scrollDOM.removeEventListener("scroll", onScroll);
       view.destroy();
     };
-  }, [path, viewKey, viewStates, showEditor, text]);
+  }, [path, viewKey, viewStates, showSource, text]);
+
+  const modeOptions = [
+    ["source", "Source"],
+    ["preview", "Preview"],
+    ["split", "Split"],
+  ];
 
   return html`
     <div class="sb-text-view">
       <div class="sb-text-toolbar">
         <span class="sb-text-path" title=${path}>${path}</span>
+        ${showEditor && isMarkdown
+          ? html`
+              <div class="sb-text-modes" role="group" aria-label="Markdown view">
+                ${modeOptions.map(([value, label]) => html`
+                  <button
+                    type="button"
+                    key=${value}
+                    class="sb-text-mode ${mode === value ? "active" : ""}"
+                    aria-pressed=${mode === value}
+                    onClick=${() => setMode(value)}
+                  >${label}</button>
+                `)}
+              </div>
+            `
+          : null}
         <span class="sb-text-readonly">Read only</span>
         <button
           type="button"
@@ -178,10 +260,27 @@ export function TextViewer({ path, viewKey, viewStates, entry, onReload, onAccep
         ? html`<p class="muted sb-text-loading">Loading file…</p>`
         : null}
 
-      <div
-        class="sb-text-editor ${showEditor ? "" : "hidden"}"
-        ref=${hostRef}
-      ></div>
+      ${showEditor
+        ? html`
+            <div class="sb-text-body ${showPreview && showSource ? "split" : ""}">
+              ${showSource
+                ? html`<div class="sb-text-editor" ref=${hostRef}></div>`
+                : null}
+              ${showPreview
+                ? html`
+                    <${MarkdownPreview}
+                      html=${preview.html}
+                      path=${path}
+                      sessionId=${sessionId}
+                      loading=${preview.loading}
+                      error=${preview.error}
+                      onOpenProjectFile=${onOpenProjectFile}
+                    />
+                  `
+                : null}
+            </div>
+          `
+        : null}
     </div>
   `;
 }

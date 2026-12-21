@@ -351,6 +351,23 @@ function api_session(state::ServerState, id::UUID)
     return msgpack_response(200, session_state_payload(id, running))
 end
 
+function serve_session_image(state::ServerState, id::UUID, req::HTTP.Request)
+    running = get_running_session(state, id)
+    running === nothing && return error_response(404, "Session not found.")
+    relative = request_query_param(req, "path")
+    relative === nothing && throw(ArgumentError("Missing text field \"path\"."))
+    image = project_image_file(running.root, relative)
+    return HTTP.Response(
+        200,
+        [
+            "Content-Type" => image["content_type"],
+            "Cache-Control" => "no-cache",
+            "Content-Security-Policy" => "default-src 'none'",
+        ],
+        image["bytes"],
+    )
+end
+
 function api_close(state::ServerState, id::UUID)
     close_session!(state, id) || return error_response(404, "Session not found.")
     return msgpack_response(200, Dict(
@@ -413,6 +430,11 @@ function http_router(state::ServerState)
         id = parse_route_uuid(HTTP.getparams(req)["id"])
         id === nothing && return error_response(400, "Invalid session id.")
         return api_session(state, id)
+    end)
+    HTTP.register!(router, "GET", "/api/sessions/{id}/file", function (req::HTTP.Request)
+        id = parse_route_uuid(HTTP.getparams(req)["id"])
+        id === nothing && return error_response(400, "Invalid session id.")
+        return serve_session_image(state, id, req)
     end)
     HTTP.register!(router, "POST", "/api/sessions/{id}/close", function (req::HTTP.Request)
         id = parse_route_uuid(HTTP.getparams(req)["id"])
