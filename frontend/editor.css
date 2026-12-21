@@ -2066,6 +2066,16 @@ button.sb-explorer-target > .sb-trace-tag {
   font-style: italic;
 }
 
+.sb-tab-dirty-dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 0.42rem;
+  height: 0.42rem;
+  margin-left: 0.15rem;
+  border-radius: 50%;
+  background: var(--sb-dirty-accent);
+}
+
 .sb-group-tab.drop-target {
   outline: 2px dashed var(--accent);
   outline-offset: -2px;
@@ -2612,10 +2622,22 @@ button.sb-explorer-target > .sb-trace-tag {
   letter-spacing: 0.05em;
 }
 
+.sb-text-dirty {
+  color: var(--sb-dirty-accent);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.sb-text-save,
 .sb-text-reload,
 .sb-text-close {
   padding: 0.14rem 0.4rem;
   font-size: 0.74rem;
+}
+
+.sb-text-save {
+  padding-inline: 0.55rem;
 }
 
 .sb-text-body {
@@ -2819,6 +2841,23 @@ button.sb-explorer-target > .sb-trace-tag {
 .sb-text-notice.notice {
   background: var(--notice-bg);
   color: var(--notice);
+}
+
+.sb-text-notice.warning {
+  background: color-mix(in srgb, var(--sb-warn) 16%, var(--panel));
+  color: var(--ink);
+}
+
+.sb-text-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.sb-text-notice-actions button {
+  padding: 0.14rem 0.45rem;
+  font-size: 0.74rem;
 }
 
 .sb-text-loading {

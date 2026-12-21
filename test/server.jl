@@ -703,7 +703,111 @@ end
             @test fixed_imp["type"] == "ack"
             @test fixed_imp["session"]["status"] == "ready"
             @test fixed_imp["session"]["import_error"] === nothing
+
+            readme = ws_send_action(ws, "read_text_file", Dict("path" => "README.md"))
+            @test readme["type"] == "text_file"
+            @test !readme["protected"]
+            @test readme["protected_reason"] === nothing
+            @test readme["writable"]
+            edited_readme = readme["text"] * "\nRaw edit.\n"
+            saved_readme = ws_send_action(ws, "write_text_file", Dict(
+                "path" => "README.md",
+                "text" => edited_readme,
+                "revision" => readme["revision"],
+            ))
+            @test saved_readme["type"] == "text_file"
+            @test saved_readme["text"] == edited_readme
+            @test read(joinpath(root, "README.md"), String) == edited_readme
+            stale = ws_send_action(ws, "write_text_file", Dict(
+                "path" => "README.md",
+                "text" => "stale",
+                "revision" => readme["revision"],
+            ))
+            @test stale["type"] == "error"
+            @test stale["code"] == "text_conflict"
+            @test read(joinpath(root, "README.md"), String) == edited_readme
+            overwritten = ws_send_action(ws, "write_text_file", Dict(
+                "path" => "README.md",
+                "text" => "overwritten",
+                "overwrite" => true,
+            ))
+            @test overwritten["text"] == "overwritten"
+            @test read(joinpath(root, "README.md"), String) == "overwritten"
+
+            sheet_path = joinpath(root, "src", "inputs.jl")
+            sheet_text = read(sheet_path, String)
+            sheet_read = ws_send_action(ws, "read_text_file", Dict("path" => "src/inputs.jl"))
+            @test sheet_read["protected"]
+            @test occursin("Workbook sheet files", sheet_read["protected_reason"])
+            refused = ws_send_action(ws, "write_text_file", Dict(
+                "path" => "src/inputs.jl",
+                "text" => sheet_text,
+                "revision" => sheet_read["revision"],
+            ))
+            @test refused["type"] == "error"
+            @test refused["code"] == "invalid_argument"
+            @test occursin("protected", refused["message"])
+            edited_sheet = replace(sheet_text, "weight = 2" => "weight = 3")
+            @test edited_sheet != sheet_text
+            saved_sheet = ws_send_action(ws, "write_text_file", Dict(
+                "path" => "src/inputs.jl",
+                "text" => edited_sheet,
+                "revision" => sheet_read["revision"],
+                "confirmed" => true,
+            ))
+            @test saved_sheet["type"] == "text_file"
+            @test read(sheet_path, String) == edited_sheet
+            running = state.sessions[UUID(session_id)]
+            @test running.session.cells[UUID("10000000-0000-4000-8000-000000000003")].code == "weight = 3"
+
+            project_read = ws_send_action(ws, "read_text_file", Dict("path" => "Project.toml"))
+            @test project_read["protected"]
+            @test occursin("Project.toml", project_read["protected_reason"])
+            bad_project = ws_send_action(ws, "write_text_file", Dict(
+                "path" => "Project.toml",
+                "text" => "this is not toml [",
+                "revision" => project_read["revision"],
+                "confirmed" => true,
+            ))
+            @test bad_project["type"] == "error"
+            @test bad_project["code"] == "invalid_argument"
         end
+
+        paused_root = copy_server_example()
+        paused_id, paused = Sourcebooks.open_session!(state, paused_root)
+        @test paused.runner_status === :paused
+        HTTP.WebSockets.open("ws://127.0.0.1:$(state.port)/ws?session_id=$paused_id";
+            headers=ws_headers) do ws
+            HTTP.WebSockets.receive(ws)
+            ws_receive_until(ws, msg -> msg["type"] == "session")
+            sheet_read = ws_send_action(ws, "read_text_file", Dict("path" => "src/inputs.jl"))
+            edited_sheet = replace(sheet_read["text"], "weight = 1" => "weight = 4")
+            saved_sheet = ws_send_action(ws, "write_text_file", Dict(
+                "path" => "src/inputs.jl",
+                "text" => edited_sheet,
+                "revision" => sheet_read["revision"],
+                "confirmed" => true,
+            ))
+            @test saved_sheet["type"] == "text_file"
+            weight_id = UUID("10000000-0000-4000-8000-000000000003")
+            @test paused.session.cells[weight_id].code == "weight = 4"
+            @test paused.payload["cells"][string(weight_id)]["code"] == "weight = 4"
+
+            project_read = ws_send_action(ws, "read_text_file", Dict("path" => "Project.toml"))
+            edited_project = replace(project_read["text"],
+                "version = \"0.1.0\"" => "version = \"0.1.1\"")
+            saved_project = ws_send_action(ws, "write_text_file", Dict(
+                "path" => "Project.toml",
+                "text" => edited_project,
+                "revision" => project_read["revision"],
+                "confirmed" => true,
+            ))
+            @test saved_project["type"] == "text_file"
+            @test saved_project["text"] == edited_project
+            @test !haskey(saved_project, "environment")
+            @test read(joinpath(paused_root, "Project.toml"), String) == edited_project
+        end
+        @test Sourcebooks.close_session!(state, paused_id)
     finally
         Sourcebooks.stop_server!(state)
     end
@@ -731,6 +835,42 @@ end
 
         @test isfile(Sourcebooks.safe_project_path(root, "src/sheet1.jl"))
     end
+end
+
+@testitem "server: text file write validation" tags=[:server, :fast] setup=[ServerSetup] begin
+    root = mktempdir()
+    path = joinpath(root, "notes.txt")
+    write(path, "first")
+    payload = Sourcebooks.read_text_file_payload(root, "notes.txt")
+    @test payload["text"] == "first"
+    saved = Sourcebooks.write_text_file_payload(root, "notes.txt", "second";
+        revision=payload["revision"])
+    @test saved["text"] == "second"
+    @test read(path, String) == "second"
+    @test saved["revision"] != payload["revision"]
+
+    @test_throws Sourcebooks.TextFileConflictError Sourcebooks.write_text_file_payload(
+        root, "notes.txt", "stale"; revision=payload["revision"])
+    @test read(path, String) == "second"
+
+    overwritten = Sourcebooks.write_text_file_payload(root, "notes.txt", "third";
+        revision=payload["revision"], overwrite=true)
+    @test overwritten["text"] == "third"
+    @test read(path, String) == "third"
+
+    @test_throws ArgumentError Sourcebooks.write_text_file_payload(root, "notes.txt",
+        repeat("x", Sourcebooks.MAX_TEXT_BYTES + 1); overwrite=true)
+    @test_throws ArgumentError Sourcebooks.write_text_file_payload(root, "../outside",
+        "x"; overwrite=true)
+    @test_throws ArgumentError Sourcebooks.write_text_file_payload(root, "missing.txt",
+        "x"; overwrite=true)
+    @test read(path, String) == "third"
+
+    @test Sourcebooks.protected_text_file_kind(nothing, "Project.toml") === :project_toml
+    @test Sourcebooks.protected_text_file_kind(nothing, "Manifest.toml") === :manifest
+    @test Sourcebooks.protected_text_file_kind(nothing, "README.md") === :plain
+    @test Sourcebooks.text_file_writable(root, "notes.txt")
+    @test !Sourcebooks.text_file_writable(root, "missing.txt")
 end
 
 @testitem "server: markdown preview renders rich content safely" tags=[:server, :fast] setup=[ServerSetup] begin
@@ -949,6 +1089,23 @@ end
         write(manifest_path, original_manifest)
         edited = replace(original_project, "julia = \"1.13\"" => "julia = \"1.13\"\nTOML = \"=1.0.3\"")
         Sourcebooks.apply_project_toml(state, id, running, edited; command=fail_cmd)
+        @test timedwait(() -> Sourcebooks.package_state_payload(running)["status"] != "running", 30) == :ok
+        @test Sourcebooks.package_state_payload(running)["status"] == "error"
+        @test read(project_path, String) == original_project
+        @test read(manifest_path, String) == original_manifest
+
+        # A raw Project.toml save uses the same environment snapshot and restore.
+        write(project_path, original_project)
+        write(manifest_path, original_manifest)
+        current = Sourcebooks.read_text_file_payload(root, "Project.toml")
+        job, label, saved = Sourcebooks.apply_environment_text_file(
+            state, id, running, "Project.toml", edited;
+            revision=current["revision"], label="update Project.toml",
+            command=fail_cmd,
+        )
+        @test job > 0
+        @test label == "update Project.toml"
+        @test saved["text"] == edited
         @test timedwait(() -> Sourcebooks.package_state_payload(running)["status"] != "running", 30) == :ok
         @test Sourcebooks.package_state_payload(running)["status"] == "error"
         @test read(project_path, String) == original_project
