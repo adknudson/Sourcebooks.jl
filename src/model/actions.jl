@@ -12,7 +12,8 @@ const SESSION_WRITE_ACTIONS = Set((
     "add_sheet",
     "rename_sheet",
     "delete_sheet",
-    "move_sheet",
+    "add_folder",
+    "delete_folder",
     "set_imports",
     "restart_project",
 ))
@@ -130,8 +131,7 @@ function session_action!(session::Session, kind::AbstractString, data::AbstractD
         raw_name = required_string(data, "name")
         sheet_name = normalize_sheet_name(strip(raw_name))
         raw_kind = something(optional_string_field(data, "kind"), "calculation")
-        index = optional_int_field(data, "index")
-        add_sheet!(session, sheet_name; kind=Symbol(raw_kind), index=index)
+        add_sheet!(session, sheet_name; kind=Symbol(raw_kind))
         return Dict{String,Any}("sheet" => sheet_name)
     elseif kind == "rename_sheet"
         name = required_string(data, "name")
@@ -142,10 +142,14 @@ function session_action!(session::Session, kind::AbstractString, data::AbstractD
         name = required_string(data, "name")
         delete_sheet!(session, name)
         return Dict{String,Any}()
-    elseif kind == "move_sheet"
-        name = required_string(data, "name")
-        index = required_int_field(data, "index")
-        move_sheet!(session, name, index)
+    elseif kind == "add_folder"
+        name = validate_folder_path(String(strip(required_string(data, "name"))))
+        add_folder!(session, name)
+        return Dict{String,Any}("folder" => name)
+    elseif kind == "delete_folder"
+        name = validate_folder_path(String(strip(required_string(data, "name"))))
+        recursive = something(optional_bool_field(data, "recursive"), false)
+        delete_folder!(session, name; recursive=recursive)
         return Dict{String,Any}()
     elseif kind == "set_imports"
         lines = import_lines_field(data)

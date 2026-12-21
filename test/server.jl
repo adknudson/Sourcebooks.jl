@@ -549,14 +549,46 @@ end
             @test add_sum["type"] == "ack"
             @test Sourcebooks.read_sheet_file(joinpath(root, "src", "report.jl")).kind === :summary
 
+            added_folder = ws_send_action(ws, "add_folder", Dict("name" => "empty_folder"))
+            @test added_folder["type"] == "ack"
+            @test added_folder["folder"] == "empty_folder"
+            @test isdir(joinpath(root, "src", "empty_folder"))
+            @test "empty_folder" in added_folder["session"]["folders"]
+            @test added_folder["session"]["stats"]["cells_evaluated"] == 0
+            deleted_folder = ws_send_action(ws, "delete_folder", Dict("name" => "empty_folder"))
+            @test deleted_folder["type"] == "ack"
+            @test !ispath(joinpath(root, "src", "empty_folder"))
+            @test !("empty_folder" in deleted_folder["session"]["folders"])
+
+            add_folder_sheet = ws_send_action(ws, "add_sheet", Dict(
+                "name" => "docs/extra", "kind" => "summary"))
+            @test add_folder_sheet["type"] == "ack"
+            @test isfile(joinpath(root, "src", "docs", "extra.jl"))
+            refused_folder = ws_send_action(ws, "delete_folder", Dict("name" => "docs"))
+            @test refused_folder["type"] == "error"
+            @test refused_folder["code"] == "invalid_argument"
+            @test isfile(joinpath(root, "src", "docs", "extra.jl"))
+            deleted_nonempty = ws_send_action(ws, "delete_folder", Dict(
+                "name" => "docs", "recursive" => true))
+            @test deleted_nonempty["type"] == "ack"
+            @test !ispath(joinpath(root, "src", "docs"))
+            @test !any(sheet -> startswith(sheet["name"], "docs/"),
+                deleted_nonempty["session"]["sheets"])
+
             sum_cell = ws_send_action(ws, "add_cell", Dict("sheet" => "report.jl", "code" => "report_total = total"))
             @test sum_cell["type"] == "ack"
             @test sum_cell["session"]["cells"][String(sum_cell["cell_id"])]["layer"] == "summary"
 
-            moved_sheet = ws_send_action(ws, "move_sheet", Dict("name" => "report.jl", "index" => 1))
+            moved_sheet = ws_send_action(ws, "rename_sheet", Dict(
+                "name" => "report.jl",
+                "new_name" => "reports/summary",
+            ))
             @test moved_sheet["type"] == "ack"
-            @test first(moved_sheet["session"]["sheet_order"]) == "report.jl"
-            @test moved_sheet["session"]["stats"]["cells_evaluated"] == 0
+            @test moved_sheet["sheet"] == "reports/summary.jl"
+            @test isfile(joinpath(root, "src", "reports", "summary.jl"))
+            @test !ispath(joinpath(root, "src", "report.jl"))
+            @test any(sheet -> sheet["name"] == "reports/summary.jl",
+                moved_sheet["session"]["sheets"])
 
             # SheetCycleError rejects the edit and preserves the saved project.
             cycle_src = ws_send_action(ws, "add_cell", Dict(
@@ -575,7 +607,7 @@ end
             del_notes = ws_send_action(ws, "delete_sheet", Dict("name" => "notes.jl"))
             @test del_notes["type"] == "ack"
             @test !ispath(joinpath(root, "src", "notes.jl"))
-            del_report = ws_send_action(ws, "delete_sheet", Dict("name" => "report.jl"))
+            del_report = ws_send_action(ws, "delete_sheet", Dict("name" => "reports/summary.jl"))
             @test del_report["type"] == "ack"
 
             bad_imp = ws_send_action(ws, "set_imports", Dict("imports" => ["x = 1"]))

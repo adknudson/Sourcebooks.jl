@@ -23,7 +23,6 @@
         project = Sourcebooks.ProjectFile(name;
             imports=imports,
             includes=[sheet.name for sheet in sheets],
-            sheet_order=[sheet.name for sheet in sheets],
         )
         Sourcebooks.write_project_files(Sourcebooks.ProjectSource(root, project, sheets))
         write(joinpath(root, "Project.toml"), sprint(io -> TOML.print(io, Dict(
@@ -184,13 +183,13 @@ end
     @test inspect(s).cells[1].effect === VOLATILE
 end
 
-@testitem "session_open: inspect reports tab order and symbol links" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+@testitem "session_open: inspect reports include order and symbol links" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
     s = open_project(SESSION_EXAMPLE_ROOT)
     report = inspect(s)
 
-    @test report.sheets == ["summary.jl", "inputs.jl", "calculations.jl"]
-    @test report.cells[1].sheet == "summary.jl"
-    @test report.cells[1].id == SUMMARY_HEADLINE_ID
+    @test report.sheets == ["inputs.jl", "calculations.jl", "summary.jl"]
+    @test report.cells[1].sheet == "inputs.jl"
+    @test report.cells[1].id == INPUT_LEFT_ID
     @test report.symbols[:total] == CALC_TOTAL_ID
     @test report.symbols[:headline] == SUMMARY_HEADLINE_ID
     @test length(report.symbols) == 9

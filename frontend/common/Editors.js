@@ -275,7 +275,7 @@ export function splitGroup(editors, groupId, direction) {
 
 /**
  * Reorder one tab within its group, before or after another tab.
- * The active tab and the sheet order stay unchanged.
+ * The active tab and the workbook content stay unchanged.
  */
 export function reorderTab(editors, groupId, key, targetKey, position) {
   const group = findGroup(editors.root, groupId);

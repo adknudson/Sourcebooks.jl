@@ -1,30 +1,72 @@
 """
+    validate_folder_path(name)
+
+Validate one folder path under `src/`.
+"""
+function validate_folder_path(name::AbstractString)
+    text = String(name)
+    isempty(text) && throw(ArgumentError("Folder path cannot be empty."))
+    components = split(text, '/')
+    if isabspath(text) ||
+       any(part -> isempty(part) || part in (".", "..") || part != strip(part), components) ||
+       any(c -> iscntrl(c) || c in ('\\', '"', '$', ':'), text)
+        throw(ArgumentError("Invalid folder path $(repr(text)). Use a relative folder path under src/."))
+    end
+    return text
+end
+
+function ordered_folder_paths(folders, includes=String[])
+    ordered = String[]
+    seen = Set{String}()
+    add_path = function (path::String)
+        parts = split(path, '/')
+        for index in 1:length(parts)
+            prefix = join(parts[1:index], "/")
+            prefix in seen && continue
+            push!(ordered, prefix)
+            push!(seen, prefix)
+        end
+    end
+    for folder in folders
+        add_path(validate_folder_path(String(folder)))
+    end
+    for sheet in includes
+        parts = split(String(sheet), '/')
+        length(parts) > 1 || continue
+        add_path(join(parts[1:end-1], "/"))
+    end
+    return ordered
+end
+
+"""
     ProjectFile
 
 The `src/<Name>.jl` entry file of a Sourcebooks package. `imports` holds the
 shared `using` and `import` lines in source order. `includes` holds the sheet
-files in include order. `sheet_order` holds the sheet files in UI tab order.
+files in dependency order. `folders` holds the solution folders under `src/`,
+including empty folders.
 """
 struct ProjectFile
     name::String
     version::String
     imports::Vector{String}
     includes::Vector{String}
-    sheet_order::Vector{String}
+    folders::Vector{String}
 end
 
 function ProjectFile(name::AbstractString;
     version::AbstractString="0.1.0",
     imports=String[],
     includes=String[],
-    sheet_order=includes,
+    folders=String[],
 )
+    include_list = String[String(file) for file in includes]
     return ProjectFile(
         String(name),
         String(version),
         String[String(line) for line in imports],
-        String[String(file) for file in includes],
-        String[String(file) for file in sheet_order],
+        include_list,
+        ordered_folder_paths(folders, include_list),
     )
 end
 
@@ -96,7 +138,7 @@ function Base.:(==)(a::ProjectFile, b::ProjectFile)
            a.version == b.version &&
            a.imports == b.imports &&
            a.includes == b.includes &&
-           a.sheet_order == b.sheet_order
+           a.folders == b.folders
 end
 
 Base.hash(project::ProjectFile, h::UInt) = hash(project.name, h)
@@ -121,21 +163,19 @@ function validate_project_order(project::ProjectFile, filename::AbstractString="
     length(unique(project.includes)) == length(project.includes) || throw(ArgumentError(
         "$filename: duplicate sheet include",
     ))
-    length(unique(project.sheet_order)) == length(project.sheet_order) || throw(ArgumentError(
-        "$filename: duplicate sheet in sheet order",
+    length(unique(project.folders)) == length(project.folders) || throw(ArgumentError(
+        "$filename: duplicate solution folder",
     ))
-
-    for sheet in project.sheet_order
-        sheet in project.includes || throw(ArgumentError(
-            "$filename: sheet order names unknown sheet $sheet",
-        ))
+    for folder in project.folders
+        validate_folder_path(folder)
+        for included in project.includes
+            if folder == included || startswith(folder, included * "/")
+                throw(ArgumentError(
+                    "$filename: folder $folder conflicts with sheet $included",
+                ))
+            end
+        end
     end
-    for sheet in project.includes
-        sheet in project.sheet_order || throw(ArgumentError(
-            "$filename: sheet order omits sheet $sheet",
-        ))
-    end
-
     return project
 end
 
@@ -144,7 +184,7 @@ const CELL_HEADER_RE = Regex("^#\\s*╔═╡\\s*($UUID_PATTERN)\\s*\$")
 const CELL_ORDER_ENTRY_RE = Regex("^#\\s*(╠═|╟─)\\s*($UUID_PATTERN)\\s*\$")
 const SHEET_HEADER = "### A Sourcebooks.jl sheet ###"
 const CELL_ORDER_HEADER = "# ╔═╡ Cell order:"
-const SHEET_ORDER_HEADER = "# ╔═╡ Sheet order:"
+const SOLUTION_FOLDERS_HEADER = "# ╔═╡ Solution folders:"
 const INCLUDED_SHEET_RE = r"^\s*include\(\"([^\"]+)\"\)\s*$"
 const COMMENTED_CELL_HEADER = "#=╠═╡"
 const ESCAPED_CELL_HEADER = "#=╠═╡ escaped"
@@ -190,9 +230,8 @@ is_automatic_markdown_import(line::AbstractString) =
     parse_project(text; filename="<project>")
 
 Parse the text of a `src/<Name>.jl` entry file. The parser reads the module
-name, version, imports, sheet includes, and UI sheet order. It does not run the
-module or any cell. Automatic Markdown runtime lines stay out of the parsed
-imports.
+name, version, imports, and sheet includes. It does not run the module or any
+cell. Automatic Markdown runtime lines stay out of the parsed imports.
 """
 function parse_project(text::AbstractString; filename::AbstractString="<project>")
     lines = source_lines(text)
@@ -229,27 +268,22 @@ function parse_project(text::AbstractString; filename::AbstractString="<project>
 
     version = something(source_version(lines, module_index - 1), "0.1.0")
 
-    sheet_order = String[]
-    order_index = findfirst(line -> strip(line) == SHEET_ORDER_HEADER, lines)
-    if order_index !== nothing
-        for line in lines[(order_index + 1):end]
+    folders = String[]
+    folder_index = findfirst(line -> strip(line) == SOLUTION_FOLDERS_HEADER, lines)
+    if folder_index !== nothing
+        for line in lines[(folder_index + 1):end]
             stripped = strip(line)
             isempty(stripped) && continue
-
             matched = match(r"^#\s*[╠╟][─═]\s*(.+)$", stripped)
             matched === nothing && throw(ArgumentError(
-                "$filename: invalid sheet order line $(repr(stripped))",
+                "$filename: invalid solution folder line $(repr(stripped))",
             ))
-            push!(sheet_order, String(matched.captures[1]))
+            push!(folders, String(matched.captures[1]))
         end
     end
 
-    if isempty(sheet_order)
-        append!(sheet_order, includes)
-    end
-
     project = ProjectFile(name; version=version, imports=imports, includes=includes,
-        sheet_order=sheet_order)
+        folders=folders)
     return validate_project_order(project, filename)
 end
 
@@ -281,10 +315,12 @@ function format_project(project::ProjectFile)
     isempty(project.includes) || push!(lines, "")
 
     push!(lines, "end")
-    push!(lines, "")
-    push!(lines, SHEET_ORDER_HEADER)
-    for sheet in project.sheet_order
-        push!(lines, "# ╠═$sheet")
+    if !isempty(project.folders)
+        push!(lines, "")
+        push!(lines, SOLUTION_FOLDERS_HEADER)
+        for folder in project.folders
+            push!(lines, "# ╠═$folder")
+        end
     end
 
     return join(lines, "\n") * "\n"

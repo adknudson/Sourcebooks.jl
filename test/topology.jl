@@ -28,7 +28,6 @@ end
     @test isempty(topo.diagnostics)
 
     @test topo.include_order == ["inputs.jl", "calculations.jl", "summary.jl"]
-    @test topo.sheet_order == source.project.sheet_order
 
     positions = Dict{UUID,Int}(cell.id => i for (i, cell) in enumerate(topo.execution_order))
     @test length(positions) == 9
@@ -40,7 +39,7 @@ end
     @test length(topo.topology.cell_order) == 9
 end
 
-@testitem "topology: out-of-order tabs and cells sort into valid orders" tags=[:topology, :fast] setup=[TopologySetup] begin
+@testitem "topology: out-of-order sheets and cells sort into valid orders" tags=[:topology, :fast] setup=[TopologySetup] begin
     sheet_a = Sourcebooks.SheetFile("a.jl"; cells=[
         Cell("first_value = 1"; id=UUID("50000000-0000-4000-8000-000000000001"), sheet="a.jl"),
     ])
@@ -60,7 +59,6 @@ end
     topo = analyze(source)
 
     @test topo.include_order == ["b.jl", "c.jl", "a.jl"]
-    @test topo.sheet_order == ["c.jl", "b.jl", "a.jl"]
     @test isempty(topo.diagnostics)
 
     executed = [cell.id for cell in topo.execution_order]
@@ -171,7 +169,7 @@ end
         end
     end
 
-    topo = analyze(cells; sheet_order=source.project.sheet_order, include_hint=source.project.includes)
+    topo = analyze(cells; include_hint=source.project.includes)
 
     @test topo.statuses[left_sum_id] == :error
     diagnosis = topo.diagnostics[left_sum_id]

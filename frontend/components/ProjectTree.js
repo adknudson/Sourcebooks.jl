@@ -77,7 +77,7 @@ function TreeNode({ node, depth, expanded, onToggle, selected, onSelect, onOpenF
 }
 
 /**
- * Explorer file tree with a refresh action and a typed-path fallback.
+ * Files view tree with a refresh action and a typed-path fallback.
  *
  * @param {{
  *   tree: { name: string, path: string, kind: string, children?: any[] } | null,

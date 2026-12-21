@@ -32,7 +32,6 @@ end
     @test project.version == "0.1.0"
     @test project.imports == ["using TOML"]
     @test project.includes == ["inputs.jl", "calculations.jl", "summary.jl"]
-    @test project.sheet_order == ["summary.jl", "inputs.jl", "calculations.jl"]
 end
 
 @testitem "format: the example sheets parse" tags=[:format, :fast] setup=[FormatSetup] begin
@@ -241,9 +240,6 @@ end
     using TOML
     include("sheet1.jl")
     end
-
-    # ╔═╡ Sheet order:
-    # ╠═sheet1.jl
     """
     parsed = Sourcebooks.parse_project(legacy)
     @test parsed.imports == ["using TOML"]
@@ -258,31 +254,48 @@ end
 
 @testitem "format: project files round-trip sheet names with spaces" tags=[:format, :fast] setup=[FormatSetup] begin
     project = Sourcebooks.ProjectFile("SpacedProject";
-        includes=["my inputs.jl", "nested/cash flow.jl"],
-        sheet_order=["nested/cash flow.jl", "my inputs.jl"],
+        includes=["nested/cash flow.jl", "my inputs.jl"],
     )
 
     text = Sourcebooks.format_project(project)
     @test Sourcebooks.parse_project(text) == project
 end
 
-@testitem "format: order validation rejects incomplete or unknown entries" tags=[:format, :fast] setup=[FormatSetup] begin
+@testitem "format: solution folders persist including empty folders" tags=[:format, :fast] setup=[FormatSetup] begin
+    project = Sourcebooks.ProjectFile("FolderProject";
+        includes=["nested/values.jl", "sheet1.jl"],
+        folders=["empty", "reports/2026"],
+    )
+    @test project.folders == ["empty", "reports", "reports/2026", "nested"]
+
+    text = Sourcebooks.format_project(project)
+    @test occursin("# ╔═╡ Solution folders:", text)
+    @test occursin("# ╠═empty", text)
+    @test occursin("# ╠═reports/2026", text)
+    parsed = Sourcebooks.parse_project(text)
+    @test parsed == project
+    @test "empty" in parsed.folders
+    @test "reports/2026" in parsed.folders
+
+    @test_throws ArgumentError Sourcebooks.ProjectFile("Bad"; folders=["../outside"])
+    @test_throws ArgumentError Sourcebooks.format_project(Sourcebooks.ProjectFile(
+        "Bad"; includes=["same.jl"], folders=["same.jl"]))
+end
+
+@testitem "format: order validation rejects duplicate or invalid entries" tags=[:format, :fast] setup=[FormatSetup] begin
     cell = Cell("x = 1"; sheet="t.jl")
     sheet = Sourcebooks.SheetFile("t.jl"; cells=[cell], display_order=UUID[])
     @test_throws ArgumentError Sourcebooks.format_sheet(sheet)
 
     project = Sourcebooks.ProjectFile("Project";
-        includes=["inputs.jl"],
-        sheet_order=["summary.jl"],
+        includes=["inputs.jl", "inputs.jl"],
     )
     @test_throws ArgumentError Sourcebooks.format_project(project)
     @test_throws ArgumentError Sourcebooks.parse_project("""
     module Project
     include("inputs.jl")
+    include("inputs.jl")
     end
-
-    # ╔═╡ Sheet order:
-    # ╠═summary.jl
     """)
 
     @test_throws ArgumentError Sourcebooks.parse_sheet("""

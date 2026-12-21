@@ -255,6 +255,7 @@ function prepare_remote_session(root::AbstractString)
         nothing,
         stats,
         Set(source.project.includes),
+        Set(source.project.folders),
         0,
         Dict{UUID,Int}(),
         nothing,

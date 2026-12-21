@@ -38,7 +38,7 @@ export Session, SessionStats, open_project, new_project, normalize_module_name, 
 export restart!
 export add_cell!, update_cell!, format_cell!, delete_cell!, move_cell!, set_disabled!, set_folded!
 export CellFormatError
-export add_sheet!, rename_sheet!, delete_sheet!, move_sheet!, set_imports!
+export add_sheet!, rename_sheet!, delete_sheet!, add_folder!, delete_folder!, set_imports!
 export ProjectInspection, CellInspection, SymbolInspection, ValueUnavailableError
 export CatalogEntry, catalog, has_visual_editor
 
@@ -78,7 +78,7 @@ end
         Cell("y = x + 1"; sheet="sheet1.jl"),
         Cell("table = (left = [1, 2], right = [3, 4])"; sheet="report.jl", layer=:summary),
     ]
-    analyze(cells; sheet_order=["sheet1.jl", "report.jl"])
+    analyze(cells; include_hint=["sheet1.jl", "report.jl"])
     syntax_diagnostics("x = (1 + 2")
     format_cell_code("x=1+2")
     example_root = joinpath(@__DIR__, "..", "examples", "reactive_project")

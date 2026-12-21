@@ -73,7 +73,7 @@ end
 """
     catalog(s)
 
-List bindings in sheet tab order, then cell display order, then symbol name.
+List bindings in sheet include order, then cell display order, then symbol name.
 Include names from failed or blocked cells so callers can see their status.
 Skip disabled cells and names that a successful cell did not bind.
 

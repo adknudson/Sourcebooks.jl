@@ -202,7 +202,7 @@ end
 
 Serve the read-only print page for one live session. When `requested_sheet` is
 set, it must name a summary sheet. Otherwise the page includes every summary
-sheet in tab order. The route reads the live session and never runs or saves
+sheet in include order. The route reads the live session and never runs or saves
 cells.
 """
 function serve_print_page(

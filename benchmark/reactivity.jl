@@ -169,7 +169,6 @@ end
 function write_benchmark_project(root::AbstractString, sheets)
     project = Sourcebooks.ProjectFile("ReactivityBenchmark";
         includes=[sheet.name for sheet in sheets],
-        sheet_order=[sheet.name for sheet in sheets],
     )
     Sourcebooks.write_project_files(Sourcebooks.ProjectSource(root, project, sheets))
     write(joinpath(root, "Project.toml"), """
@@ -210,15 +209,6 @@ function main()
     end; warmups=2, samples=MOVE_SAMPLES)
     check_evaluations("move_cell!", move_cell_rows, 0)
     print_row("move_cell!", summarize(move_cell_rows))
-
-    move_sheet_counter = Ref(0)
-    move_sheet_rows = sample_action(() -> begin
-        move_sheet_counter[] += 1
-        position = isodd(move_sheet_counter[]) ? 1 : length(s.sheets)
-        move_sheet!(s, "base.jl", position)
-    end; warmups=2, samples=MOVE_SAMPLES)
-    check_evaluations("move_sheet!", move_sheet_rows, 0)
-    print_row("move_sheet!", summarize(move_sheet_rows))
 
     noop_code = Sourcebooks.get_cell(s, branch_input.id).code
     noop_rows = sample_action(() -> update_cell!(s, branch_input.id, noop_code);

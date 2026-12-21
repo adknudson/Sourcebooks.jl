@@ -57,7 +57,6 @@ julia --startup-file=no --project=. benchmark/reactivity.jl
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Cold open | 5 | 621.3 ms | 659.4 ms | 172.4 MiB | 441.1 ms | 175.9 ms | 997 | 997 |
 | `move_cell!` | 20 | 0.9 us | 5.1 us | 5.5 KiB | 0.0 us | 0.0 us | 0 | 0 |
-| `move_sheet!` | 20 | 0.5 us | 1.9 us | 0.8 KiB | 0.0 us | 0.0 us | 0 | 0 |
 | No-op code update | 20 | 20.6 ms | 27.6 ms | 24.1 MiB | 19.4 ms | 11.4 us | 997 | 0 |
 | Warm branch edit | 120 | 23.3 ms | 26.0 ms | 25.1 MiB | 19.9 ms | 915.4 us | 997 | 3 |
 | Wide helper edit | 10 | 573.7 ms | 603.3 ms | 169.5 MiB | 19.6 ms | 171.8 ms | 997 | 985 |

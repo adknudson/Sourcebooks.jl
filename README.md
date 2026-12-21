@@ -100,9 +100,15 @@ MyProject/
     └── report.jl
 ```
 
-`MyProject.jl` includes the sheet files in dependency order. Each sheet file
-stores its cells in display order, and comment markers record cell ids and
-layer metadata. To load or save a project from Julia:
+`MyProject.jl` includes the sheet files in dependency order. Sheet files can
+also live in folders under `src/`, such as `src/inputs/weights.jl`. The editor
+shows that folder tree in the **Solution** view and the full disk tree in the
+**Files** view. Sourcebooks maintains the include order; users organize sheets
+by moving them into folders. Empty folders persist in the entry file and are
+created on disk when the project saves.
+
+Each sheet file stores its cells in display order, and comment markers record
+cell ids and layer metadata. To load or save a project from Julia:
 
 ```julia
 using Sourcebooks

@@ -12,9 +12,8 @@ The tabs work as follows:
   and `total`.
 - `summary.jl` defines `summary_table` and `headline`.
 
-`src/ReactiveProject.jl` includes the sheets in dependency order and lists
-`summary.jl` first in the tab order. Sourcebooks rewrites the include lines and
-the `# ╔═╡ Sheet order:` footer when it saves a session.
+`src/ReactiveProject.jl` includes the sheets in dependency order. Sourcebooks
+rewrites the include lines when it saves a session.
 
 ## Run the package
 
