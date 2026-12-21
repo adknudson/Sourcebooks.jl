@@ -12,44 +12,6 @@ struct WorkerSession
 end
 
 const WORKER_STATE = Ref{Union{Nothing,WorkerSession}}(nothing)
-const BOOT_PROJECT = Ref{Union{Nothing,String}}(nothing)
-
-"""
-    worker_boot_project()
-
-The project that loaded SourcebooksEngine in this process. The worker keeps it
-on `LOAD_PATH` behind the workbook project, so the engine dependencies stay
-loadable after the switch.
-"""
-function worker_boot_project()
-    if BOOT_PROJECT[] === nothing
-        # SourcebooksEngine is already loaded, so its project cannot change under us.
-        BOOT_PROJECT[] = Base.active_project()
-    end
-    return BOOT_PROJECT[]
-end
-
-"""
-    worker_set_project(root)
-
-Point this worker at a workbook project. The workbook environment wins for
-shared names, and the boot project stays behind it as a fallback.
-"""
-function worker_set_project(root::AbstractString)
-    directory = abspath(String(root))
-    project = joinpath(directory, "Project.toml")
-    isfile(project) || throw(ArgumentError("No Project.toml in $(repr(directory))."))
-    boot = worker_boot_project()
-    boot === nothing && throw(ArgumentError("The worker has no boot project."))
-
-    Base.ACTIVE_PROJECT[] = project
-    empty!(LOAD_PATH)
-    push!(LOAD_PATH, "@")
-    push!(LOAD_PATH, boot)
-    push!(LOAD_PATH, "@stdlib")
-    return nothing
-end
-
 """
     worker_open(id, root)
 
@@ -195,3 +157,13 @@ end
 A cheap liveness answer for the server.
 """
 worker_ping() = getpid()
+
+
+"""
+    runner_handle_request(request)
+
+Temporary worker entry point while the old session worker remains. The typed
+protocol handler lives in SourcebooksRunner.
+"""
+runner_handle_request(request::SourcebooksRunner.RunnerRequest) =
+    SourcebooksRunner.handle_request(request)

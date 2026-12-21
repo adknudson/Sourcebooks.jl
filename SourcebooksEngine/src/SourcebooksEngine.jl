@@ -8,7 +8,6 @@ using PrecompileTools: @compile_workload
 using SourcebooksVisualEditorInterface
 using SourcebooksRunner
 import JuliaSyntax
-import Markdown
 import REPL
 import Runic
 import Tables

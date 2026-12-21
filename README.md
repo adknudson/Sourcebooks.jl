@@ -127,8 +127,9 @@ SourcebooksVisualEditorInterface/
 ```
 
 `Sourcebooks` is the public package and server process. `SourcebooksRunner`
-holds worker execution, output formatting, and workspace queries. It does not
-depend on the server or its HTTP, worker, and package-management dependencies.
+holds worker execution, output formatting, workspace queries, and the typed
+request and response protocol for project workers. It does not depend on the
+server or its HTTP, worker, and package-management dependencies.
 `SourcebooksEngine` holds the current workbook engine and worker-facing code.
 `Sourcebooks` loads the engine for its own API, and project workers load
 `SourcebooksEngine`, which loads `SourcebooksRunner`.

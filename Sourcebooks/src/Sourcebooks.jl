@@ -8,6 +8,7 @@ using PrecompileTools: @compile_workload
 using RelocatableFolders: @path
 using SourcebooksEngine
 import SourcebooksEngine: session_state_payload, worker_read
+import SourcebooksRunner
 import Base64
 import HTTP
 import JSON
