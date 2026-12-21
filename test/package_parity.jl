@@ -253,6 +253,71 @@ end
     end
 end
 
+@testitem "package_parity: batch solution moves and deletes are atomic" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
+    mktempdir() do root
+        s = new_project(root; name="BatchSolutionProject")
+        add_folder!(s, "reports")
+        add_folder!(s, "reports/2026")
+        add_folder!(s, "archive")
+        add_sheet!(s, "reports/2026/a.jl")
+        add_sheet!(s, "reports/b.jl")
+        add_sheet!(s, "other.jl")
+        add_cell!(s, "reports/2026/a.jl", "report_value = 4")
+        add_cell!(s, "other.jl", "other_value = report_value + 1")
+        add_cell!(s, "sheet1.jl", "dependent_value = report_value + 2")
+        save_project(s)
+        @test value(s, :other_value) == 5
+        @test value(s, :dependent_value) == 6
+
+        sheets_before = inspect(s).sheets
+        @test_throws ArgumentError Sourcebooks.move_solution_items!(s;
+            folders=["reports"], folder="reports/2026")
+        @test inspect(s).sheets == sheets_before
+        @test isfile(joinpath(root, "src", "reports", "2026", "a.jl"))
+
+        moved_folder = Sourcebooks.move_solution_items!(s;
+            folders=["reports/2026"], folder="archive")
+        @test moved_folder == Dict("reports/2026/a.jl" => "archive/2026/a.jl")
+        @test "archive/2026/a.jl" in inspect(s).sheets
+        @test !("reports/2026/a.jl" in inspect(s).sheets)
+        @test "archive/2026" in s.project.folders
+        @test !("reports/2026" in s.project.folders)
+        @test value(s, :other_value) == 5
+        @test value(s, :dependent_value) == 6
+
+        moved_sheets = Sourcebooks.session_action!(s, "move_solution_items", Dict(
+            "sheets" => ["reports/b.jl", "other.jl"],
+            "folders" => String[],
+            "folder" => "archive",
+        ))
+        @test moved_sheets["renamed"] == Dict(
+            "reports/b.jl" => "archive/b.jl",
+            "other.jl" => "archive/other.jl",
+        )
+        @test "archive/b.jl" in inspect(s).sheets
+        @test "archive/other.jl" in inspect(s).sheets
+        @test value(s, :other_value) == 5
+
+        deleted = Sourcebooks.session_action!(s, "delete_solution_items", Dict(
+            "sheets" => ["archive/other.jl"],
+            "folders" => ["archive/2026"],
+        ))
+        @test sort(deleted["removed_sheets"]) == [
+            "archive/2026/a.jl",
+            "archive/other.jl",
+        ]
+        @test inspect(s).sheets == ["sheet1.jl", "archive/b.jl"]
+        @test inspect(s).stats.cells_evaluated == 1
+        dependent = only(filter(cell ->
+            cell.code == "dependent_value = report_value + 2", inspect(s).cells))
+        @test dependent.status === :error
+        save_project(s)
+        @test !ispath(joinpath(root, "src", "archive", "2026"))
+        @test isfile(joinpath(root, "src", "archive", "b.jl"))
+        @test !isfile(joinpath(root, "src", "archive", "other.jl"))
+    end
+end
+
 @testitem "package_parity: disabled and static-error cells save as comments" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
     root = mktempdir()
     s = new_project(root; name="ParityPartial")

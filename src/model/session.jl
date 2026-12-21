@@ -1365,6 +1365,192 @@ function delete_folder!(s::Session, name::AbstractString; recursive::Bool=false)
     return apply_change!(s; project=project, sheets=remaining_sheets, seeds=seeds)
 end
 
+function outermost_solution_folders(folders::Vector{String})
+    active = String[]
+    for folder in sort(copy(folders); by=length)
+        any(parent -> startswith(folder, parent * "/"), active) && continue
+        push!(active, folder)
+    end
+    return active
+end
+
+function moved_folder_path(path::String, folder_map::Dict{String,String},
+    active_folders::Vector{String},
+)
+    for selected in active_folders
+        if path == selected || startswith(path, selected * "/")
+            suffix = path == selected ? "" : path[ncodeunits(selected)+1:end]
+            return folder_map[selected] * suffix
+        end
+    end
+    return path
+end
+
+"""
+    delete_solution_items!(s; sheets=String[], folders=String[])
+
+Delete selected sheets and folders in one change. A selected folder deletes
+its child folders and contained sheets. Return the removed sheet names in
+sheet order.
+"""
+function delete_solution_items!(s::Session; sheets=String[], folders=String[])
+    sheet_names = String[]
+    for raw in sheets
+        name = String(raw)
+        sheet_index(s, name)
+        name in sheet_names || push!(sheet_names, name)
+    end
+    folder_names = String[]
+    for raw in folders
+        folder = validate_folder_path(String(strip(raw)))
+        folder in s.project.folders || throw(ArgumentError(
+            "Unknown folder $(repr(folder)).",
+        ))
+        folder in folder_names || push!(folder_names, folder)
+    end
+    isempty(sheet_names) && isempty(folder_names) && return String[]
+
+    folder_prefixes = String[folder * "/" for folder in folder_names]
+    removed_names = Set{String}(sheet_names)
+    for sheet in s.sheets
+        any(prefix -> startswith(sheet.name, prefix), folder_prefixes) &&
+            push!(removed_names, sheet.name)
+    end
+    removed_folders = Set{String}(folder_names)
+    for folder in s.project.folders
+        any(selected -> folder == selected || startswith(folder, selected * "/"),
+            folder_names) && push!(removed_folders, folder)
+    end
+
+    remaining_sheets = SheetFile[sheet for sheet in s.sheets if !(sheet.name in removed_names)]
+    remaining_includes = String[name for name in s.project.includes if !(name in removed_names)]
+    remaining_folders = String[folder for folder in s.project.folders
+        if !(folder in removed_folders)]
+    project = project_with(s.project; includes=remaining_includes,
+        folders=remaining_folders)
+    validate_project_order(project, "<session>")
+
+    removed_sheets = String[sheet.name for sheet in s.sheets if sheet.name in removed_names]
+    if isempty(removed_sheets)
+        s.project = project
+        s.stats = SessionStats()
+        return String[]
+    end
+    seeds = Set{UUID}(cell.id for sheet in s.sheets
+        if sheet.name in removed_names for cell in sheet.cells)
+    apply_change!(s; project=project, sheets=remaining_sheets, seeds=seeds)
+    return removed_sheets
+end
+
+"""
+    move_solution_items!(s; sheets=String[], folders=String[], folder="")
+
+Move selected sheets and folders into `folder` under `src/`, or to the `src/`
+root when `folder` is empty. Folders move with their contents. Return a map of
+old sheet path to new sheet path for every sheet whose path changed.
+"""
+function move_solution_items!(s::Session; sheets=String[], folders=String[],
+    folder::AbstractString="",
+)
+    target = String(strip(folder))
+    isempty(target) || validate_folder_path(target)
+
+    selected_sheets = String[]
+    for raw in sheets
+        name = String(raw)
+        sheet_index(s, name)
+        name in selected_sheets || push!(selected_sheets, name)
+    end
+    selected_folders = String[]
+    for raw in folders
+        folder_path = validate_folder_path(String(strip(raw)))
+        folder_path in s.project.folders || throw(ArgumentError(
+            "Unknown folder $(repr(folder_path)).",
+        ))
+        folder_path in selected_folders || push!(selected_folders, folder_path)
+    end
+
+    active_folders = outermost_solution_folders(selected_folders)
+    for selected in active_folders
+        if !isempty(target) &&
+           (target == selected || startswith(target, selected * "/"))
+            throw(ArgumentError(
+                "Cannot move folder $(repr(selected)) into itself or one of its subfolders.",
+            ))
+        end
+    end
+
+    folder_map = Dict{String,String}()
+    for selected in active_folders
+        base = split(selected, '/')[end]
+        folder_map[selected] = isempty(target) ? base : target * "/" * base
+    end
+
+    new_folders = String[]
+    seen_folders = Set{String}()
+    for folder_path in s.project.folders
+        mapped = moved_folder_path(folder_path, folder_map, active_folders)
+        mapped in seen_folders && throw(ArgumentError(
+            "Folders share the destination path $(repr(mapped)).",
+        ))
+        push!(seen_folders, mapped)
+        push!(new_folders, mapped)
+    end
+
+    sheet_map = Dict{String,String}()
+    for sheet in s.sheets
+        sheet_map[sheet.name] = moved_folder_path(sheet.name, folder_map, active_folders)
+    end
+    for name in selected_sheets
+        any(selected -> startswith(name, selected * "/"), active_folders) && continue
+        base = split(name, '/')[end]
+        sheet_map[name] = isempty(target) ? base : target * "/" * base
+    end
+
+    changed = Dict{String,String}()
+    root = dirname(joinpath(abspath(s.root), "src"))
+    entry = s.project.name * ".jl"
+    destination_paths = String[]
+    for (old, new) in sheet_map
+        old == new && continue
+        changed[old] = new
+        validate_sheet_path(new)
+        if new == entry || startswith(new, entry * "/") || startswith(entry, new * "/")
+            throw(ArgumentError(
+                "Sheet $(repr(new)) conflicts with source file $(repr(entry)).",
+            ))
+        end
+        path = joinpath(root, "src", new)
+        if isfile(path) && !(new in s.saved_sheets)
+            throw(ArgumentError(
+                "Cannot move to $(repr(new)). The destination file already exists.",
+            ))
+        end
+        push!(destination_paths, path)
+    end
+    isempty(destination_paths) || validate_write_paths(destination_paths, root)
+
+    new_sheets = SheetFile[]
+    for sheet in s.sheets
+        new_name = get(sheet_map, sheet.name, sheet.name)
+        if new_name == sheet.name
+            push!(new_sheets, sheet)
+            continue
+        end
+        cells = Cell[copy_cell(cell; sheet=new_name) for cell in sheet.cells]
+        push!(new_sheets, SheetFile(new_name; version=sheet.version, kind=sheet.kind,
+            cells=cells, display_order=copy(sheet.display_order)))
+    end
+    new_includes = String[get(sheet_map, name, name) for name in s.project.includes]
+    project = project_with(s.project; includes=new_includes, folders=new_folders)
+    validate_project_order(project, "<session>")
+    if isempty(changed) && project == s.project
+        return Dict{String,String}()
+    end
+    apply_change!(s; project=project, sheets=new_sheets)
+    return changed
+end
+
 set_imports!(s::Session, imports::AbstractString) = set_imports!(s, [imports])
 
 """

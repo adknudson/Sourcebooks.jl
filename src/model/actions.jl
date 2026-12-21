@@ -14,6 +14,8 @@ const SESSION_WRITE_ACTIONS = Set((
     "delete_sheet",
     "add_folder",
     "delete_folder",
+    "delete_solution_items",
+    "move_solution_items",
     "set_imports",
     "restart_project",
 ))
@@ -151,6 +153,17 @@ function session_action!(session::Session, kind::AbstractString, data::AbstractD
         recursive = something(optional_bool_field(data, "recursive"), false)
         delete_folder!(session, name; recursive=recursive)
         return Dict{String,Any}()
+    elseif kind == "delete_solution_items"
+        sheets = string_list_field(data, "sheets")
+        folders = string_list_field(data, "folders")
+        removed = delete_solution_items!(session; sheets=sheets, folders=folders)
+        return Dict{String,Any}("removed_sheets" => removed)
+    elseif kind == "move_solution_items"
+        sheets = string_list_field(data, "sheets")
+        folders = string_list_field(data, "folders")
+        folder = String(strip(something(optional_string_field(data, "folder"), "")))
+        renamed = move_solution_items!(session; sheets=sheets, folders=folders, folder=folder)
+        return Dict{String,Any}("renamed" => renamed)
     elseif kind == "set_imports"
         lines = import_lines_field(data)
         environment_changed = something(optional_bool_field(data, "environment_changed"), false)

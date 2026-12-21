@@ -3,11 +3,26 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { usePopoverPosition } from "../common/Popover.js";
 import { setTransparentDragImage } from "../common/Drag.js";
+import {
+  canDropSelection,
+  pruneSelection,
+  selectOnClick,
+  selectionItems,
+  selectionKey,
+} from "../common/Selection.js";
 
 const html = htm.bind(h);
 
-function sheetBaseName(name) {
-  return name.split("/").pop() || name;
+function collectVisibleItems(node, collapsed, items = []) {
+  if (!node) return items;
+  for (const folder of node.folders || []) {
+    items.push(selectionKey("folder", folder.path));
+    if (!collapsed.has(folder.path)) collectVisibleItems(folder, collapsed, items);
+  }
+  for (const entry of node.sheets || []) {
+    items.push(selectionKey("sheet", entry.sheet.name));
+  }
+  return items;
 }
 
 function currentFolder(name) {
@@ -72,6 +87,8 @@ function SheetRow({
   label,
   activeSheet,
   marks,
+  selected,
+  multiSelected,
   dragging,
   renaming,
   renameName,
@@ -100,7 +117,7 @@ function SheetRow({
   return html`
     <li class="sb-solution-node">
       <div
-        class=${`sb-solution-row sb-solution-sheet ${active ? "active" : ""} ${dragging ? "dragging" : ""}`}
+        class=${`sb-solution-row sb-solution-sheet ${active ? "active" : ""} ${selected ? "selected" : ""} ${dragging ? "dragging" : ""}`}
         draggable=${!renaming}
         onDragStart=${(event) => onDragStart(sheet.name, event)}
         onDragEnd=${onDragEnd}
@@ -110,7 +127,7 @@ function SheetRow({
           class="sb-solution-sheet-button"
           aria-current=${active ? "page" : undefined}
           title=${isSummary ? `${sheet.name} (Summary Sheet)` : `${sheet.name} (Calculation Sheet)`}
-          onClick=${() => onSelectSheet(sheet.name)}
+          onClick=${(event) => onSelectSheet(sheet.name, event)}
           onDblClick=${() => onPinSheet(sheet.name)}
         >
           ${isSummary
@@ -156,7 +173,7 @@ function SheetRow({
                     onMoveToFolder(sheet.name);
                   }}
                 >
-                  Move to folder…
+                  ${multiSelected ? "Move selected items to folder…" : "Move to folder…"}
                 </button>
                 <div class="sb-menu-divider"></div>
                 <button
@@ -165,15 +182,10 @@ function SheetRow({
                   class="danger"
                   onClick=${() => {
                     onToggleMenu(null);
-                    if (
-                      (sheet.display_order || []).length === 0 ||
-                      window.confirm(`Delete sheet ${sheet.name} and its ${(sheet.display_order || []).length} cell(s)?`)
-                    ) {
-                      onDeleteSheet(sheet.name);
-                    }
+                    onDeleteSheet(sheet.name);
                   }}
                 >
-                  Delete sheet
+                  ${multiSelected ? "Delete selected items" : "Delete sheet"}
                 </button>
               </div>
             `
@@ -227,9 +239,9 @@ function SheetRow({
  *   onPinSheet: (name: string) => void,
  *   onAddSheet: (name: string, kind: "calculation" | "summary") => Promise<void>,
  *   onRenameSheet: (name: string, newName: string) => Promise<void>,
- *   onDeleteSheet: (name: string) => Promise<void>,
+ *   onDeleteItems: (items: { sheets: string[], folders: string[] }) => Promise<void>,
+ *   onMoveItems: (items: { sheets: string[], folders: string[], folder: string }) => Promise<void>,
  *   onAddFolder: (name: string) => Promise<void>,
- *   onDeleteFolder: (name: string, recursive: boolean) => Promise<void>,
  * }} props
  */
 export function SolutionView({
@@ -242,9 +254,9 @@ export function SolutionView({
   onPinSheet,
   onAddSheet,
   onRenameSheet,
-  onDeleteSheet,
+  onDeleteItems,
+  onMoveItems,
   onAddFolder,
-  onDeleteFolder,
 }) {
   const [filter, setFilter] = useState("");
   const [collapsed, setCollapsed] = useState(() => new Set());
@@ -256,12 +268,16 @@ export function SolutionView({
   const [renamingSheet, setRenamingSheet] = useState(/** @type {string | null} */ (null));
   const [renameName, setRenameName] = useState("");
   const [renamePending, setRenamePending] = useState(false);
-  const [draggedSheet, setDraggedSheet] = useState(/** @type {string | null} */ (null));
+  const [selected, setSelected] = useState(() => new Set());
+  const [draggedItems, setDraggedItems] = useState(
+    /** @type {{ sheets: string[], folders: string[] } | null} */ (null),
+  );
   const [dropFolder, setDropFolder] = useState(/** @type {string | null} */ (null));
 
   const addRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const inputRef = useRef(/** @type {HTMLInputElement | null} */ (null));
   const renameInputRef = useRef(/** @type {HTMLInputElement | null} */ (null));
+  const selectedAnchorRef = useRef(/** @type {string | null} */ (null));
   const menuAnchor = usePopoverPosition(menuFor !== null, "end", menuFor);
   const folderMenuAnchor = usePopoverPosition(folderMenuFor !== null, "end", folderMenuFor);
   const addMenuRef = usePopoverPosition(addMenuOpen, "start");
@@ -315,6 +331,53 @@ export function SolutionView({
     [tree, query],
   );
   const hasVisibleFolders = (visibleTree?.folders?.length || 0) > 0;
+  const visibleOrder = useMemo(
+    () => collectVisibleItems(visibleTree, collapsed),
+    [visibleTree, collapsed],
+  );
+  const visibleSet = useMemo(() => new Set(visibleOrder), [visibleOrder]);
+  const selectedItems = useMemo(() => selectionItems(selected), [selected]);
+  const selectedCount = selected.size;
+
+  useEffect(() => {
+    setSelected((current) => pruneSelection(current, visibleSet));
+    if (selectedAnchorRef.current && !visibleSet.has(selectedAnchorRef.current)) {
+      selectedAnchorRef.current = null;
+    }
+  }, [visibleSet]);
+
+  function clearSelection() {
+    setSelected(new Set());
+    selectedAnchorRef.current = null;
+  }
+
+  function selectItem(key, event) {
+    const result = selectOnClick(selected, selectedAnchorRef.current, visibleOrder, key, {
+      toggle: event.ctrlKey || event.metaKey,
+      range: event.shiftKey,
+    });
+    selectedAnchorRef.current = result.anchor;
+    setSelected(result.selected);
+  }
+
+  function handleSelectSheet(name, event) {
+    selectItem(selectionKey("sheet", name), event);
+    if (!event.ctrlKey && !event.metaKey && !event.shiftKey) onSelectSheet(name);
+  }
+
+  function handleSelectFolder(path, event) {
+    selectItem(selectionKey("folder", path), event);
+    if (!event.ctrlKey && !event.metaKey && !event.shiftKey) toggleFolder(path);
+  }
+
+  function itemsForRow(kind, id) {
+    const key = selectionKey(kind, id);
+    return selected.has(key) ? selectionItems(selected) : selectionItems(new Set([key]));
+  }
+
+  function rowIsMultiSelected(kind, id) {
+    return selected.has(selectionKey(kind, id)) && selected.size > 1;
+  }
 
   function toggleFolder(path) {
     setCollapsed((current) => {
@@ -351,21 +414,11 @@ export function SolutionView({
     try {
       await onRenameSheet(renamingSheet, trimmed);
       setRenamingSheet(null);
+      clearSelection();
     } catch {
       // Keep the input open so the user can correct the sheet path.
     } finally {
       setRenamePending(false);
-    }
-  }
-
-  async function moveSheetToFolder(name, folder) {
-    const cleanFolder = String(folder || "").trim().replace(/^\/+|\/+$/g, "");
-    const nextName = cleanFolder ? `${cleanFolder}/${sheetBaseName(name)}` : sheetBaseName(name);
-    if (nextName === name) return;
-    try {
-      await onRenameSheet(name, nextName);
-    } catch {
-      // The editor banner shows the server error.
     }
   }
 
@@ -381,54 +434,150 @@ export function SolutionView({
     }
   }
 
-  async function removeFolder(folder) {
-    const prefix = `${folder.path}/`;
-    const contained = sheets
-      .filter((sheet) => sheet.name.startsWith(prefix))
-      .map((sheet) => sheet.name);
-    const recursive = contained.length > 0;
-    if (recursive) {
-      const shown = contained.slice(0, 8);
-      const list = shown.map((name) => `  • ${name}`).join("\n");
-      const extra = contained.length > shown.length
-        ? `\n  … and ${contained.length - shown.length} more`
-        : "";
-      const warning = [
-        `Delete folder "${folder.path}" and its ${contained.length} ` +
-          `${contained.length === 1 ? "sheet" : "sheets"}?`,
-        "",
-        `${list}${extra}`,
-        "",
-        "This deletes the sheets and their cells. Dependent cells rerun. " +
-          "Other files on disk are kept.",
-      ].join("\n");
-      if (!window.confirm(warning)) return;
+  function selectedRemoval(items) {
+    const removedFolders = [...(items.folders || [])];
+    const sheetNames = new Set(items.sheets || []);
+    for (const folder of removedFolders) {
+      const prefix = `${folder}/`;
+      for (const sheet of sheets) {
+        if (sheet.name.startsWith(prefix)) sheetNames.add(sheet.name);
+      }
     }
+    const removedSheets = sheets
+      .filter((sheet) => sheetNames.has(sheet.name))
+      .map((sheet) => sheet.name);
+    return { removedSheets, removedFolders };
+  }
+
+  async function deleteItems(items) {
     try {
-      await onDeleteFolder(folder.path, recursive);
+      await onDeleteItems({
+        sheets: items.sheets || [],
+        folders: items.folders || [],
+      });
+      clearSelection();
     } catch {
       // The editor banner shows the server error.
     }
   }
 
-  async function promptMoveToFolder(name) {
+  function confirmDeleteItems(items) {
+    const { removedSheets, removedFolders } = selectedRemoval(items);
+    if (removedSheets.length === 0 && removedFolders.length === 0) return;
+    const singleSheet = removedFolders.length === 0 &&
+      (items.sheets || []).length === 1 && removedSheets.length === 1;
+    if (singleSheet) {
+      const sheet = sheets.find((candidate) => candidate.name === removedSheets[0]);
+      const count = (sheet?.display_order || []).length;
+      if (count > 0 &&
+          !window.confirm(`Delete sheet ${removedSheets[0]} and its ${count} cell(s)?`)) {
+        return;
+      }
+    } else if (!(removedSheets.length === 0 && removedFolders.length === 1)) {
+      const parts = [];
+      if (removedFolders.length > 0) {
+        parts.push(`${removedFolders.length} ${removedFolders.length === 1 ? "folder" : "folders"}`);
+      }
+      if (removedSheets.length > 0) {
+        parts.push(`${removedSheets.length} ${removedSheets.length === 1 ? "sheet" : "sheets"}`);
+      }
+      const lines = [`Delete ${parts.join(" and ")}?`, ""];
+      if (removedFolders.length > 0) {
+        const shown = removedFolders.slice(0, 8);
+        const extra = removedFolders.length > shown.length
+          ? ` … and ${removedFolders.length - shown.length} more` : "";
+        lines.push(`Folders: ${shown.join(", ")}${extra}`);
+      }
+      if (removedSheets.length > 0) {
+        const shown = removedSheets.slice(0, 8);
+        const extra = removedSheets.length > shown.length
+          ? ` … and ${removedSheets.length - shown.length} more` : "";
+        lines.push(`Sheets: ${shown.join(", ")}${extra}`);
+      }
+      lines.push("", "This deletes the sheets and their cells. Dependent cells rerun. " +
+        "Other files on disk are kept.");
+      if (!window.confirm(lines.join("\n"))) return;
+    }
+    deleteItems(items);
+  }
+
+  function removeSheet(name) {
+    confirmDeleteItems(itemsForRow("sheet", name));
+  }
+
+  function removeFolder(folder) {
+    confirmDeleteItems(itemsForRow("folder", folder.path));
+  }
+
+  async function commitMove(items, folder) {
+    const cleanFolder = String(folder || "").trim().replace(/^\/+|\/+$/g, "");
+    try {
+      await onMoveItems({
+        sheets: items.sheets || [],
+        folders: items.folders || [],
+        folder: cleanFolder,
+      });
+      clearSelection();
+    } catch {
+      // The editor banner shows the server error.
+    }
+  }
+
+  async function promptMoveItems(items) {
+    const count = (items.sheets?.length || 0) + (items.folders?.length || 0);
+    if (count === 0) return;
+    let defaultTarget = "";
+    if (count === 1) {
+      if (items.sheets?.length === 1) defaultTarget = currentFolder(items.sheets[0]);
+      else if (items.folders?.length === 1) defaultTarget = currentFolder(items.folders[0]);
+    }
+    const label = count === 1 ? (items.sheets[0] || items.folders[0]) : `${count} selected items`;
     const answer = window.prompt(
-      `Move ${name} to which folder under src/? Leave empty for src root.`,
-      currentFolder(name),
+      `Move ${label} to which folder under src/? Leave empty for src root.`,
+      defaultTarget,
     );
     if (answer === null) return;
-    await moveSheetToFolder(name, answer);
+    await commitMove(items, answer);
+  }
+
+  async function promptMoveToFolder(name) {
+    await promptMoveItems(itemsForRow("sheet", name));
+  }
+
+  function beginDrag(kind, id, event) {
+    const key = selectionKey(kind, id);
+    let active = selected;
+    if (!active.has(key)) {
+      active = new Set([key]);
+      selectedAnchorRef.current = key;
+      setSelected(active);
+    }
+    const items = selectionItems(active);
+    setDraggedItems(items);
+    event.dataTransfer?.setData("application/x-sb-solution", JSON.stringify(items));
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+    const count = items.sheets.length + items.folders.length;
+    setTransparentDragImage(event.dataTransfer, event.currentTarget, event, {
+      label: count > 1 ? `${count} items` : undefined,
+      labelSelector: ".sb-solution-sheet-name, .sb-solution-folder-name",
+    });
   }
 
   function handleDragStart(name, event) {
-    setDraggedSheet(name);
-    event.dataTransfer?.setData("text/x-sb-sheet", name);
-    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
-    setTransparentDragImage(event.dataTransfer, event.currentTarget, event);
+    beginDrag("sheet", name, event);
+  }
+
+  function handleFolderDragStart(path, event) {
+    beginDrag("folder", path, event);
+  }
+
+  function handleDragEnd() {
+    setDraggedItems(null);
+    setDropFolder(null);
   }
 
   function handleDragOverFolder(folder, event) {
-    if (!draggedSheet) return;
+    if (!draggedItems || !canDropSelection(draggedItems, folder)) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
     setDropFolder((current) => current === folder ? current : folder);
@@ -436,10 +585,18 @@ export function SolutionView({
 
   async function handleDropFolder(folder, event) {
     event.preventDefault();
-    const source = draggedSheet || event.dataTransfer?.getData("text/x-sb-sheet");
-    setDraggedSheet(null);
+    let source = draggedItems;
+    if (!source) {
+      try {
+        source = JSON.parse(event.dataTransfer?.getData("application/x-sb-solution") || "null");
+      } catch {
+        source = null;
+      }
+    }
+    setDraggedItems(null);
     setDropFolder(null);
-    if (source) await moveSheetToFolder(source, folder);
+    if (!source || !canDropSelection(source, folder)) return;
+    await commitMove(source, folder);
   }
 
   function renderSheet(entry) {
@@ -451,7 +608,9 @@ export function SolutionView({
         label=${label}
         activeSheet=${activeSheet}
         marks=${marks}
-        dragging=${draggedSheet === sheet.name}
+        selected=${selected.has(selectionKey("sheet", sheet.name))}
+        multiSelected=${rowIsMultiSelected("sheet", sheet.name)}
+        dragging=${Boolean(draggedItems?.sheets.includes(sheet.name))}
         renaming=${renamingSheet === sheet.name}
         renameName=${renameName}
         renamePending=${renamePending}
@@ -459,19 +618,16 @@ export function SolutionView({
         menuOpen=${menuFor === sheet.name}
         menuAnchor=${menuAnchor}
         onToggleMenu=${(name) => setMenuFor((current) => current === name ? null : name)}
-        onSelectSheet=${onSelectSheet}
+        onSelectSheet=${handleSelectSheet}
         onPinSheet=${onPinSheet}
         onRenameStart=${startRename}
         onRenameName=${setRenameName}
         onRenameSubmit=${submitRename}
         onRenameCancel=${() => setRenamingSheet(null)}
         onMoveToFolder=${promptMoveToFolder}
-        onDeleteSheet=${onDeleteSheet}
+        onDeleteSheet=${removeSheet}
         onDragStart=${handleDragStart}
-        onDragEnd=${() => {
-          setDraggedSheet(null);
-          setDropFolder(null);
-        }}
+        onDragEnd=${handleDragEnd}
       />
     `;
   }
@@ -482,10 +638,17 @@ export function SolutionView({
     const hasSheets = folderHasSheets(folder);
     const containedCount = sheets.filter((sheet) =>
       sheet.name.startsWith(`${folder.path}/`)).length;
+    const folderKey = selectionKey("folder", folder.path);
+    const folderSelected = selected.has(folderKey);
+    const multiSelected = folderSelected && selected.size > 1;
+    const dragging = Boolean(draggedItems?.folders.includes(folder.path));
     return html`
       <li key=${folder.path} class="sb-solution-node">
         <div
-          class=${`sb-solution-row sb-solution-folder ${target ? "drop-target" : ""}`}
+          class=${`sb-solution-row sb-solution-folder ${target ? "drop-target" : ""} ${folderSelected ? "selected" : ""} ${dragging ? "dragging" : ""}`}
+          draggable=${true}
+          onDragStart=${(event) => handleFolderDragStart(folder.path, event)}
+          onDragEnd=${handleDragEnd}
           onDragOver=${(event) => handleDragOverFolder(folder.path, event)}
           onDragLeave=${(event) => {
             if (event.currentTarget.contains(event.relatedTarget)) return;
@@ -498,7 +661,7 @@ export function SolutionView({
             class="sb-solution-folder-button"
             aria-expanded=${!isCollapsed}
             title=${`src/${folder.path}/`}
-            onClick=${() => toggleFolder(folder.path)}
+            onClick=${(event) => handleSelectFolder(folder.path, event)}
           >
             <span class="sb-solution-chevron" aria-hidden="true">${isCollapsed ? "▸" : "▾"}</span>
             <span class="sb-solution-folder-icon" aria-hidden="true">▱</span>
@@ -528,9 +691,11 @@ export function SolutionView({
                       removeFolder(folder);
                     }}
                   >
-                    Delete folder${containedCount > 0
-                      ? ` (${containedCount} ${containedCount === 1 ? "sheet" : "sheets"})`
-                      : ""}
+                    ${multiSelected
+                      ? "Delete selected items"
+                      : `Delete folder${containedCount > 0
+                          ? ` (${containedCount} ${containedCount === 1 ? "sheet" : "sheets"})`
+                          : ""}`}
                   </button>
                 </div>
               `
@@ -613,6 +778,18 @@ export function SolutionView({
             : null}
         </div>
       </div>
+      ${selectedCount > 0
+        ? html`
+            <div class="sb-solution-selection" role="status">
+              <span class="sb-solution-selection-count">${selectedCount} selected</span>
+              <button type="button" class="secondary" title="Move selected items to folder"
+                onClick=${() => promptMoveItems(selectedItems)}>Move…</button>
+              <button type="button" class="secondary sb-solution-delete-btn"
+                onClick=${() => confirmDeleteItems(selectedItems)}>Delete</button>
+              <button type="button" class="secondary" onClick=${clearSelection}>Clear</button>
+            </div>
+          `
+        : null}
       ${addingKind
         ? html`
             <form class="sb-sheet-name-form sb-solution-add-form" onSubmit=${submitNewSheet}>
@@ -642,9 +819,10 @@ export function SolutionView({
       <div class="sb-solution-root">
         <div
           class=${`sb-solution-root-row ${rootTarget ? "drop-target" : ""}`}
-          title="Drop a sheet here to move it to src/"
+          title="Drop sheets or folders here to move them to src/"
           onDragOver=${(event) => handleDragOverFolder("", event)}
-          onDragLeave=${() => {
+          onDragLeave=${(event) => {
+            if (event.currentTarget.contains(event.relatedTarget)) return;
             setDropFolder((current) => current === "" ? null : current);
           }}
           onDrop=${(event) => handleDropFolder("", event)}

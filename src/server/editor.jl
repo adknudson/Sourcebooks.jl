@@ -35,6 +35,8 @@ const EDITOR_MESSAGE_TYPES = Set((
     "delete_sheet",
     "add_folder",
     "delete_folder",
+    "delete_solution_items",
+    "move_solution_items",
     "set_imports",
     "set_layout",
     "list_project_files",

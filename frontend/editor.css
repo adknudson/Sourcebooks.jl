@@ -2280,8 +2280,44 @@ button.sb-explorer-target > .sb-trace-tag {
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
-.sb-solution-sheet.dragging {
+.sb-solution-row.selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
+}
+
+.sb-solution-sheet.active.selected {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.sb-solution-row.dragging {
   opacity: 0.45;
+}
+
+.sb-solution-selection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  padding: 0.25rem 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--code-bg);
+  font-size: 0.78rem;
+}
+
+.sb-solution-selection-count {
+  flex: 1;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.sb-solution-selection button {
+  padding: 0.14rem 0.4rem;
+  font-size: 0.74rem;
+}
+
+.sb-solution-delete-btn {
+  color: var(--error);
 }
 
 .sb-solution-folder-button,
