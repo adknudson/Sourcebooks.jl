@@ -167,7 +167,7 @@ export function Cell({
           : null}
         ${cell.disabled ? html`<span class="sb-pill-disabled">Disabled</span>` : null}
         ${cell.stale
-          ? html`<span class="sb-pill-stale" title="Stored result. Not live.">Stored · not live</span>`
+          ? html`<span class="sb-pill-stale" title="Stored result. Not live.">Not live</span>`
           : null}
         ${codeDiffers ? html`<span class="sb-pill-dirty">Unsaved edit</span>` : null}
       </div>
@@ -325,7 +325,7 @@ export function Cell({
         ${cell.stale
           ? html`
               <div class="sb-stale-banner" role="note">
-                Stored result. Values may be outdated until the workspace is live.
+                Not live. This stored result stays marked until the workspace finishes loading.
               </div>
             `
           : null}

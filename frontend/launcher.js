@@ -69,8 +69,12 @@ function previewPath(root, folder) {
   return trimmed ? `${trimmed}${separator}${name}` : `${base}${name}`;
 }
 
+function statusLabel(status) {
+  return status === "hydrating" ? "loading workspace" : status;
+}
+
 function StatusDot({ status }) {
-  return html`<span class="status-dot ${status}" title=${status}></span>`;
+  return html`<span class="status-dot ${status}" title=${statusLabel(status)}></span>`;
 }
 
 function RecentProjects({ recent, onOpen, onOpenPaused, onForget, busy }) {
@@ -133,7 +137,7 @@ function RunningSessions({ sessions, onClose, onReopen, busy }) {
               <strong>
                 <${StatusDot} status=${session.runner_status && session.runner_status !== "ready" ? session.runner_status : session.status} />
                 ${session.name}
-                <span class="badge">${session.runner_status && session.runner_status !== "ready" ? session.runner_status : session.status}</span>
+                <span class="badge">${statusLabel(session.runner_status && session.runner_status !== "ready" ? session.runner_status : session.status)}</span>
               </strong>
               <code class="path">${session.root}</code>
               <span class="muted">

@@ -35,7 +35,7 @@ launch_browser=false)`. Press `Ctrl+C` in Julia to stop the server.
 
 Sourcebooks saves compact render snapshots under
 `~/.config/Sourcebooks/projects/`. A reopened project shows the stored results
-while the workspace hydrates. Use **Open paused** or set `paused = true` on
+while the workspace loads. Use **Open paused** or set `paused = true` on
 `/api/open` to review and edit the stored view without starting a Julia worker.
 
 ### Configuration

@@ -1460,6 +1460,7 @@ function EditorApp() {
   const runnerStatus = session.runner_status && session.runner_status !== "ready"
     ? session.runner_status
     : session.status;
+  const runnerLabel = runnerStatus === "hydrating" ? "loading workspace" : runnerStatus;
   const runnerActive = Boolean(session.runner_status && session.runner_status !== "ready");
   const staleCount = Object.values(session.cells ?? {}).filter((cell) => cell.stale).length;
   const totalCells = Object.keys(session.cells ?? {}).length;
@@ -1476,15 +1477,15 @@ function EditorApp() {
     if (runnerStatus === "lost") {
       return {
         title: "Workspace stopped. Last results are not live.",
-        message: "The project worker stopped. Restart the project to hydrate fresh values.",
+        message: "The project worker stopped. Restart the project to load fresh values.",
         action: "Restart project",
       };
     }
     return {
-      title: "Hydrating. Stored results are stale.",
+      title: "Loading workspace. Stored results are not live.",
       message: totalCells > 0
         ? `${staleCount} of ${totalCells} cells still show stored values until live results arrive.`
-        : "Stored values stay marked stale until live results arrive.",
+        : "Stored values stay marked not live until live results arrive.",
     };
   })();
   // An existing project can use sheet1.jl as its module entry file.
@@ -2123,7 +2124,7 @@ function EditorApp() {
             <h1 class="sb-project-title" title=${session.root}>${session.name}</h1>
             <span class="sb-status-pill ${runnerStatus}">
               <span class="status-dot ${runnerStatus}"></span>
-              ${runnerStatus}
+              ${runnerLabel}
             </span>
           </div>
 
