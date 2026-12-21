@@ -1062,10 +1062,35 @@ function EditorApp() {
     [sendAction, updateEditors],
   );
 
-  const handleDeleteSheet = useCallback(
-    async (name) => {
-      await sendAction("delete_sheet", { name });
-      updateEditors((current) => closeSheetTabs(current, name));
+  const handleDeleteItems = useCallback(
+    async ({ sheets = [], folders = [] }) => {
+      const reply = await sendAction("delete_solution_items", { sheets, folders });
+      const removed = Array.isArray(reply?.removed_sheets) ? reply.removed_sheets : sheets;
+      if (removed.length > 0) {
+        updateEditors((current) => {
+          let next = current;
+          for (const name of removed) next = closeSheetTabs(next, name);
+          return next;
+        });
+      }
+      return reply;
+    },
+    [sendAction, updateEditors],
+  );
+
+  const handleMoveItems = useCallback(
+    async ({ sheets = [], folders = [], folder = "" }) => {
+      const reply = await sendAction("move_solution_items", { sheets, folders, folder });
+      const renamed = reply?.renamed || {};
+      const entries = Object.entries(renamed);
+      if (entries.length > 0) {
+        updateEditors((current) => {
+          let next = current;
+          for (const [from, to] of entries) next = renameSheetTabs(next, from, to);
+          return next;
+        });
+      }
+      return reply;
     },
     [sendAction, updateEditors],
   );
@@ -1073,13 +1098,6 @@ function EditorApp() {
   const handleAddFolder = useCallback(
     async (name) => {
       await sendAction("add_folder", { name });
-    },
-    [sendAction],
-  );
-
-  const handleDeleteFolder = useCallback(
-    async (name, recursive = false) => {
-      await sendAction("delete_folder", { name, recursive });
     },
     [sendAction],
   );
@@ -1520,9 +1538,9 @@ function EditorApp() {
             onPinSheet=${pinSheet}
             onAddSheet=${handleAddSheet}
             onRenameSheet=${handleRenameSheet}
-            onDeleteSheet=${handleDeleteSheet}
+            onDeleteItems=${handleDeleteItems}
+            onMoveItems=${handleMoveItems}
             onAddFolder=${handleAddFolder}
-            onDeleteFolder=${handleDeleteFolder}
           />
         </div>
       `;

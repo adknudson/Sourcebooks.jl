@@ -487,6 +487,24 @@ function update_multiple_cells!(session::Session, updates; format_codes::Bool=fa
 end
 
 """
+    string_list_field(data, key)
+
+Read an optional list of strings from one request field.
+"""
+function string_list_field(data::AbstractDict, key::AbstractString)
+    raw = get(data, key, nothing)
+    raw === nothing && return String[]
+    raw isa AbstractVector || throw(ArgumentError("The field $(repr(key)) must be a list."))
+    values = String[]
+    for item in raw
+        item isa AbstractString ||
+            throw(ArgumentError("Each entry in $(repr(key)) must be a string."))
+        push!(values, String(item))
+    end
+    return values
+end
+
+"""
     import_lines_field(data)
 
 Read the `imports` field of one request as a list of strings.

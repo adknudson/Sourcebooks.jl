@@ -1,11 +1,24 @@
 import { h } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import htm from "htm";
+import { pruneSelection, selectOnClick } from "../common/Selection.js";
 
 const html = htm.bind(h);
 
 function sheetNameForPath(path, sheetNames) {
   return sheetNames.find((name) => path === `src/${name}`) ?? null;
+}
+
+function visibleTreePaths(tree, expanded) {
+  const paths = [];
+  const walk = (node) => {
+    paths.push(node.path);
+    if (node.kind === "dir" && expanded.has(node.path)) {
+      for (const child of node.children || []) walk(child);
+    }
+  };
+  for (const child of tree?.children || []) walk(child);
+  return paths;
 }
 
 function fileIcon(path) {
@@ -20,6 +33,7 @@ function TreeNode({ node, depth, expanded, onToggle, selected, onSelect, onOpenF
   const isDir = node.kind === "dir";
   const sheetName = isDir ? null : sheetNameForPath(node.path, sheetNames);
   const open = expanded.has(node.path);
+  const isSelected = selected.has(node.path);
   const indent = `${0.35 + depth * 0.85}rem`;
   const openDocument = () => {
     if (sheetName) onOpenSheet(sheetName);
@@ -29,12 +43,13 @@ function TreeNode({ node, depth, expanded, onToggle, selected, onSelect, onOpenF
     <li class="sb-tree-node">
       <button
         type="button"
-        class="sb-tree-row ${selected === node.path ? "selected" : ""} ${sheetName ? "sheet" : ""}"
+        class="sb-tree-row ${isSelected ? "selected" : ""} ${sheetName ? "sheet" : ""}"
         style=${`padding-left: ${indent};`}
         title=${node.path}
         aria-expanded=${isDir ? open : undefined}
-        onClick=${() => {
-          onSelect(node.path);
+        onClick=${(event) => {
+          onSelect(node.path, event);
+          if (event.ctrlKey || event.metaKey || event.shiftKey) return;
           if (isDir) onToggle(node.path);
           else if (sheetName) onPreviewSheet?.(sheetName);
         }}
@@ -103,8 +118,16 @@ export function ProjectTree({
   onOpenSheet,
 }) {
   const [expanded, setExpanded] = useState(() => new Set(["src"]));
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState(() => new Set());
+  const anchorRef = useRef(/** @type {string | null} */ (null));
   const [pathDraft, setPathDraft] = useState("");
+  const visibleOrder = useMemo(() => visibleTreePaths(tree, expanded), [tree, expanded]);
+  const visibleSet = useMemo(() => new Set(visibleOrder), [visibleOrder]);
+
+  useEffect(() => {
+    setSelected((current) => pruneSelection(current, visibleSet));
+    if (anchorRef.current && !visibleSet.has(anchorRef.current)) anchorRef.current = null;
+  }, [visibleSet]);
 
   const toggle = (path) => {
     setExpanded((current) => {
@@ -113,6 +136,15 @@ export function ProjectTree({
       else next.add(path);
       return next;
     });
+  };
+
+  const selectNode = (path, event) => {
+    const result = selectOnClick(selected, anchorRef.current, visibleOrder, path, {
+      toggle: event.ctrlKey || event.metaKey,
+      range: event.shiftKey,
+    });
+    anchorRef.current = result.anchor;
+    setSelected(result.selected);
   };
 
   const openTypedPath = (event) => {
@@ -155,7 +187,7 @@ export function ProjectTree({
                   expanded=${expanded}
                   onToggle=${toggle}
                   selected=${selected}
-                  onSelect=${setSelected}
+                  onSelect=${selectNode}
                   onOpenFile=${onOpenFile}
                   onPreviewSheet=${onPreviewSheet}
                   onOpenSheet=${onOpenSheet}
@@ -177,7 +209,7 @@ export function ProjectTree({
         />
         <button type="submit" disabled=${!pathDraft.trim()}>Open</button>
       </form>
-      <p class="hint">Double-click a file or press Enter to open it.</p>
+      <p class="hint">Double-click a file or press Enter to open it. Ctrl-click or Shift-click selects multiple items.</p>
     </div>
   `;
 }
