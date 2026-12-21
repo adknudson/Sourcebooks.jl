@@ -104,11 +104,11 @@ run counter, so the edited cell renders again.
 
 ## Startup benchmark
 
-`startup.jl` records the browser-facing baseline for issue #123. It opens the
-example copy, measures the first edit, completion, and output page fetch over
-one editor WebSocket, closes the session, then measures warm opens. Runner
-startup measures `start_project_worker` with `stop_project_worker` after each
-sample.
+`startup.jl` records the browser-facing startup and action path for issue #123.
+It opens the example copy, waits for background hydration, measures the first
+edit, completion, and output page fetch over one editor WebSocket, then
+measures warm opens and hydrations. Runner startup measures
+`start_project_worker` with `stop_project_worker` after each sample.
 
 Recorded on 2026-12-20 with Julia 1.13.5 on the same machine as the tables
 above.
@@ -119,6 +119,11 @@ Command:
 julia --startup-file=no --project=Sourcebooks benchmark/startup.jl
 ```
 
+### Before server-owned state
+
+The original baseline used worker-owned sessions. An open started a worker and
+returned only after every cell ran.
+
 | Action | Samples | p50 | p95 | First |
 | --- | ---: | ---: | ---: | ---: |
 | First open | 1 | 4502.8 ms | 4502.8 ms | 4502.8 ms |
@@ -128,14 +133,27 @@ julia --startup-file=no --project=Sourcebooks benchmark/startup.jl
 | First completion | 1 | 956.6 ms | 956.6 ms | 956.6 ms |
 | Output page fetch | 1 | 4.2 ms | 4.2 ms | 4.2 ms |
 
-`first open` includes the first worker start and the first server open path.
-A warm open still starts a fresh worker because the current worker owns the
-session. The first edit and first completion include first-use compilation in
-the worker. The output page fetch uses a table built by the fixture copy.
+### After server-owned state and async hydration
 
-The precompile work from PR #122 stays. The runner workload warms project
-opening, snapshot rendering, cell and sheet reorder, and saving to a temporary
-directory. The server model now lives in `Sourcebooks`, and project workers
+Open now returns a server frame before the worker starts. Hydration time is
+measured separately from the open return. First edit and completion now run in
+the server model with typed runner calls.
+
+| Action | Samples | p50 | p95 | First |
+| --- | ---: | ---: | ---: | ---: |
+| First open | 1 | 674.8 ms | 674.8 ms | 674.8 ms |
+| First hydration | 1 | 4619.9 ms | 4619.9 ms | 4619.9 ms |
+| Warm open | 3 | 1.5 ms | 1.5 ms | 1.4 ms |
+| Warm hydration | 3 | 2670.3 ms | 2683.5 ms | 2656.4 ms |
+| Runner startup | 3 | 1933.1 ms | 1957.2 ms | 1921.9 ms |
+| First edit | 1 | 2878.8 ms | 2878.8 ms | 2878.8 ms |
+| First completion | 1 | 130.1 ms | 130.1 ms | 130.1 ms |
+| Output page fetch | 1 | 53.3 ms | 53.3 ms | 53.3 ms |
+
+The runner precompile workload warms workspace evaluation, output formatting,
+queries, cleanup, and protocol handling. The server workload warms project
+reading, topology analysis, session payload creation, MessagePack encoding,
+revision frames, planning, and saving to a temporary directory. Project workers
 load only `SourcebooksRunner`.
 
 ## Reading the numbers

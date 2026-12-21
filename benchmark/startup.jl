@@ -180,27 +180,39 @@ function main()
     try
         root = copy_example()
 
-        # The first open includes the first worker launch and the first server
-        # path through opening a project.
+        # The first open returns a server frame before hydration; the worker
+        # starts in the background and results arrive as batches finish.
         (opened, first_open) = timed(() -> Sourcebooks.open_session!(state, root))
         id, running = opened
+        (_, first_hydration) = timed() do
+            Sourcebooks.wait_for_session_ready(running) === :ready ||
+                error("First hydration did not reach ready.")
+        end
         Sourcebooks.worker_alive(running.worker) || error("First open did not start a worker.")
         first_timings = measure_first_actions(state, id)
         Sourcebooks.close_session!(state, id)
 
         warm_opens = Float64[]
+        warm_hydrations = Float64[]
         for _ in 1:STARTUP_WARM_OPENS
             (opened, elapsed) = timed(() -> Sourcebooks.open_session!(state, root))
-            warm_id, _ = opened
+            warm_id, warm_running = opened
+            (_, hydration_elapsed) = timed() do
+                Sourcebooks.wait_for_session_ready(warm_running) === :ready ||
+                    error("Warm hydration did not reach ready.")
+            end
             quick = Sourcebooks.close_session!(state, warm_id)
             quick || error("Warm open did not register a session.")
             push!(warm_opens, elapsed)
+            push!(warm_hydrations, hydration_elapsed)
         end
 
         runner_samples, first_runner = measure_runner_startup()
 
         print_row("first open", [first_open]; first=first_open)
+        print_row("first hydration", [first_hydration]; first=first_hydration)
         print_row("warm open", warm_opens)
+        print_row("warm hydration", warm_hydrations)
         print_row("runner startup", runner_samples; first=first_runner)
         print_row("first edit", [first_timings["first edit"]])
         print_row("first completion", [first_timings["first completion"]])
