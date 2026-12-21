@@ -549,6 +549,17 @@ end
             @test add_sum["type"] == "ack"
             @test Sourcebooks.read_sheet_file(joinpath(root, "src", "report.jl")).kind === :summary
 
+            added_folder = ws_send_action(ws, "add_folder", Dict("name" => "empty_folder"))
+            @test added_folder["type"] == "ack"
+            @test added_folder["folder"] == "empty_folder"
+            @test isdir(joinpath(root, "src", "empty_folder"))
+            @test "empty_folder" in added_folder["session"]["folders"]
+            @test added_folder["session"]["stats"]["cells_evaluated"] == 0
+            deleted_folder = ws_send_action(ws, "delete_folder", Dict("name" => "empty_folder"))
+            @test deleted_folder["type"] == "ack"
+            @test !ispath(joinpath(root, "src", "empty_folder"))
+            @test !("empty_folder" in deleted_folder["session"]["folders"])
+
             sum_cell = ws_send_action(ws, "add_cell", Dict("sheet" => "report.jl", "code" => "report_total = total"))
             @test sum_cell["type"] == "ack"
             @test sum_cell["session"]["cells"][String(sum_cell["cell_id"])]["layer"] == "summary"

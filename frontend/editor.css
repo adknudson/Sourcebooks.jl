@@ -2326,6 +2326,18 @@ button.sb-explorer-target > .sb-trace-tag {
   color: var(--muted);
 }
 
+.sb-solution-empty-tag {
+  margin-left: auto;
+  padding: 0.05rem 0.3rem;
+  border-radius: 999px;
+  background: var(--code-bg);
+  color: var(--muted);
+  font-size: 0.66rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
 .sb-solution-folder-icon {
   color: var(--muted);
 }

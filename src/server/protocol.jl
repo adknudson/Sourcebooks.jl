@@ -26,6 +26,7 @@ struct PayloadFingerprint
     cells::Dict{String,Any}
     includes::Vector{String}
     imports::Vector{String}
+    folders::Vector{String}
     sheets::Vector{Any}
 end
 
@@ -59,6 +60,7 @@ function payload_fingerprint(payload::AbstractDict)
         cells,
         String[string(name) for name in payload["include_order"]],
         String[string(line) for line in payload["imports"]],
+        String[string(folder) for folder in get(payload, "folders", String[])],
         sheets,
     )
 end
@@ -74,6 +76,7 @@ function is_structural_change(before::PayloadFingerprint, after::PayloadFingerpr
     return keys(before.cells) != keys(after.cells) ||
         before.includes != after.includes ||
         before.imports != after.imports ||
+        before.folders != after.folders ||
         before.sheets != after.sheets
 end
 

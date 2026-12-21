@@ -120,6 +120,7 @@ mutable struct Session
     import_error::Union{Nothing,Exception}
     stats::SessionStats
     saved_sheets::Set{String}
+    saved_folders::Set{String}
     run_counter::Int
     output_runs::Dict{UUID,Int}
     backend::Any
@@ -403,6 +404,7 @@ function evaluate_project(source::ProjectSource, cells::Dict{UUID,Cell},
         nothing,
         stats,
         Set(source.project.includes),
+        Set(source.project.folders),
         0,
         Dict{UUID,Int}(),
         nothing,
@@ -723,9 +725,9 @@ function copy_cell(cell::Cell;
 end
 
 function project_with(project::ProjectFile; imports=project.imports,
-    includes=project.includes)
+    includes=project.includes, folders=project.folders)
     return ProjectFile(project.name; version=project.version, imports=imports,
-        includes=includes)
+        includes=includes, folders=folders)
 end
 
 """
@@ -919,11 +921,22 @@ function save_project(s::Session, root::AbstractString=s.root)
     saving_in_place = target == dirname(joinpath(abspath(s.root), "src"))
     lock(PROJECT_WRITE_LOCK) do
         removed = saving_in_place ? setdiff(s.saved_sheets, ordered.project.includes) : ()
+        removed_folders = saving_in_place ?
+            setdiff(s.saved_folders, ordered.project.folders) : String[]
         write_project_files(ordered; commented=static_comment_ids(s.topology), removed)
-        ensure_project_markdown_dependency(target, ordered.project.name)
-        if saving_in_place
-            s.saved_sheets = Set(ordered.project.includes)
+        for folder in ordered.project.folders
+            mkpath(joinpath(target, "src", folder))
         end
+        if saving_in_place
+            for folder in sort!(collect(removed_folders); by=length, rev=true)
+                directory = joinpath(target, "src", folder)
+                isdir(directory) && !islink(directory) && isempty(readdir(directory)) &&
+                    rm(directory)
+            end
+            s.saved_sheets = Set(ordered.project.includes)
+            s.saved_folders = Set(ordered.project.folders)
+        end
+        ensure_project_markdown_dependency(target, ordered.project.name)
     end
     return s
 end
@@ -1288,6 +1301,48 @@ function delete_sheet!(s::Session, name::AbstractString)
     )
     seeds = Set{UUID}(cell.id for cell in removed.cells)
     return apply_change!(s; project=project, sheets=sheets, seeds=seeds)
+end
+
+"""
+    add_folder!(s, name)
+
+Add an empty solution folder under `src/`. The folder persists in the entry
+file and is created on disk on save. This runs no user code.
+"""
+function add_folder!(s::Session, name::AbstractString)
+    folder = validate_folder_path(String(strip(name)))
+    folder in s.project.folders && throw(ArgumentError(
+        "Folder $(repr(folder)) already exists.",
+    ))
+    project = project_with(s.project; folders=vcat(s.project.folders, String[folder]))
+    validate_project_order(project, "<session>")
+    s.project = project
+    s.stats = SessionStats()
+    return s
+end
+
+"""
+    delete_folder!(s, name)
+
+Delete an empty solution folder and its empty child folders. A folder that
+still contains sheets cannot be deleted. This runs no user code.
+"""
+function delete_folder!(s::Session, name::AbstractString)
+    folder = validate_folder_path(String(strip(name)))
+    folder in s.project.folders || throw(ArgumentError(
+        "Unknown folder $(repr(folder)).",
+    ))
+    any(sheet -> startswith(sheet, folder * "/"), s.project.includes) &&
+        throw(ArgumentError(
+            "Folder $(repr(folder)) is not empty. Move or delete its sheets first.",
+        ))
+    folders = String[candidate for candidate in s.project.folders
+        if candidate != folder && !startswith(candidate, folder * "/")]
+    project = project_with(s.project; folders=folders)
+    validate_project_order(project, "<session>")
+    s.project = project
+    s.stats = SessionStats()
+    return s
 end
 
 set_imports!(s::Session, imports::AbstractString) = set_imports!(s, [imports])

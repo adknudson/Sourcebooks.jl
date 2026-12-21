@@ -1,27 +1,72 @@
 """
+    validate_folder_path(name)
+
+Validate one folder path under `src/`.
+"""
+function validate_folder_path(name::AbstractString)
+    text = String(name)
+    isempty(text) && throw(ArgumentError("Folder path cannot be empty."))
+    components = split(text, '/')
+    if isabspath(text) ||
+       any(part -> isempty(part) || part in (".", "..") || part != strip(part), components) ||
+       any(c -> iscntrl(c) || c in ('\\', '"', '$', ':'), text)
+        throw(ArgumentError("Invalid folder path $(repr(text)). Use a relative folder path under src/."))
+    end
+    return text
+end
+
+function ordered_folder_paths(folders, includes=String[])
+    ordered = String[]
+    seen = Set{String}()
+    add_path = function (path::String)
+        parts = split(path, '/')
+        for index in 1:length(parts)
+            prefix = join(parts[1:index], "/")
+            prefix in seen && continue
+            push!(ordered, prefix)
+            push!(seen, prefix)
+        end
+    end
+    for folder in folders
+        add_path(validate_folder_path(String(folder)))
+    end
+    for sheet in includes
+        parts = split(String(sheet), '/')
+        length(parts) > 1 || continue
+        add_path(join(parts[1:end-1], "/"))
+    end
+    return ordered
+end
+
+"""
     ProjectFile
 
 The `src/<Name>.jl` entry file of a Sourcebooks package. `imports` holds the
 shared `using` and `import` lines in source order. `includes` holds the sheet
-files in dependency order.
+files in dependency order. `folders` holds the solution folders under `src/`,
+including empty folders.
 """
 struct ProjectFile
     name::String
     version::String
     imports::Vector{String}
     includes::Vector{String}
+    folders::Vector{String}
 end
 
 function ProjectFile(name::AbstractString;
     version::AbstractString="0.1.0",
     imports=String[],
     includes=String[],
+    folders=String[],
 )
+    include_list = String[String(file) for file in includes]
     return ProjectFile(
         String(name),
         String(version),
         String[String(line) for line in imports],
-        String[String(file) for file in includes],
+        include_list,
+        ordered_folder_paths(folders, include_list),
     )
 end
 
@@ -92,7 +137,8 @@ function Base.:(==)(a::ProjectFile, b::ProjectFile)
     return a.name == b.name &&
            a.version == b.version &&
            a.imports == b.imports &&
-           a.includes == b.includes
+           a.includes == b.includes &&
+           a.folders == b.folders
 end
 
 Base.hash(project::ProjectFile, h::UInt) = hash(project.name, h)
@@ -117,6 +163,19 @@ function validate_project_order(project::ProjectFile, filename::AbstractString="
     length(unique(project.includes)) == length(project.includes) || throw(ArgumentError(
         "$filename: duplicate sheet include",
     ))
+    length(unique(project.folders)) == length(project.folders) || throw(ArgumentError(
+        "$filename: duplicate solution folder",
+    ))
+    for folder in project.folders
+        validate_folder_path(folder)
+        for included in project.includes
+            if folder == included || startswith(folder, included * "/")
+                throw(ArgumentError(
+                    "$filename: folder $folder conflicts with sheet $included",
+                ))
+            end
+        end
+    end
     return project
 end
 
@@ -125,6 +184,7 @@ const CELL_HEADER_RE = Regex("^#\\s*╔═╡\\s*($UUID_PATTERN)\\s*\$")
 const CELL_ORDER_ENTRY_RE = Regex("^#\\s*(╠═|╟─)\\s*($UUID_PATTERN)\\s*\$")
 const SHEET_HEADER = "### A Sourcebooks.jl sheet ###"
 const CELL_ORDER_HEADER = "# ╔═╡ Cell order:"
+const SOLUTION_FOLDERS_HEADER = "# ╔═╡ Solution folders:"
 const INCLUDED_SHEET_RE = r"^\s*include\(\"([^\"]+)\"\)\s*$"
 const COMMENTED_CELL_HEADER = "#=╠═╡"
 const ESCAPED_CELL_HEADER = "#=╠═╡ escaped"
@@ -208,7 +268,22 @@ function parse_project(text::AbstractString; filename::AbstractString="<project>
 
     version = something(source_version(lines, module_index - 1), "0.1.0")
 
-    project = ProjectFile(name; version=version, imports=imports, includes=includes)
+    folders = String[]
+    folder_index = findfirst(line -> strip(line) == SOLUTION_FOLDERS_HEADER, lines)
+    if folder_index !== nothing
+        for line in lines[(folder_index + 1):end]
+            stripped = strip(line)
+            isempty(stripped) && continue
+            matched = match(r"^#\s*[╠╟][─═]\s*(.+)$", stripped)
+            matched === nothing && throw(ArgumentError(
+                "$filename: invalid solution folder line $(repr(stripped))",
+            ))
+            push!(folders, String(matched.captures[1]))
+        end
+    end
+
+    project = ProjectFile(name; version=version, imports=imports, includes=includes,
+        folders=folders)
     return validate_project_order(project, filename)
 end
 
@@ -240,6 +315,13 @@ function format_project(project::ProjectFile)
     isempty(project.includes) || push!(lines, "")
 
     push!(lines, "end")
+    if !isempty(project.folders)
+        push!(lines, "")
+        push!(lines, SOLUTION_FOLDERS_HEADER)
+        for folder in project.folders
+            push!(lines, "# ╠═$folder")
+        end
+    end
 
     return join(lines, "\n") * "\n"
 end

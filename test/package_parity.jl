@@ -177,6 +177,48 @@ end
     end
 end
 
+@testitem "package_parity: empty solution folders persist on disk" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
+    mktempdir() do root
+        s = new_project(root; name="FolderProject")
+        add_cell!(s, "sheet1.jl", "base_value = 1")
+        add_folder!(s, "empty")
+        add_folder!(s, "reports/2026")
+        @test inspect(s).stats.cells_evaluated == 0
+        @test "empty" in s.project.folders
+        @test "reports" in s.project.folders
+        @test "reports/2026" in s.project.folders
+        @test_throws ArgumentError add_folder!(s, "empty")
+        @test_throws ArgumentError add_folder!(s, "../outside")
+
+        save_project(s)
+        @test isdir(joinpath(root, "src", "empty"))
+        @test isdir(joinpath(root, "src", "reports", "2026"))
+        entry = joinpath(root, "src", "FolderProject.jl")
+        saved = Sourcebooks.read_project_file(entry)
+        @test "empty" in saved.folders
+        @test "reports/2026" in saved.folders
+
+        reopened = open_project(root)
+        @test "empty" in reopened.project.folders
+        @test "reports/2026" in reopened.project.folders
+        add_sheet!(reopened, "reports/2026/new.jl"; kind=:summary)
+        @test_throws ArgumentError delete_folder!(reopened, "reports")
+        @test_throws ArgumentError delete_folder!(reopened, "reports/2026")
+
+        # Moving the last sheet out keeps the folder as an empty folder.
+        rename_sheet!(reopened, "reports/2026/new.jl", "new.jl")
+        save_project(reopened)
+        @test !ispath(joinpath(root, "src", "reports", "2026", "new.jl"))
+        @test isdir(joinpath(root, "src", "reports", "2026"))
+        @test "reports/2026" in Sourcebooks.read_project_file(entry).folders
+
+        delete_folder!(reopened, "empty")
+        save_project(reopened)
+        @test !ispath(joinpath(root, "src", "empty"))
+        @test !("empty" in Sourcebooks.read_project_file(entry).folders)
+    end
+end
+
 @testitem "package_parity: disabled and static-error cells save as comments" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
     root = mktempdir()
     s = new_project(root; name="ParityPartial")

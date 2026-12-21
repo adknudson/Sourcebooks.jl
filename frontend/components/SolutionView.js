@@ -20,29 +20,51 @@ function createFolder(name, path) {
   return { kind: "folder", name, path, folders: [], sheets: [] };
 }
 
+function ensureFolder(root, folderPath) {
+  let node = root;
+  let path = "";
+  for (const part of String(folderPath).split("/").filter(Boolean)) {
+    path = path ? `${path}/${part}` : part;
+    let folder = node.folders.find((candidate) => candidate.name === part);
+    if (!folder) {
+      folder = createFolder(part, path);
+      node.folders.push(folder);
+    }
+    node = folder;
+  }
+  return node;
+}
+
 /**
- * Build a folder tree from actual sheet paths under `src/`. Folder and sheet
- * order follow Sourcebooks include order.
+ * Build a folder tree from actual sheet paths and persisted folders under
+ * `src/`. Folder and sheet order follow Sourcebooks include order.
  */
-function buildTree(sheets) {
+function buildTree(sheets, folders = []) {
   const root = { kind: "root", path: "", folders: [], sheets: [] };
+  for (const folder of folders) {
+    ensureFolder(root, folder);
+  }
   for (const sheet of sheets) {
     const parts = sheet.name.split("/");
     const fileName = parts.pop();
-    let node = root;
-    let path = "";
-    for (const part of parts) {
-      path = path ? `${path}/${part}` : part;
-      let folder = node.folders.find((candidate) => candidate.name === part);
-      if (!folder) {
-        folder = createFolder(part, path);
-        node.folders.push(folder);
-      }
-      node = folder;
-    }
+    const node = ensureFolder(root, parts.join("/"));
     node.sheets.push({ sheet, label: fileName });
   }
   return root;
+}
+
+function filterTree(node, query) {
+  if (!node || !query) return node;
+  if (node.name && node.name.toLowerCase().includes(query)) return node;
+  const folders = node.folders.map((folder) => filterTree(folder, query)).filter(Boolean);
+  const sheets = node.sheets.filter(({ sheet }) =>
+    sheet.name.toLowerCase().includes(query));
+  if (folders.length === 0 && sheets.length === 0) return null;
+  return { ...node, folders, sheets };
+}
+
+function folderHasSheets(folder) {
+  return folder.sheets.length > 0 || folder.folders.some(folderHasSheets);
 }
 
 function SheetRow({
@@ -198,6 +220,7 @@ function SheetRow({
  * @param {{
  *   projectName: string,
  *   sheets: Array<{ name: string, kind: "calculation" | "summary", status: string, display_order: string[] }>,
+ *   folders: string[],
  *   activeSheet: string | null,
  *   marks: Map<string, import("../common/Dependencies.js").DependencyRole>,
  *   onSelectSheet: (name: string) => void,
@@ -205,11 +228,14 @@ function SheetRow({
  *   onAddSheet: (name: string, kind: "calculation" | "summary") => Promise<void>,
  *   onRenameSheet: (name: string, newName: string) => Promise<void>,
  *   onDeleteSheet: (name: string) => Promise<void>,
+ *   onAddFolder: (name: string) => Promise<void>,
+ *   onDeleteFolder: (name: string) => Promise<void>,
  * }} props
  */
 export function SolutionView({
   projectName,
   sheets,
+  folders = [],
   activeSheet,
   marks,
   onSelectSheet,
@@ -217,6 +243,8 @@ export function SolutionView({
   onAddSheet,
   onRenameSheet,
   onDeleteSheet,
+  onAddFolder,
+  onDeleteFolder,
 }) {
   const [filter, setFilter] = useState("");
   const [collapsed, setCollapsed] = useState(() => new Set());
@@ -224,6 +252,7 @@ export function SolutionView({
   const [addingKind, setAddingKind] = useState(/** @type {"calculation" | "summary" | null} */ (null));
   const [newName, setNewName] = useState("");
   const [menuFor, setMenuFor] = useState(/** @type {string | null} */ (null));
+  const [folderMenuFor, setFolderMenuFor] = useState(/** @type {string | null} */ (null));
   const [renamingSheet, setRenamingSheet] = useState(/** @type {string | null} */ (null));
   const [renameName, setRenameName] = useState("");
   const [renamePending, setRenamePending] = useState(false);
@@ -234,6 +263,7 @@ export function SolutionView({
   const inputRef = useRef(/** @type {HTMLInputElement | null} */ (null));
   const renameInputRef = useRef(/** @type {HTMLInputElement | null} */ (null));
   const menuAnchor = usePopoverPosition(menuFor !== null, "end", menuFor);
+  const folderMenuAnchor = usePopoverPosition(folderMenuFor !== null, "end", folderMenuFor);
   const addMenuRef = usePopoverPosition(addMenuOpen, "start");
 
   useEffect(() => {
@@ -248,7 +278,7 @@ export function SolutionView({
   }, [renamingSheet]);
 
   useEffect(() => {
-    if (!addMenuOpen && !menuFor) return;
+    if (!addMenuOpen && !menuFor && !folderMenuFor) return;
     const onOutside = (/** @type {MouseEvent} */ event) => {
       const target = /** @type {Node} */ (event.target);
       if (addMenuOpen && addRef.current && !addRef.current.contains(target)) {
@@ -257,12 +287,17 @@ export function SolutionView({
       if (menuFor && menuAnchor.current && !menuAnchor.current.contains(target)) {
         setMenuFor(null);
       }
+      if (folderMenuFor && folderMenuAnchor.current &&
+          !folderMenuAnchor.current.contains(target)) {
+        setFolderMenuFor(null);
+      }
     };
     const onKey = (/** @type {KeyboardEvent} */ event) => {
       if (event.key === "Escape") {
         setAddMenuOpen(false);
         setAddingKind(null);
         setMenuFor(null);
+        setFolderMenuFor(null);
       }
     };
     document.addEventListener("mousedown", onOutside);
@@ -271,14 +306,15 @@ export function SolutionView({
       document.removeEventListener("mousedown", onOutside);
       document.removeEventListener("keydown", onKey);
     };
-  }, [addMenuOpen, menuFor, menuAnchor]);
+  }, [addMenuOpen, menuFor, folderMenuFor, menuAnchor, folderMenuAnchor]);
 
-  const visibleSheets = useMemo(() => {
-    const query = filter.trim().toLowerCase();
-    if (!query) return sheets;
-    return sheets.filter((sheet) => sheet.name.toLowerCase().includes(query));
-  }, [filter, sheets]);
-  const tree = useMemo(() => buildTree(visibleSheets), [visibleSheets]);
+  const tree = useMemo(() => buildTree(sheets, folders), [sheets, folders]);
+  const query = filter.trim().toLowerCase();
+  const visibleTree = useMemo(
+    () => (query ? filterTree(tree, query) : tree),
+    [tree, query],
+  );
+  const hasVisibleFolders = (visibleTree?.folders?.length || 0) > 0;
 
   function toggleFolder(path) {
     setCollapsed((current) => {
@@ -328,6 +364,26 @@ export function SolutionView({
     if (nextName === name) return;
     try {
       await onRenameSheet(name, nextName);
+    } catch {
+      // The editor banner shows the server error.
+    }
+  }
+
+  async function promptNewFolder() {
+    const answer = window.prompt("New folder path under src/", "");
+    if (answer === null) return;
+    const clean = answer.trim().replace(/^\/+|\/+$/g, "");
+    if (!clean) return;
+    try {
+      await onAddFolder(clean);
+    } catch {
+      // The editor banner shows validation errors.
+    }
+  }
+
+  async function removeFolder(path) {
+    try {
+      await onDeleteFolder(path);
     } catch {
       // The editor banner shows the server error.
     }
@@ -401,6 +457,7 @@ export function SolutionView({
   function renderFolder(folder) {
     const isCollapsed = collapsed.has(folder.path);
     const target = dropFolder === folder.path;
+    const hasSheets = folderHasSheets(folder);
     return html`
       <li key=${folder.path} class="sb-solution-node">
         <div
@@ -422,7 +479,37 @@ export function SolutionView({
             <span class="sb-solution-chevron" aria-hidden="true">${isCollapsed ? "▸" : "▾"}</span>
             <span class="sb-solution-folder-icon" aria-hidden="true">▱</span>
             <span class="sb-solution-folder-name">${folder.name}</span>
+            ${hasSheets ? null : html`<span class="sb-solution-empty-tag">empty</span>`}
           </button>
+          <button
+            type="button"
+            class="sb-solution-menu-trigger"
+            title="Folder actions"
+            aria-label=${`Actions for ${folder.path}`}
+            onClick=${(event) => {
+              event.stopPropagation();
+              setFolderMenuFor((current) => current === folder.path ? null : folder.path);
+            }}
+          >⋯</button>
+          ${folderMenuFor === folder.path
+            ? html`
+                <div class="sb-popover-menu sb-tab-popover" ref=${folderMenuAnchor} role="menu">
+                  <div class="sb-menu-label">Folder</div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled=${hasSheets}
+                    title=${hasSheets ? "Move or delete the sheets first." : undefined}
+                    onClick=${() => {
+                      setFolderMenuFor(null);
+                      removeFolder(folder.path);
+                    }}
+                  >
+                    Delete folder
+                  </button>
+                </div>
+              `
+            : null}
         </div>
         ${isCollapsed
           ? null
@@ -484,6 +571,18 @@ export function SolutionView({
                     <span class="sb-tab-kind-icon">¶</span>
                     Add Summary Sheet
                   </button>
+                  <div class="sb-menu-divider"></div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick=${() => {
+                      setAddMenuOpen(false);
+                      promptNewFolder();
+                    }}
+                  >
+                    <span aria-hidden="true">▱</span>
+                    New folder…
+                  </button>
                 </div>
               `
             : null}
@@ -528,12 +627,12 @@ export function SolutionView({
           <span class="sb-solution-root-icon" aria-hidden="true">◫</span>
           <strong>${projectName}</strong>
         </div>
-        ${tree.folders.length === 0 && tree.sheets.length === 0
-          ? html`<p class="muted sb-solution-empty">${filter.trim() ? "No matching sheets." : "No sheets yet."}</p>`
+        ${!hasVisibleFolders && (visibleTree?.sheets?.length || 0) === 0
+          ? html`<p class="muted sb-solution-empty">${query ? "No matching sheets." : "No sheets yet."}</p>`
           : html`
               <ul class="sb-solution-tree">
-                ${tree.folders.map(renderFolder)}
-                ${tree.sheets.map(renderSheet)}
+                ${(visibleTree?.folders || []).map(renderFolder)}
+                ${(visibleTree?.sheets || []).map(renderSheet)}
               </ul>
             `}
       </div>

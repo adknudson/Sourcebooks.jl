@@ -1069,6 +1069,20 @@ function EditorApp() {
     [sendAction, updateEditors],
   );
 
+  const handleAddFolder = useCallback(
+    async (name) => {
+      await sendAction("add_folder", { name });
+    },
+    [sendAction],
+  );
+
+  const handleDeleteFolder = useCallback(
+    async (name) => {
+      await sendAction("delete_folder", { name });
+    },
+    [sendAction],
+  );
+
   const pinSheet = useCallback((name) => {
     setFocusCell(null);
     setNarrowTool(null);
@@ -1498,6 +1512,7 @@ function EditorApp() {
           <${SolutionView}
             projectName=${session.name}
             sheets=${session.sheets || []}
+            folders=${session.folders || []}
             activeSheet=${activeSheet}
             marks=${marks}
             onSelectSheet=${selectSheet}
@@ -1505,6 +1520,8 @@ function EditorApp() {
             onAddSheet=${handleAddSheet}
             onRenameSheet=${handleRenameSheet}
             onDeleteSheet=${handleDeleteSheet}
+            onAddFolder=${handleAddFolder}
+            onDeleteFolder=${handleDeleteFolder}
           />
         </div>
       `;

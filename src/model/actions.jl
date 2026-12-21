@@ -12,6 +12,8 @@ const SESSION_WRITE_ACTIONS = Set((
     "add_sheet",
     "rename_sheet",
     "delete_sheet",
+    "add_folder",
+    "delete_folder",
     "set_imports",
     "restart_project",
 ))
@@ -139,6 +141,14 @@ function session_action!(session::Session, kind::AbstractString, data::AbstractD
     elseif kind == "delete_sheet"
         name = required_string(data, "name")
         delete_sheet!(session, name)
+        return Dict{String,Any}()
+    elseif kind == "add_folder"
+        name = validate_folder_path(String(strip(required_string(data, "name"))))
+        add_folder!(session, name)
+        return Dict{String,Any}("folder" => name)
+    elseif kind == "delete_folder"
+        name = validate_folder_path(String(strip(required_string(data, "name"))))
+        delete_folder!(session, name)
         return Dict{String,Any}()
     elseif kind == "set_imports"
         lines = import_lines_field(data)

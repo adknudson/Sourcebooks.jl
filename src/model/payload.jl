@@ -366,6 +366,7 @@ function session_state_payload(id::UUID, session::Session;
         "imports" => copy(session.project.imports),
         "import_error" => import_error,
         "include_order" => copy(session.topology.include_order),
+        "folders" => copy(session.project.folders),
         "sheets" => session_sheets_payload(session),
         "cells" => cells,
         "catalog" => catalog_payload,

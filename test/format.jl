@@ -261,6 +261,27 @@ end
     @test Sourcebooks.parse_project(text) == project
 end
 
+@testitem "format: solution folders persist including empty folders" tags=[:format, :fast] setup=[FormatSetup] begin
+    project = Sourcebooks.ProjectFile("FolderProject";
+        includes=["nested/values.jl", "sheet1.jl"],
+        folders=["empty", "reports/2026"],
+    )
+    @test project.folders == ["empty", "reports", "reports/2026", "nested"]
+
+    text = Sourcebooks.format_project(project)
+    @test occursin("# ╔═╡ Solution folders:", text)
+    @test occursin("# ╠═empty", text)
+    @test occursin("# ╠═reports/2026", text)
+    parsed = Sourcebooks.parse_project(text)
+    @test parsed == project
+    @test "empty" in parsed.folders
+    @test "reports/2026" in parsed.folders
+
+    @test_throws ArgumentError Sourcebooks.ProjectFile("Bad"; folders=["../outside"])
+    @test_throws ArgumentError Sourcebooks.format_project(Sourcebooks.ProjectFile(
+        "Bad"; includes=["same.jl"], folders=["same.jl"]))
+end
+
 @testitem "format: order validation rejects duplicate or invalid entries" tags=[:format, :fast] setup=[FormatSetup] begin
     cell = Cell("x = 1"; sheet="t.jl")
     sheet = Sourcebooks.SheetFile("t.jl"; cells=[cell], display_order=UUID[])
