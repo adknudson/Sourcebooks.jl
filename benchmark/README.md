@@ -2,17 +2,22 @@
 
 `reactivity.jl` measures the cost of one project action. `payload.jl` measures
 building and encoding a full session payload for the example project.
+`startup.jl` measures the server and worker path for the first project open,
+warm project opens, worker startup, and the first editor actions.
 
 ## Run them
 
 ```sh
 julia --project=Sourcebooks benchmark/reactivity.jl
 julia --project=Sourcebooks benchmark/payload.jl
+julia --project=Sourcebooks benchmark/startup.jl
 ```
 
 The reactivity script builds a throwaway package in a temporary directory. It
 does not touch the repository or the example project. The payload script opens
-`examples/reactive_project` read-only.
+`examples/reactive_project` read-only. The startup script copies the example
+project, adds one 25-row table cell to the copy, and starts a local server and
+Malt worker.
 
 ## Synthetic project
 
@@ -96,6 +101,42 @@ previews for the unchanged cells. It keeps edge times below 300 us p95, and
 the uncached rows match the baseline. Render cache keys include the renderer
 version, table row limit, output limits, and locale. A cell edit changes the
 run counter, so the edited cell renders again.
+
+## Startup benchmark
+
+`startup.jl` records the browser-facing baseline for issue #123. It opens the
+example copy, measures the first edit, completion, and output page fetch over
+one editor WebSocket, closes the session, then measures warm opens. Runner
+startup measures `start_project_worker` with `stop_project_worker` after each
+sample.
+
+Recorded on 2026-12-20 with Julia 1.13.5 on the same machine as the tables
+above.
+
+Command:
+
+```sh
+julia --startup-file=no --project=Sourcebooks benchmark/startup.jl
+```
+
+| Action | Samples | p50 | p95 | First |
+| --- | ---: | ---: | ---: | ---: |
+| First open | 1 | 4502.8 ms | 4502.8 ms | 4502.8 ms |
+| Warm open | 3 | 3120.9 ms | 3163.8 ms | 2940.7 ms |
+| Runner startup | 3 | 2008.6 ms | 2028.3 ms | 2008.6 ms |
+| First edit | 1 | 3027.6 ms | 3027.6 ms | 3027.6 ms |
+| First completion | 1 | 956.6 ms | 956.6 ms | 956.6 ms |
+| Output page fetch | 1 | 4.2 ms | 4.2 ms | 4.2 ms |
+
+`first open` includes the first worker start and the first server open path.
+A warm open still starts a fresh worker because the current worker owns the
+session. The first edit and first completion include first-use compilation in
+the worker. The output page fetch uses a table built by the fixture copy.
+
+The precompile work from PR #122 stays. The runner workload warms project
+opening, snapshot rendering, cell and sheet reorder, and saving to a temporary
+directory. The split into `SourcebooksEngine` is temporary and the refactor
+replaces it with `SourcebooksRunner`.
 
 ## Reading the numbers
 
