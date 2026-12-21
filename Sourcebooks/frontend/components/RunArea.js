@@ -5,7 +5,7 @@ import { prettytime } from "../common/TimeFormat.js";
 const html = htm.bind(h);
 
 /**
- * Pluto-style cell run/save trigger and runtime display.
+ * Cell run/save trigger and runtime display.
  *
  * @param {{
  *   runtimeNs: number | null | undefined,

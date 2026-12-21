@@ -2,8 +2,7 @@
  * Read the name under a cursor so the Docs pane can look it up.
  *
  * The helper works on plain text, not on the editor, so `node --test` covers
- * the rules. A line that starts with `?` is a docs query, following Pluto's
- * convention for a scratch lookup.
+ * the rules. A line that starts with `?` is a docs query for a scratch lookup.
  */
 
 const NAME_START = /[\p{L}_@$]/u;

@@ -1,4 +1,4 @@
-import { HighlightStyle, tags } from "./imports/CodemirrorPlutoSetup.js";
+import { HighlightStyle, tags } from "./imports/CodemirrorSetup.js";
 import { colorToCss, fontStyleCss, resolveTokenStyle } from "./theme-map.js";
 import { SCOPE_MAPS } from "./theme-scopes.js";
 

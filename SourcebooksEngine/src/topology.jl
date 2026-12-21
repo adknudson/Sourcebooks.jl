@@ -566,7 +566,7 @@ function schedule_cells!(topology, active, layer_errors, statuses, diagnostics)
     order_topology = PlutoDependencyExplorer.exclude_roots(topology, layer_errors)
     order = PlutoDependencyExplorer.topological_order(order_topology)
 
-    # Turn Pluto's per-cell reactivity errors into reported diagnostics. A cell
+    # Turn per-cell reactivity errors into reported diagnostics. A cell
     # with a parse diagnostic keeps that diagnostic.
     for (cell, err) in order.errable
         haskey(diagnostics, cell.id) && continue

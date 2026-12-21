@@ -8,9 +8,9 @@ installed.
 `Sourcebooks.run()` starts a local server and opens a browser editor. When a
 cell changes, the engine reruns that cell and the cells that depend on it.
 
-The design follows Pluto.jl and adds two cell layers. Calculation sheets hold
-inputs, functions, and derived values. Summary sheets hold tables, charts, and
-reports. Summary code never feeds calculation.
+The design has two cell layers. Calculation sheets hold inputs, functions, and
+derived values. Summary sheets hold tables, charts, and reports. Summary code
+never feeds calculation.
 
 ## Status
 
@@ -220,10 +220,10 @@ come from the Julia syntax through `ExpressionExplorer.jl`, not from a manual
 graph. The saved files are the state. There is no kernel dict that can diverge
 from what is on disk, and no results are cached between sessions.
 
-This is the Pluto.jl model, applied to a package instead of a script.
+The notebook is a Julia package, not a script.
 
-A cell holds one top-level expression, as in Pluto. Two statements on separate
-lines report a `MultipleExpressionsError`. Join them with semicolons on one
+A cell holds one top-level expression. Two statements on separate lines
+report a `MultipleExpressionsError`. Join them with semicolons on one
 line, or wrap them in `begin ... end`. A cell is the unit of re-evaluation, so
 one expression per cell keeps a change from rerunning a long block of code.
 
@@ -256,7 +256,6 @@ reviewable.
 
 ### Prior art
 
-- Pluto.jl, for the reactive notebook with no hidden workspace.
 - Functional reactive programming and Salsa, for incremental computation over a
   dependency graph.
 - Workflow tools such as Make, Snakemake, and dbt, for treating a pipeline as

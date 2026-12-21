@@ -12,7 +12,7 @@ function uniqueRequestId() {
 
 /**
  * Create a reconnecting MessagePack WebSocket connection for one editor session.
- * Incoming frames process in arrival order through a promise queue, matching PlutoConnection.
+ * Incoming frames process in arrival order through a promise queue.
  *
  * @param {{
  *   sessionId: string,

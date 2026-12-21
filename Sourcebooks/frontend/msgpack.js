@@ -1,6 +1,6 @@
 import msgpack from "msgpack-lite";
 
-// Match Pluto.jl's MessagePack extension codes for typed arrays and dates.
+// MessagePack extension codes for typed arrays and dates.
 const codec = msgpack.createCodec();
 const packTypedArray = (value) => new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
 

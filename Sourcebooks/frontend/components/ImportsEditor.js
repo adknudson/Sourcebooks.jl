@@ -22,7 +22,7 @@ import {
   keymap,
   lineNumbers,
   placeholder,
-} from "../imports/CodemirrorPlutoSetup.js";
+} from "../imports/CodemirrorSetup.js";
 import { importNameRanges, importStatusMap, markFor } from "../common/Imports.js";
 import { positionPopover } from "../common/Popover.js";
 import { isDarkTheme, subscribeTheme } from "../theme.js";

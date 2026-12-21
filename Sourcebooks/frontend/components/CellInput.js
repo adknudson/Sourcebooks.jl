@@ -37,7 +37,7 @@ import {
   ViewPlugin,
   setDiagnostics,
   syntaxHighlighting,
-} from "../imports/CodemirrorPlutoSetup.js";
+} from "../imports/CodemirrorSetup.js";
 import { createDiagnosticsScheduler, normalizeDiagnostics } from "../common/Diagnostics.js";
 import { juliaCompletionSource } from "../common/JuliaCompletion.js";
 import { nameAtCursor } from "../common/JuliaNames.js";
@@ -142,7 +142,7 @@ class DiagnosticGutterMarkers {
 const diagnosticGutterPlugin = ViewPlugin.fromClass(DiagnosticGutterMarkers);
 
 /**
- * CodeMirror 6 Julia editor for one cell, styled and bound to match Pluto.jl.
+ * CodeMirror 6 Julia editor for one cell.
  *
  * @param {{
  *   cellId: string,
