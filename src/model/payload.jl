@@ -526,7 +526,7 @@ end
 
 const PRINT_TABLE_ROWS = 501 * TABLE_PAGE_ROWS
 
-function print_card_payload(session::Session, id::UUID)
+function print_cell_payload(session::Session, id::UUID)
     cell = get_cell(session, id)
     status = get(session.statuses, id, :error)
     output = if is_remote(session)
@@ -538,8 +538,6 @@ function print_card_payload(session::Session, id::UUID)
     end
     return Dict(
         "id" => string(id),
-        "metadata" => Dict(key => cell.metadata[key] for key in ("title", "width") if haskey(cell.metadata, key)),
-        "definitions" => [string(sym) for sym in inspect(session, id).definitions],
         "output" => output,
         "error" => cell_error_payload(session, cell, status),
     )

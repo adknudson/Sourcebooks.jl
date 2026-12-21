@@ -285,7 +285,7 @@ function session_read(session::Session, kind::AbstractString, data::AbstractDict
                 "name" => session.project.name,
                 "sheets" => [Dict{String,Any}(
                     "name" => sheet.name,
-                    "cards" => [print_card_payload(session, cell_id)
+                    "cells" => [print_cell_payload(session, cell_id)
                         for cell_id in sheet.display_order],
                 ) for sheet in selected],
             ),
