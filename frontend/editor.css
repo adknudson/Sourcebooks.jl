@@ -655,7 +655,7 @@ button.sb-explorer-target > .sb-trace-tag {
   display: grid;
   grid-template-columns: var(--sb-cell-left-column, 24px) 4px minmax(0, 1fr);
   align-items: stretch;
-  margin: 2px 0;
+  margin: 2px 0 28px;
 }
 
 .sb-cell.disabled .sb-cell-body {
@@ -773,6 +773,7 @@ button.sb-explorer-target > .sb-trace-tag {
 }
 
 .sb-cell-body {
+  position: relative;
   grid-column: 3;
   background: var(--sb-cell-bg);
   border: 1px solid var(--line);
@@ -1521,7 +1522,7 @@ button.sb-explorer-target > .sb-trace-tag {
 }
 
 .sb-cm-host .cm-scroller {
-  padding: 0.4rem 0 1.6rem;
+  padding: 0.4rem 0;
 }
 
 .sb-cm-host .cm-gutters {
@@ -1568,8 +1569,8 @@ button.sb-explorer-target > .sb-trace-tag {
 
 .sb-runarea {
   position: absolute;
-  right: 6px;
-  bottom: 4px;
+  top: calc(100% + 2px);
+  right: 0;
   z-index: 5;
   display: inline-flex;
   align-items: center;
@@ -1665,7 +1666,8 @@ button.sb-explorer-target > .sb-trace-tag {
 }
 
 .sb-add-cell.after {
-  bottom: -18px;
+  top: calc(100% + 4px);
+  bottom: auto;
 }
 
 .sb-add-cell.inline {
