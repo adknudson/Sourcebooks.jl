@@ -1,11 +1,11 @@
 # Test items for the planning area. Run only this area with
-#   SOURCEBOOKS_TEST_TAGS=planning julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
+#   SOURCEBOOKS_TEST_TAGS=planning julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 
 @testsnippet PlanningSetup begin
     using UUIDs
     using Sourcebooks
 
-    const PLANNING_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "..", "examples", "reactive_project")
+    const PLANNING_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
     const PLANNING_WEIGHT_ID = UUID("10000000-0000-4000-8000-000000000003")
     const PLANNING_LEFT_SUM_ID = UUID("20000000-0000-4000-8000-000000000002")
     const PLANNING_RIGHT_SUM_ID = UUID("20000000-0000-4000-8000-000000000003")

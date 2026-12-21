@@ -1,5 +1,5 @@
 # Test items for the diagnostics area. Run only this area with
-#   SOURCEBOOKS_TEST_TAGS=diagnostics julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
+#   SOURCEBOOKS_TEST_TAGS=diagnostics julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 
 @testsnippet DiagnosticsSetup begin
     using Sourcebooks

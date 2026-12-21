@@ -44,7 +44,7 @@ The runner owns only runtime state:
 ## Worker protocol
 
 All requests and responses are concrete types in
-`SourcebooksRunner/src/protocol.jl`. Malt sends one request at a time and gets
+`lib/SourcebooksRunner/src/protocol.jl`. Malt sends one request at a time and gets
 one typed response. Expected failures return `ErrorResponse` with a
 `RunnerError` code and message. Unexpected failures throw so the server can
 treat the worker as lost.
@@ -112,7 +112,7 @@ them into WebSocket error responses. Transport failures map to
 - Put workspace evaluation, formatting, and runtime-only queries in
   `SourcebooksRunner`.
 - Add a new worker operation as a request and response pair in
-  `SourcebooksRunner/src/protocol.jl`, a handler in `host.jl`, and a server
+  `lib/SourcebooksRunner/src/protocol.jl`, a handler in `host.jl`, and a server
   adapter call. Do not add dictionary envelopes or full snapshots.
 - Keep saved package files independent of Sourcebooks. Loading a saved project
   in plain Julia must agree with Sourcebooks values and errors.

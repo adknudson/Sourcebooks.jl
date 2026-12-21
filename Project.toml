@@ -48,10 +48,10 @@ TestItems = "1.1"
 julia = "1.13"
 
 [sources.SourcebooksRunner]
-path = "../SourcebooksRunner"
+path = "lib/SourcebooksRunner"
 
 [sources.SourcebooksVisualEditorInterface]
-path = "../SourcebooksVisualEditorInterface"
+path = "lib/SourcebooksVisualEditorInterface"
 
 [extras]
 Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"

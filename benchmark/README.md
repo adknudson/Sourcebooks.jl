@@ -10,10 +10,10 @@ full session snapshot.
 ## Run them
 
 ```sh
-julia --project=Sourcebooks benchmark/reactivity.jl
-julia --project=Sourcebooks benchmark/payload.jl
-julia --project=Sourcebooks benchmark/startup.jl
-julia --project=Sourcebooks benchmark/protocol.jl
+julia --project=. benchmark/reactivity.jl
+julia --project=. benchmark/payload.jl
+julia --project=. benchmark/startup.jl
+julia --project=. benchmark/protocol.jl
 ```
 
 The reactivity script builds a throwaway package in a temporary directory. It
@@ -50,7 +50,7 @@ Recorded on 2026-12-06 with Julia 1.13.4.
 Command:
 
 ```sh
-julia --startup-file=no --project=Sourcebooks benchmark/reactivity.jl
+julia --startup-file=no --project=. benchmark/reactivity.jl
 ```
 
 | Action | Samples | p50 | p95 | Allocations | Topology | Evaluate | Analyzed | Evaluated |
@@ -119,7 +119,7 @@ above.
 Command:
 
 ```sh
-julia --startup-file=no --project=Sourcebooks benchmark/startup.jl
+julia --startup-file=no --project=. benchmark/startup.jl
 ```
 
 ### Before server-owned state

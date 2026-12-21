@@ -1,11 +1,11 @@
 # Test items for the catalog area. Run only this area with
-#   SOURCEBOOKS_TEST_TAGS=catalog julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
+#   SOURCEBOOKS_TEST_TAGS=catalog julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 
 @testsnippet CatalogSetup begin
     using UUIDs
     using Sourcebooks
 
-    const CATALOG_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "..", "examples", "reactive_project")
+    const CATALOG_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
     const CATALOG_INPUT_WEIGHT_ID = UUID("10000000-0000-4000-8000-000000000003")
 
     function catalog_by_name(s::Session)
