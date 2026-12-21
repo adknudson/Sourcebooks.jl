@@ -245,9 +245,16 @@ test("closeGroup collapses the parent split", () => {
   assert.deepEqual(findGroup(closed.root, "g2").tabs.map(tabKey), ["sheet:sheet1.jl"]);
 });
 
-test("closeGroup keeps the sole group", () => {
-  const editors = defaultEditors();
-  assert.equal(closeGroup(editors, "g1"), editors);
+test("closeGroup clears the tabs of the sole group", () => {
+  const editors = withSheets(["sheet1.jl", "sheet2.jl"]);
+  const closed = closeGroup(editors, "g1");
+  assert.equal(groupCount(closed), 1);
+  const group = findGroup(closed.root, "g1");
+  assert.deepEqual(group.tabs, []);
+  assert.equal(group.active, null);
+
+  const empty = defaultEditors();
+  assert.equal(closeGroup(empty, "g1"), empty);
 });
 
 test("closeSheetTabs closes every tab for one sheet", () => {
