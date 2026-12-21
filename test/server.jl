@@ -452,6 +452,15 @@ end
             @test response.status == 400
             @test isempty(readdir(parent))
 
+            response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
+                "folder" => "PausedField",
+                "root" => parent,
+                "paused" => false,
+            ))
+            @test response.status == 400
+            @test occursin("paused", response_msgpack(response)["error"])
+            @test isempty(readdir(parent))
+
             response = HTTP.request("DELETE", base * "/api/home";
                 headers=auth_headers(),
                 status_exception=false,
@@ -1369,15 +1378,20 @@ end
         @test paused.payload["cells"][total_id]["output"]["body"] == "17"
         @test Sourcebooks.close_session!(state, paused_id)
 
-        # The HTTP open route always opens paused, even if a client sends paused=false.
+        # The HTTP open route always opens paused and rejects a paused field.
         response = server_post(base * "/api/open", SERVER_TOKEN,
-            Dict{String,Any}("path" => root, "paused" => false))
+            Dict{String,Any}("path" => root))
         @test response.status == 200
         session_summary = response_msgpack(response)["session"]
         @test session_summary["runner_status"] == "paused"
         paused_running = state.sessions[UUID(String(session_summary["id"]))]
         @test paused_running.worker === nothing
         @test Sourcebooks.close_session!(state, UUID(String(session_summary["id"])))
+
+        response = server_post(base * "/api/open", SERVER_TOKEN,
+            Dict{String,Any}("path" => root, "paused" => false))
+        @test response.status == 400
+        @test occursin("paused", response_msgpack(response)["error"])
 
         # A corrupt snapshot file does not block open.
         broken_root = copy_server_example()

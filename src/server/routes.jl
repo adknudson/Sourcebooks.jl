@@ -320,6 +320,9 @@ end
 
 function api_open(state::ServerState, req::HTTP.Request)
     payload = read_msgpack_body(req)
+    haskey(payload, "paused") && throw(ArgumentError(
+        "Projects always open paused. The \"paused\" field is not supported.",
+    ))
     path = required_string(payload, "path")
     id, running = open_session!(state, path)
     return msgpack_response(200, Dict(
@@ -330,6 +333,9 @@ end
 
 function api_new(state::ServerState, req::HTTP.Request)
     payload = read_msgpack_body(req)
+    haskey(payload, "paused") && throw(ArgumentError(
+        "Projects always open paused. The \"paused\" field is not supported.",
+    ))
     haskey(payload, "sheets") && throw(ArgumentError(
         "A new project starts with one sheet. The \"sheets\" field is not supported.",
     ))
