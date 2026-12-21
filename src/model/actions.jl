@@ -13,6 +13,9 @@ const SESSION_WRITE_ACTIONS = Set((
     "add_sheet",
     "rename_sheet",
     "delete_sheet",
+    "duplicate_sheet",
+    "duplicate_folder",
+    "duplicate_solution_items",
     "add_folder",
     "delete_folder",
     "delete_solution_items",
@@ -150,6 +153,21 @@ function session_action!(session::Session, kind::AbstractString, data::AbstractD
         name = required_string(data, "name")
         delete_sheet!(session, name)
         return Dict{String,Any}()
+    elseif kind == "duplicate_sheet"
+        name = required_string(data, "name")
+        new_name = normalize_sheet_name(strip(required_string(data, "new_name")))
+        duplicate_sheet!(session, name, new_name)
+        return Dict{String,Any}("sheet" => new_name)
+    elseif kind == "duplicate_folder"
+        name = validate_folder_path(String(strip(required_string(data, "name"))))
+        new_name = validate_folder_path(String(strip(required_string(data, "new_name"))))
+        duplicate_folder!(session, name, new_name)
+        return Dict{String,Any}("folder" => new_name)
+    elseif kind == "duplicate_solution_items"
+        sheets = string_list_field(data, "sheets")
+        folders = string_list_field(data, "folders")
+        duplicated = duplicate_solution_items!(session; sheets, folders)
+        return Dict{String,Any}("duplicated" => duplicated)
     elseif kind == "add_folder"
         name = validate_folder_path(String(strip(required_string(data, "name"))))
         add_folder!(session, name)

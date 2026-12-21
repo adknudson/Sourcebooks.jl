@@ -38,7 +38,7 @@ export Session, SessionStats, open_project, new_project, normalize_module_name, 
 export restart!
 export add_cell!, update_cell!, format_cell!, delete_cell!, move_cell!, set_disabled!, set_folded!
 export CellFormatError
-export add_sheet!, rename_sheet!, delete_sheet!, set_sheet_disabled!, add_folder!, delete_folder!, set_imports!
+export add_sheet!, rename_sheet!, delete_sheet!, duplicate_sheet!, duplicate_folder!, set_sheet_disabled!, add_folder!, delete_folder!, set_imports!
 export ProjectInspection, CellInspection, SymbolInspection, ValueUnavailableError
 export CatalogEntry, catalog, has_visual_editor
 

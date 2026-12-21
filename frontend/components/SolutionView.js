@@ -31,6 +31,33 @@ function currentFolder(name) {
   return parts.join("/");
 }
 
+function suggestedDuplicatePath(name, sheets, folders, projectName, isSheet) {
+  const directory = currentFolder(name);
+  const leaf = name.split("/").pop() || name;
+  const stem = isSheet ? leaf.replace(/\.jl$/, "") : leaf;
+  const extension = isSheet ? ".jl" : "";
+  const entry = `${projectName}.jl`;
+  const existingSheets = sheets.map((sheet) => sheet.name);
+  for (let count = 1; ; count += 1) {
+    const suffix = count === 1 ? "_copy" : `_copy${count}`;
+    const candidate = directory
+      ? `${directory}/${stem}${suffix}${extension}`
+      : `${stem}${suffix}${extension}`;
+    if (candidate === entry || candidate.startsWith(`${entry}/`) || entry.startsWith(`${candidate}/`)) {
+      continue;
+    }
+    if (folders.some((path) =>
+      path === candidate || path.startsWith(`${candidate}/`))) {
+      continue;
+    }
+    if (existingSheets.some((path) =>
+      path === candidate || path.startsWith(`${candidate}/`) || candidate.startsWith(`${path}/`))) {
+      continue;
+    }
+    return candidate;
+  }
+}
+
 function createFolder(name, path) {
   return { kind: "folder", name, path, folders: [], sheets: [] };
 }
@@ -106,6 +133,7 @@ function SheetRow({
   onMoveToFolder,
   onDeleteSheet,
   onToggleDisabled,
+  onDuplicateSheet,
   onDragStart,
   onDragEnd,
 }) {
@@ -169,6 +197,16 @@ function SheetRow({
                   }}
                 >
                   Rename sheet
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick=${() => {
+                    onToggleMenu(null);
+                    Promise.resolve(onDuplicateSheet(sheet.name)).catch(() => {});
+                  }}
+                >
+                  ${multiSelected ? "Duplicate selected items…" : "Duplicate sheet…"}
                 </button>
                 <button
                   type="button"
@@ -254,6 +292,9 @@ function SheetRow({
  *   onPinSheet: (name: string) => void,
  *   onAddSheet: (name: string, kind: "calculation" | "summary") => Promise<void>,
  *   onRenameSheet: (name: string, newName: string) => Promise<void>,
+ *   onDuplicateSheet: (name: string, newName: string) => Promise<void>,
+ *   onDuplicateFolder: (name: string, newName: string) => Promise<void>,
+ *   onDuplicateItems: (items: { sheets: string[], folders: string[] }) => Promise<void>,
  *   onToggleSheetDisabled: (name: string, disabled: boolean) => Promise<void>,
  *   onDeleteItems: (items: { sheets: string[], folders: string[] }) => Promise<void>,
  *   onMoveItems: (items: { sheets: string[], folders: string[], folder: string }) => Promise<void>,
@@ -270,6 +311,9 @@ export function SolutionView({
   onPinSheet,
   onAddSheet,
   onRenameSheet,
+  onDuplicateSheet,
+  onDuplicateFolder,
+  onDuplicateItems,
   onToggleSheetDisabled,
   onDeleteItems,
   onMoveItems,
@@ -449,6 +493,67 @@ export function SolutionView({
     } catch {
       // The editor banner shows validation errors.
     }
+  }
+
+  async function duplicateSingleSheet(name) {
+    const answer = window.prompt(
+      `Duplicate ${name} to which sheet path under src/?`,
+      suggestedDuplicatePath(name, sheets, folders, projectName, true),
+    );
+    if (answer === null) return;
+    const target = answer.trim();
+    if (!target) return;
+    try {
+      await onDuplicateSheet(name, target);
+      clearSelection();
+    } catch {
+      // The editor banner shows validation errors.
+    }
+  }
+
+  async function duplicateSingleFolder(path) {
+    const answer = window.prompt(
+      `Duplicate folder ${path}/ to which folder path under src/?`,
+      suggestedDuplicatePath(path, sheets, folders, projectName, false),
+    );
+    if (answer === null) return;
+    const target = answer.trim().replace(/^\/+|\/+$/g, "");
+    if (!target) return;
+    try {
+      await onDuplicateFolder(path, target);
+      clearSelection();
+    } catch {
+      // The editor banner shows validation errors.
+    }
+  }
+
+  async function promptDuplicateItems(items) {
+    const sheetNames = items.sheets || [];
+    const folderPaths = items.folders || [];
+    const count = sheetNames.length + folderPaths.length;
+    if (count === 0) return;
+    if (count === 1 && sheetNames.length === 1) {
+      await duplicateSingleSheet(sheetNames[0]);
+      return;
+    }
+    if (count === 1 && folderPaths.length === 1) {
+      await duplicateSingleFolder(folderPaths[0]);
+      return;
+    }
+    try {
+      await onDuplicateItems({ sheets: sheetNames, folders: folderPaths });
+      clearSelection();
+    } catch {
+      // The editor banner shows validation errors.
+    }
+  }
+
+  async function duplicateSheetRow(name) {
+    await promptDuplicateItems(itemsForRow("sheet", name));
+  }
+
+  async function duplicateFolderRow(path) {
+    await promptDuplicateItems(itemsForRow("folder", path));
   }
 
   function selectedRemoval(items) {
@@ -644,6 +749,7 @@ export function SolutionView({
         onMoveToFolder=${promptMoveToFolder}
         onDeleteSheet=${removeSheet}
         onToggleDisabled=${onToggleSheetDisabled}
+        onDuplicateSheet=${duplicateSheetRow}
         onDragStart=${handleDragStart}
         onDragEnd=${handleDragEnd}
       />
@@ -700,6 +806,17 @@ export function SolutionView({
             ? html`
                 <div class="sb-popover-menu sb-tab-popover" ref=${folderMenuAnchor} role="menu">
                   <div class="sb-menu-label">Folder</div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick=${() => {
+                      setFolderMenuFor(null);
+                      Promise.resolve(duplicateFolderRow(folder.path)).catch(() => {});
+                    }}
+                  >
+                    ${multiSelected ? "Duplicate selected items…" : "Duplicate folder…"}
+                  </button>
+                  <div class="sb-menu-divider"></div>
                   <button
                     type="button"
                     role="menuitem"
@@ -800,6 +917,8 @@ export function SolutionView({
         ? html`
             <div class="sb-solution-selection" role="status">
               <span class="sb-solution-selection-count">${selectedCount} selected</span>
+              <button type="button" class="secondary" title="Duplicate selected items as disabled copies"
+                onClick=${() => promptDuplicateItems(selectedItems)}>Duplicate…</button>
               <button type="button" class="secondary" title="Move selected items to folder"
                 onClick=${() => promptMoveItems(selectedItems)}>Move…</button>
               <button type="button" class="secondary sb-solution-delete-btn"

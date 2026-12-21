@@ -1365,6 +1365,370 @@ function delete_sheet!(s::Session, name::AbstractString)
     return apply_change!(s; project=project, sheets=sheets, seeds=seeds)
 end
 
+function duplicate_cell_analysis(cell::Cell)
+    expr = Meta.parseall(cell.code; filename=cell_filename(cell))
+    find_parse_error(expr) === nothing || return nothing
+    top_level_expression_count(expr) > 1 && return nothing
+    analysis_expr = doc_macro_definition(expr)
+    analysis_expr = analysis_expr === nothing ? expr : analysis_expr
+    symstate = ExpressionExplorer.compute_symbols_state(
+        expand_markdown_macros(analysis_expr),
+    )
+    return ExpressionExplorer.ReactiveNode(symstate), top_level_definitions(symstate)
+end
+
+"""
+    duplicate_kept_enabled_cells(s, sheet_names)
+
+Return the source cell ids whose copies can stay enabled. A cell qualifies when
+it defines no globals and either has no dependency edges to any project cell or
+is strictly downstream of every other cell in its sheet.
+"""
+function duplicate_kept_enabled_cells(s::Session, sheet_names::Set{String})
+    nodes = Dict{UUID,ExpressionExplorer.ReactiveNode}()
+    definitions = Dict{UUID,Set{Symbol}}()
+    for sheet in s.sheets, cell in sheet.cells
+        analysis = duplicate_cell_analysis(cell)
+        analysis === nothing && continue
+        nodes[cell.id], definitions[cell.id] = analysis
+    end
+
+    definers = Dict{Symbol,Vector{UUID}}()
+    for (id, names) in definitions, name in names
+        push!(get!(definers, name, UUID[]), id)
+    end
+    upstream = Dict{UUID,Set{UUID}}(id => Set{UUID}() for id in keys(nodes))
+    downstream = Dict{UUID,Set{UUID}}(id => Set{UUID}() for id in keys(nodes))
+    for (id, node) in nodes
+        for reference in node.references
+            for source in get(definers, reference, UUID[])
+                source == id && continue
+                push!(upstream[id], source)
+                push!(downstream[source], id)
+            end
+        end
+    end
+
+    function upstream_closure(id::UUID)
+        seen = Set{UUID}()
+        pending = collect(upstream[id])
+        while !isempty(pending)
+            current = pop!(pending)
+            current in seen && continue
+            push!(seen, current)
+            append!(pending, upstream[current])
+        end
+        return seen
+    end
+
+    kept = Set{UUID}()
+    for sheet in s.sheets
+        sheet.name in sheet_names || continue
+        sheet_disabled(s, sheet) && continue
+        for cell in sheet.cells
+            cell.disabled && continue
+            haskey(nodes, cell.id) || continue
+            isempty(definitions[cell.id]) || continue
+            isolated = isempty(upstream[cell.id]) && isempty(downstream[cell.id])
+            other_cells = Cell[other for other in sheet.cells if other.id != cell.id]
+            ancestors = isempty(other_cells) ? Set{UUID}() : upstream_closure(cell.id)
+            strictly_downstream = !isempty(other_cells) &&
+                all(other -> !other.disabled && haskey(nodes, other.id) &&
+                    other.id in ancestors, other_cells)
+            (isolated || strictly_downstream) && push!(kept, cell.id)
+        end
+    end
+    return kept
+end
+
+function duplicated_sheet_file(sheet::SheetFile, new_name::String,
+    used_ids::Set{UUID}, kept_enabled::Set{UUID},
+)
+    new_cells = Cell[]
+    id_map = Dict{UUID,UUID}()
+    for cell in sheet.cells
+        new_id = uuid4()
+        while new_id in used_ids
+            new_id = uuid4()
+        end
+        push!(used_ids, new_id)
+        id_map[cell.id] = new_id
+        push!(new_cells, Cell(cell.code; id=new_id, sheet=new_name, layer=cell.layer,
+            folded=cell.folded, disabled=!(cell.id in kept_enabled),
+            metadata=cell.metadata))
+    end
+    display_order = UUID[id_map[id] for id in sheet.display_order if haskey(id_map, id)]
+    for cell in new_cells
+        cell.id in display_order || push!(display_order, cell.id)
+    end
+    new_sheet = SheetFile(new_name; version=sheet.version, kind=sheet.kind,
+        cells=new_cells, display_order=display_order)
+    for cell in new_cells
+        validate_cell_layer_for_sheet(cell, new_sheet)
+    end
+    return new_sheet
+end
+
+function duplicate_sheets_and_folders!(s::Session;
+    sheet_map::AbstractDict{String,String},
+    folder_map::AbstractDict{String,String},
+)
+    isempty(sheet_map) && isempty(folder_map) && return Dict{String,String}()
+    existing_sheets = sheet_by_name(s)
+    for (old_name, new_name) in sheet_map
+        haskey(existing_sheets, String(old_name)) || throw(ArgumentError(
+            "Unknown sheet $(repr(String(old_name))).",
+        ))
+        validate_sheet_path(String(new_name))
+    end
+
+    entry = s.project.name * ".jl"
+    target_sheets = Set{String}()
+    for (_, raw_target) in sheet_map
+        target = String(raw_target)
+        target in target_sheets && throw(ArgumentError(
+            "Duplicate destination sheet $(repr(target)).",
+        ))
+        push!(target_sheets, target)
+        validate_new_sheet_name(s, target)
+    end
+
+    root = dirname(joinpath(abspath(s.root), "src"))
+    destination_paths = String[]
+    for target in target_sheets
+        path = joinpath(root, "src", target)
+        if (ispath(path) || islink(path)) && !(target in s.saved_sheets)
+            throw(ArgumentError(
+                "Cannot create sheet $(repr(target)). The destination file already exists.",
+            ))
+        end
+        push!(destination_paths, path)
+    end
+    isempty(destination_paths) || validate_write_paths(destination_paths, root)
+
+    target_folders = Set{String}()
+    for (old_folder, raw_target) in folder_map
+        old_name = String(old_folder)
+        old_name in s.project.folders || throw(ArgumentError(
+            "Unknown folder $(repr(old_name)).",
+        ))
+        target = String(raw_target)
+        validate_folder_path(target)
+        target in s.project.folders && throw(ArgumentError(
+            "Folder $(repr(target)) already exists.",
+        ))
+        target in target_folders && throw(ArgumentError(
+            "Duplicate destination folder $(repr(target)).",
+        ))
+        push!(target_folders, target)
+        if target == entry || startswith(target, entry * "/") ||
+           startswith(entry, target * "/")
+            throw(ArgumentError(
+                "Folder $(repr(target)) conflicts with source file $(repr(entry)).",
+            ))
+        end
+    end
+
+    new_folders = copy(s.project.folders)
+    seen_folders = Set{String}(new_folders)
+    for folder in s.project.folders
+        haskey(folder_map, folder) || continue
+        mapped = String(folder_map[folder])
+        mapped in seen_folders && continue
+        push!(seen_folders, mapped)
+        push!(new_folders, mapped)
+    end
+    for target in target_folders
+        target in seen_folders && continue
+        push!(seen_folders, target)
+        push!(new_folders, target)
+    end
+
+    kept_enabled = duplicate_kept_enabled_cells(s, Set{String}(keys(sheet_map)))
+    used_ids = Set{UUID}(keys(s.cells))
+    new_sheets = SheetFile[]
+    new_includes = String[]
+    duplicated = Dict{String,String}()
+    for sheet in s.sheets
+        haskey(sheet_map, sheet.name) || continue
+        target = String(sheet_map[sheet.name])
+        push!(new_sheets, duplicated_sheet_file(sheet, target, used_ids, kept_enabled))
+        push!(new_includes, target)
+        duplicated[sheet.name] = target
+    end
+
+    project = project_with(s.project;
+        includes=vcat(s.project.includes, new_includes),
+        folders=new_folders,
+    )
+    validate_project_order(project, "<session>")
+    apply_change!(s; project=project, sheets=vcat(s.sheets, new_sheets))
+    return duplicated
+end
+
+"""
+    duplicate_sheet!(s, name, new_name)
+
+Copy one sheet to a new path under `src/`. Every copied cell gets a new UUID.
+Cells that define no globals stay enabled when they are isolated in the project
+dependency graph or strictly downstream of every other cell in their sheet.
+Other copied cells start disabled, so they stay commented on save and do not
+run. Cell code, layer, metadata, folded state, and display order are copied.
+The original sheet stays unchanged.
+"""
+function duplicate_sheet!(s::Session, name::AbstractString, new_name::AbstractString)
+    source = String(name)
+    sheet_index(s, source)
+    target = normalize_sheet_name(strip(new_name))
+    duplicate_sheets_and_folders!(s;
+        sheet_map=Dict{String,String}(source => target),
+        folder_map=Dict{String,String}(),
+    )
+    return s
+end
+
+"""
+    duplicate_folder!(s, folder, new_folder)
+
+Copy a solution folder tree to a new path under `src/`. Every sheet in the tree
+gets new cell UUIDs and follows the same enabled-cell rule as
+`duplicate_sheet!`, and child folders are copied with their relative paths. The
+original folder stays unchanged.
+"""
+function duplicate_folder!(s::Session, folder::AbstractString, new_folder::AbstractString)
+    source = validate_folder_path(String(strip(folder)))
+    source in s.project.folders || throw(ArgumentError(
+        "Unknown folder $(repr(source)).",
+    ))
+    target = validate_folder_path(String(strip(new_folder)))
+    if target == source || startswith(target, source * "/")
+        throw(ArgumentError(
+            "Cannot duplicate folder $(repr(source)) into itself or one of its subfolders.",
+        ))
+    end
+    target in s.project.folders && throw(ArgumentError(
+        "Folder $(repr(target)) already exists.",
+    ))
+
+    folder_map = Dict{String,String}(source => target)
+    prefix = source * "/"
+    for existing in s.project.folders
+        startswith(existing, prefix) || continue
+        folder_map[existing] = target * existing[ncodeunits(source)+1:end]
+    end
+    sheet_map = Dict{String,String}()
+    for sheet in s.sheets
+        startswith(sheet.name, prefix) || continue
+        sheet_map[sheet.name] = target * sheet.name[ncodeunits(source)+1:end]
+    end
+    duplicate_sheets_and_folders!(s; sheet_map, folder_map)
+    return s
+end
+
+function duplicate_path_blocked(candidate::String, sheet_names::Set{String},
+    folder_names::Set{String}, entry::String,
+)
+    candidate == entry && return true
+    candidate in sheet_names && return true
+    candidate in folder_names && return true
+    startswith(candidate, entry * "/") && return true
+    startswith(entry, candidate * "/") && return true
+    for sheet in sheet_names
+        startswith(candidate, sheet * "/") && return true
+        startswith(sheet, candidate * "/") && return true
+    end
+    for folder in folder_names
+        startswith(folder, candidate * "/") && return true
+    end
+    return false
+end
+
+function sibling_duplicate_path(source::String, is_sheet::Bool,
+    sheet_names::Set{String}, folder_names::Set{String}, entry::String,
+)
+    parts = split(source, '/')
+    parent = length(parts) > 1 ? join(parts[1:end-1], "/") : ""
+    leaf = parts[end]
+    stem = is_sheet ? replace(leaf, r"\.jl$" => "") : leaf
+    extension = is_sheet ? ".jl" : ""
+    count = 1
+    while true
+        suffix = count == 1 ? "_copy" : "_copy$(count)"
+        file_name = stem * suffix * extension
+        candidate = isempty(parent) ? file_name : parent * "/" * file_name
+        duplicate_path_blocked(candidate, sheet_names, folder_names, entry) || return candidate
+        count += 1
+    end
+end
+
+"""
+    duplicate_solution_items!(s; sheets=String[], folders=String[])
+
+Copy selected sheets and folders next to their originals, using `_copy`,
+`_copy2`, and so on to avoid collisions. Selected sheets keep their own
+directory. Selected folders keep their parent directory and copy their complete
+tree. Copied cells follow the same enabled-cell rule as `duplicate_sheet!`.
+Return the map of old sheet path to new sheet path.
+"""
+function duplicate_solution_items!(s::Session; sheets=String[], folders=String[])
+    selected_sheets = String[]
+    for raw in sheets
+        name = String(raw)
+        sheet_index(s, name)
+        name in selected_sheets || push!(selected_sheets, name)
+    end
+    selected_folders = String[]
+    for raw in folders
+        folder_path = validate_folder_path(String(strip(raw)))
+        folder_path in s.project.folders || throw(ArgumentError(
+            "Unknown folder $(repr(folder_path)).",
+        ))
+        folder_path in selected_folders || push!(selected_folders, folder_path)
+    end
+    isempty(selected_sheets) && isempty(selected_folders) &&
+        return Dict{String,String}()
+
+    entry = s.project.name * ".jl"
+    sheet_names = Set{String}(sheet.name for sheet in s.sheets)
+    folder_names = Set{String}(s.project.folders)
+    active_folders = outermost_solution_folders(selected_folders)
+    folder_map = Dict{String,String}()
+    for selected in active_folders
+        destination = sibling_duplicate_path(selected, false, sheet_names, folder_names, entry)
+        push!(folder_names, destination)
+        folder_map[selected] = destination
+        prefix = selected * "/"
+        for existing in s.project.folders
+            startswith(existing, prefix) || continue
+            mapped = destination * existing[ncodeunits(selected)+1:end]
+            push!(folder_names, mapped)
+            folder_map[existing] = mapped
+        end
+        for sheet in s.sheets
+            startswith(sheet.name, prefix) || continue
+            mapped = destination * sheet.name[ncodeunits(selected)+1:end]
+            push!(sheet_names, mapped)
+        end
+    end
+
+    sheet_map = Dict{String,String}()
+    for name in selected_sheets
+        any(selected -> startswith(name, selected * "/"), active_folders) && continue
+        destination = sibling_duplicate_path(name, true, sheet_names, folder_names, entry)
+        push!(sheet_names, destination)
+        sheet_map[name] = destination
+    end
+    for sheet in s.sheets
+        for selected in active_folders
+            startswith(sheet.name, selected * "/") || continue
+            destination = folder_map[selected]
+            sheet_map[sheet.name] = destination * sheet.name[ncodeunits(selected)+1:end]
+            break
+        end
+    end
+    return duplicate_sheets_and_folders!(s; sheet_map, folder_map)
+end
+
 """
     add_folder!(s, name)
 
