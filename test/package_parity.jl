@@ -219,6 +219,40 @@ end
     end
 end
 
+@testitem "package_parity: deleting a non-empty folder deletes its sheets" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
+    mktempdir() do root
+        s = new_project(root; name="DeleteFolderProject")
+        add_cell!(s, "sheet1.jl", "base_value = 9")
+        add_folder!(s, "reports")
+        add_sheet!(s, "reports/leaf.jl")
+        leaf_id = UUID("84000000-0000-4000-8000-000000000001")
+        add_cell!(s, "reports/leaf.jl", "leaf_value = base_value + 1"; id=leaf_id)
+        add_sheet!(s, "after.jl")
+        after_id = UUID("84000000-0000-4000-8000-000000000002")
+        add_cell!(s, "after.jl", "after_value = leaf_value + 1"; id=after_id)
+        save_project(s)
+        @test value(s, :leaf_value) == 10
+        @test value(s, :after_value) == 11
+
+        @test_throws ArgumentError delete_folder!(s, "reports")
+        @test isfile(joinpath(root, "src", "reports", "leaf.jl"))
+        @test value(s, :leaf_value) == 10
+
+        delete_folder!(s, "reports"; recursive=true)
+        @test !("reports" in s.project.folders)
+        @test !haskey(s.cells, leaf_id)
+        @test !isdefined(s.workspace, :leaf_value)
+        @test inspect(s, after_id).status === :error
+        @test inspect(s, after_id).error isa UndefVarError
+        save_project(s)
+        @test !ispath(joinpath(root, "src", "reports"))
+        @test !("reports" in Sourcebooks.read_project_file(
+            joinpath(root, "src", "DeleteFolderProject.jl")).folders)
+        reopened = open_project(root)
+        @test inspect(reopened).sheets == ["sheet1.jl", "after.jl"]
+    end
+end
+
 @testitem "package_parity: disabled and static-error cells save as comments" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
     root = mktempdir()
     s = new_project(root; name="ParityPartial")

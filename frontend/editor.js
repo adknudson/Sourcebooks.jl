@@ -1077,8 +1077,8 @@ function EditorApp() {
   );
 
   const handleDeleteFolder = useCallback(
-    async (name) => {
-      await sendAction("delete_folder", { name });
+    async (name, recursive = false) => {
+      await sendAction("delete_folder", { name, recursive });
     },
     [sendAction],
   );

@@ -229,7 +229,7 @@ function SheetRow({
  *   onRenameSheet: (name: string, newName: string) => Promise<void>,
  *   onDeleteSheet: (name: string) => Promise<void>,
  *   onAddFolder: (name: string) => Promise<void>,
- *   onDeleteFolder: (name: string) => Promise<void>,
+ *   onDeleteFolder: (name: string, recursive: boolean) => Promise<void>,
  * }} props
  */
 export function SolutionView({
@@ -381,9 +381,31 @@ export function SolutionView({
     }
   }
 
-  async function removeFolder(path) {
+  async function removeFolder(folder) {
+    const prefix = `${folder.path}/`;
+    const contained = sheets
+      .filter((sheet) => sheet.name.startsWith(prefix))
+      .map((sheet) => sheet.name);
+    const recursive = contained.length > 0;
+    if (recursive) {
+      const shown = contained.slice(0, 8);
+      const list = shown.map((name) => `  • ${name}`).join("\n");
+      const extra = contained.length > shown.length
+        ? `\n  … and ${contained.length - shown.length} more`
+        : "";
+      const warning = [
+        `Delete folder "${folder.path}" and its ${contained.length} ` +
+          `${contained.length === 1 ? "sheet" : "sheets"}?`,
+        "",
+        `${list}${extra}`,
+        "",
+        "This deletes the sheets and their cells. Dependent cells rerun. " +
+          "Other files on disk are kept.",
+      ].join("\n");
+      if (!window.confirm(warning)) return;
+    }
     try {
-      await onDeleteFolder(path);
+      await onDeleteFolder(folder.path, recursive);
     } catch {
       // The editor banner shows the server error.
     }
@@ -458,6 +480,8 @@ export function SolutionView({
     const isCollapsed = collapsed.has(folder.path);
     const target = dropFolder === folder.path;
     const hasSheets = folderHasSheets(folder);
+    const containedCount = sheets.filter((sheet) =>
+      sheet.name.startsWith(`${folder.path}/`)).length;
     return html`
       <li key=${folder.path} class="sb-solution-node">
         <div
@@ -498,14 +522,15 @@ export function SolutionView({
                   <button
                     type="button"
                     role="menuitem"
-                    disabled=${hasSheets}
-                    title=${hasSheets ? "Move or delete the sheets first." : undefined}
+                    class="danger"
                     onClick=${() => {
                       setFolderMenuFor(null);
-                      removeFolder(folder.path);
+                      removeFolder(folder);
                     }}
                   >
-                    Delete folder
+                    Delete folder${containedCount > 0
+                      ? ` (${containedCount} ${containedCount === 1 ? "sheet" : "sheets"})`
+                      : ""}
                   </button>
                 </div>
               `

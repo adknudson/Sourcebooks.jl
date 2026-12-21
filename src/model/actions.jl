@@ -148,7 +148,8 @@ function session_action!(session::Session, kind::AbstractString, data::AbstractD
         return Dict{String,Any}("folder" => name)
     elseif kind == "delete_folder"
         name = validate_folder_path(String(strip(required_string(data, "name"))))
-        delete_folder!(session, name)
+        recursive = something(optional_bool_field(data, "recursive"), false)
+        delete_folder!(session, name; recursive=recursive)
         return Dict{String,Any}()
     elseif kind == "set_imports"
         lines = import_lines_field(data)

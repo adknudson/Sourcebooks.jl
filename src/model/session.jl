@@ -1322,27 +1322,47 @@ function add_folder!(s::Session, name::AbstractString)
 end
 
 """
-    delete_folder!(s, name)
+    delete_folder!(s, name; recursive=false)
 
-Delete an empty solution folder and its empty child folders. A folder that
-still contains sheets cannot be deleted. This runs no user code.
+Delete a solution folder and its child folders. With `recursive=false`, a
+folder that still contains sheets is rejected. With `recursive=true`, the
+contained sheets are deleted in one change and their dependents rerun.
 """
-function delete_folder!(s::Session, name::AbstractString)
+function delete_folder!(s::Session, name::AbstractString; recursive::Bool=false)
     folder = validate_folder_path(String(strip(name)))
     folder in s.project.folders || throw(ArgumentError(
         "Unknown folder $(repr(folder)).",
     ))
-    any(sheet -> startswith(sheet, folder * "/"), s.project.includes) &&
+    prefix = folder * "/"
+    contained = String[sheet for sheet in s.project.includes
+        if startswith(sheet, prefix)]
+    if !isempty(contained) && !recursive
         throw(ArgumentError(
-            "Folder $(repr(folder)) is not empty. Move or delete its sheets first.",
+            "Folder $(repr(folder)) contains sheets. Confirm deletion of its sheets first.",
         ))
+    end
     folders = String[candidate for candidate in s.project.folders
-        if candidate != folder && !startswith(candidate, folder * "/")]
-    project = project_with(s.project; folders=folders)
+        if candidate != folder && !startswith(candidate, prefix)]
+    if isempty(contained)
+        project = project_with(s.project; folders=folders)
+        validate_project_order(project, "<session>")
+        s.project = project
+        s.stats = SessionStats()
+        return s
+    end
+
+    removed_sheets = SheetFile[]
+    remaining_sheets = SheetFile[]
+    for sheet in s.sheets
+        startswith(sheet.name, prefix) ?
+            push!(removed_sheets, sheet) : push!(remaining_sheets, sheet)
+    end
+    remaining_includes = String[sheet for sheet in s.project.includes
+        if !startswith(sheet, prefix)]
+    project = project_with(s.project; includes=remaining_includes, folders=folders)
     validate_project_order(project, "<session>")
-    s.project = project
-    s.stats = SessionStats()
-    return s
+    seeds = Set{UUID}(cell.id for sheet in removed_sheets for cell in sheet.cells)
+    return apply_change!(s; project=project, sheets=remaining_sheets, seeds=seeds)
 end
 
 set_imports!(s::Session, imports::AbstractString) = set_imports!(s, [imports])

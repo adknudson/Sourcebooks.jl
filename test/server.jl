@@ -560,6 +560,21 @@ end
             @test !ispath(joinpath(root, "src", "empty_folder"))
             @test !("empty_folder" in deleted_folder["session"]["folders"])
 
+            add_folder_sheet = ws_send_action(ws, "add_sheet", Dict(
+                "name" => "docs/extra", "kind" => "summary"))
+            @test add_folder_sheet["type"] == "ack"
+            @test isfile(joinpath(root, "src", "docs", "extra.jl"))
+            refused_folder = ws_send_action(ws, "delete_folder", Dict("name" => "docs"))
+            @test refused_folder["type"] == "error"
+            @test refused_folder["code"] == "invalid_argument"
+            @test isfile(joinpath(root, "src", "docs", "extra.jl"))
+            deleted_nonempty = ws_send_action(ws, "delete_folder", Dict(
+                "name" => "docs", "recursive" => true))
+            @test deleted_nonempty["type"] == "ack"
+            @test !ispath(joinpath(root, "src", "docs"))
+            @test !any(sheet -> startswith(sheet["name"], "docs/"),
+                deleted_nonempty["session"]["sheets"])
+
             sum_cell = ws_send_action(ws, "add_cell", Dict("sheet" => "report.jl", "code" => "report_total = total"))
             @test sum_cell["type"] == "ack"
             @test sum_cell["session"]["cells"][String(sum_cell["cell_id"])]["layer"] == "summary"
