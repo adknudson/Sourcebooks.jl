@@ -21,6 +21,7 @@ mutable struct RunningSession
     starting::Union{Nothing,Malt.Worker}
     closed::Bool
     runner_status::Symbol
+    stale_cells::Set{UUID}
     save_error::Union{Nothing,String}
     const lock::ReentrantLock
     const worker_lock::ReentrantLock
@@ -35,7 +36,7 @@ end
 function RunningSession(root::String, layout::Union{Nothing,String})
     opened = timestamp()
     return RunningSession(root, opened, opened, 0, 0, layout, 0, Dict{String,Any}(),
-        nothing, PayloadCache(), nothing, nothing, false, :starting, nothing,
+        nothing, PayloadCache(), nothing, nothing, false, :starting, Set{UUID}(), nothing,
         ReentrantLock(), ReentrantLock(),
         String[], :idle, "", nothing, 0, nothing)
 end
@@ -46,7 +47,11 @@ function mark_worker_lost!(running::RunningSession, worker)
             running.worker = nothing
             running.runner_status = :lost
             if !isempty(running.payload)
-                running.payload = stale_session_payload(running.payload, "lost")
+                running.stale_cells = Set(
+                    UUID(id) for id in keys(running.payload["cells"])
+                )
+                running.payload = stale_session_payload(running.payload, "lost",
+                    running.stale_cells)
             end
         end
     end
@@ -55,16 +60,21 @@ end
 
 function stale_session_payload(payload::Dict{String,Any},
     status::AbstractString="lost",
+    stale_cells::Union{Nothing,AbstractSet{UUID}}=nothing,
 )
     stale = copy(payload)
     cells = Dict{String,Any}()
     for (id, cell) in payload["cells"]
         copy_cell = Dict{String,Any}(cell)
-        copy_cell["stale"] = true
+        if stale_cells === nothing || UUID(id) in stale_cells
+            copy_cell["stale"] = true
+        else
+            delete!(copy_cell, "stale")
+        end
         cells[id] = copy_cell
     end
     stale["cells"] = cells
-    stale["stale"] = true
+    stale["stale"] = stale_cells === nothing ? true : !isempty(stale_cells)
     stale["runner_status"] = String(status)
     return stale
 end
@@ -73,7 +83,8 @@ function update_runner_status!(running::RunningSession, status::Symbol)
     lock(running.lock) do
         running.runner_status = status
         if !isempty(running.payload) && status !== :ready
-            running.payload = stale_session_payload(running.payload, string(status))
+            running.payload = stale_session_payload(running.payload, string(status),
+                running.stale_cells)
         end
     end
     return nothing
@@ -449,6 +460,7 @@ function open_session!(state::ServerState, root::AbstractString)
             lock(running.lock) do
                 running.session = session
                 running.runner_status = :starting
+                running.stale_cells = Set(keys(session.cells))
                 install_payload!(running, payload)
             end
         end

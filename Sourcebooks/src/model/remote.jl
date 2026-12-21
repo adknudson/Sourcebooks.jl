@@ -42,7 +42,34 @@ function remote_cell_spec(s::Session, plan::ReactivePlan, cell::Cell)
     )
 end
 
-function apply_remote_change!(s::Session, plan::ReactivePlan)
+function commit_remote_session!(s::Session, plan::ReactivePlan,
+    statuses, outputs, output_runs, summaries, logs, diagnostics, runtimes,
+    import_error, stats,
+)
+    s.project = plan.project
+    s.sheets = plan.sheets
+    s.topology = plan.topology
+    s.workspace = nothing
+    s.cells = plan.cells
+    s.statuses = statuses
+    s.outputs = outputs
+    s.output_runs = output_runs
+    s.value_summaries = summaries
+    s.logs = logs
+    s.diagnostics = diagnostics
+    s.definitions = plan.definitions
+    s.methods_by_cell = Dict{UUID,Set{Method}}()
+    s.runtimes = runtimes
+    s.symbol_links = symbol_links_for(plan.sheets, plan.definitions, statuses)
+    s.import_error = import_error
+    s.stats = stats
+    return s
+end
+
+function apply_remote_change!(s::Session, plan::ReactivePlan;
+    on_progress::Union{Nothing,Function}=nothing,
+    chunk_size::Int=typemax(Int),
+)
     execution = plan.execution
     stats = plan.stats
     evaluation_started = time_ns()
@@ -90,7 +117,9 @@ function apply_remote_change!(s::Session, plan::ReactivePlan)
         end
     else
         remaining = copy(execution.rerun)
+        chunk_size = max(1, chunk_size)
         while !isempty(remaining)
+            processed = UUID[]
             next_cells = Cell[]
             for cell in remaining
                 id = cell.id
@@ -103,14 +132,22 @@ function apply_remote_change!(s::Session, plan::ReactivePlan)
                     delete!(output_runs, id)
                     delete!(summaries, id)
                     delete!(runtimes, id)
+                    push!(processed, id)
                 else
                     push!(next_cells, cell)
                 end
             end
             remaining = next_cells
+            if on_progress !== nothing && !isempty(processed)
+                stats.evaluation_time = (time_ns() - evaluation_started) / 1e9
+                commit_remote_session!(s, plan, statuses, outputs, output_runs,
+                    summaries, logs, diagnostics, runtimes, import_error, stats)
+                on_progress(processed)
+            end
             isempty(remaining) && break
+            batch = remaining[1:min(chunk_size, length(remaining))]
             specs = SourcebooksRunner.CellSpec[
-                remote_cell_spec(s, plan, cell) for cell in remaining
+                remote_cell_spec(s, plan, cell) for cell in batch
             ]
             response = runner_call_or_error(s, SourcebooksRunner.RunCells(specs))
             response isa SourcebooksRunner.RunResponse ||
@@ -118,8 +155,9 @@ function apply_remote_change!(s::Session, plan::ReactivePlan)
             results = response.results
             isempty(results) && error("Runner returned no cell results.")
             consumed = 0
+            executed = UUID[]
             for (index, result) in enumerate(results)
-                cell = remaining[index]
+                cell = batch[index]
                 id = cell.id
                 consumed = index
                 stats.cells_evaluated += 1
@@ -142,8 +180,15 @@ function apply_remote_change!(s::Session, plan::ReactivePlan)
                     block_downstream!(plan.topology, statuses, cell)
                     error_type == "InterruptException" && (interrupted = InterruptException())
                 end
+                push!(executed, id)
             end
             remaining = remaining[(consumed + 1):end]
+            if on_progress !== nothing && !isempty(executed)
+                stats.evaluation_time = (time_ns() - evaluation_started) / 1e9
+                commit_remote_session!(s, plan, statuses, outputs, output_runs,
+                    summaries, logs, diagnostics, runtimes, import_error, stats)
+                on_progress(executed)
+            end
         end
         for id in plan.affected
             if get(statuses, id, :error) === :blocked && haskey(outputs, id)
@@ -168,24 +213,8 @@ function apply_remote_change!(s::Session, plan::ReactivePlan)
         end
     end
     stats.evaluation_time = (time_ns() - evaluation_started) / 1e9
-
-    s.project = plan.project
-    s.sheets = plan.sheets
-    s.topology = plan.topology
-    s.workspace = nothing
-    s.cells = plan.cells
-    s.statuses = statuses
-    s.outputs = outputs
-    s.output_runs = output_runs
-    s.value_summaries = summaries
-    s.logs = logs
-    s.diagnostics = diagnostics
-    s.definitions = plan.definitions
-    s.methods_by_cell = Dict{UUID,Set{Method}}()
-    s.runtimes = runtimes
-    s.symbol_links = symbol_links_for(plan.sheets, plan.definitions, statuses)
-    s.import_error = import_error
-    s.stats = stats
+    commit_remote_session!(s, plan, statuses, outputs, output_runs, summaries,
+        logs, diagnostics, runtimes, import_error, stats)
 
     interrupted === nothing || throw(interrupted)
     return s

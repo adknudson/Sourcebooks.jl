@@ -407,8 +407,12 @@ topology does not change. The function does not re-read or write project files.
 Static diagnostics stay in place, while runtime outputs, errors, method records,
 and timings are cleared before the pass.
 """
-function restart!(s::Session)
-    is_remote(s) && return apply_change!(s; project=s.project, sheets=s.sheets, reimport=true)
+function restart!(s::Session;
+    on_progress::Union{Nothing,Function}=nothing,
+    chunk_size::Int=typemax(Int),
+)
+    is_remote(s) && return apply_change!(s;
+        project=s.project, sheets=s.sheets, reimport=true, on_progress, chunk_size)
     evaluation_started = time_ns()
     s.workspace = new_workspace(s.project.name)
     s.statuses = copy(s.topology.statuses)
@@ -763,9 +767,12 @@ function apply_change!(s::Session;
     sheets::Vector{SheetFile}=s.sheets,
     seeds::AbstractSet{UUID}=Set{UUID}(),
     reimport::Bool=false,
+    on_progress::Union{Nothing,Function}=nothing,
+    chunk_size::Int=typemax(Int),
 )
     plan = plan_change(s; project, sheets, seeds, reimport)
-    is_remote(s) && return apply_remote_change!(s, plan)
+    is_remote(s) && return apply_remote_change!(s, plan;
+        on_progress, chunk_size)
     execution = plan.execution
     stats = plan.stats
     evaluation_started = time_ns()

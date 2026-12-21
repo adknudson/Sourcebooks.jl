@@ -980,6 +980,18 @@ end
         @test running.payload["cells"]["20000000-0000-4000-8000-000000000004"]["output"]["body"] == "17"
         @test Sourcebooks.worker_alive(running.worker)
 
+        statuses = Symbol[]
+        progress = Set{UUID}[]
+        frame = Sourcebooks.restart_worker!(running, id;
+            on_status=status -> push!(statuses, status),
+            on_progress=ids -> push!(progress, Set{UUID}(ids)),
+        )
+        @test :hydrating in statuses
+        @test length(progress) >= 2
+        @test union(progress...) == Set(keys(running.session.cells))
+        @test frame.session["runner_status"] == "ready"
+        @test !frame.session["stale"]
+
         root2 = copy_server_example()
         id2, _ = Sourcebooks.open_session!(state, root2)
         ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$id2"

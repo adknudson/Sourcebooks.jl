@@ -141,8 +141,12 @@ Open a new worker workspace and hydrate it from the server session model. A
 new project creates the server session first. An existing session keeps its
 model and reruns it on the new worker.
 """
+const HYDRATION_CHUNK_CELLS = 4
+
 function restart_worker!(running::RunningSession, session_id::UUID;
     on_status::Union{Nothing,Function}=nothing,
+    on_progress::Union{Nothing,Function}=nothing,
+    chunk_size::Int=HYDRATION_CHUNK_CELLS,
 )
     return lock(running.worker_lock) do
         old = current_worker(running)
@@ -179,7 +183,7 @@ function restart_worker!(running::RunningSession, session_id::UUID;
                 update_runner_status!(running, :hydrating)
                 on_status === nothing || on_status(:hydrating)
                 try
-                    restart!(session)
+                    restart!(session; on_progress=on_progress, chunk_size=chunk_size)
                 catch
                     set_backend!(session, old_backend)
                     rethrow()
@@ -235,10 +239,27 @@ function hydrate_session!(state::ServerState, session_id::UUID,
             on_status=status -> begin
                 lock(running.lock) do
                     running.closed && return
-                    running.payload = stale_session_payload(running.payload, "hydrating")
+                    running.payload = stale_session_payload(running.payload, "hydrating",
+                        running.stale_cells)
                 end
                 current = current_session_frame(session_id, running)
                 broadcast_session!(state, session_id, current)
+                broadcast_home!(state)
+            end,
+            on_progress=ids -> begin
+                session = running.session
+                session === nothing && return
+                payload = session_state_payload(session_id, session;
+                    cache=running.payload_cache)
+                frame = lock(running.lock) do
+                    running.closed && return nothing
+                    for id in ids
+                        delete!(running.stale_cells, id)
+                    end
+                    return begin_revision!(session_id, running, running.payload, payload)
+                end
+                frame === nothing && return
+                broadcast_session!(state, session_id, frame)
                 broadcast_home!(state)
             end)
         lock(running.lock) do
