@@ -10,7 +10,7 @@ The calculation layer combines two branches. The left branch is scaled by
 `weight` and shifted by `branch_adjustments`, while the right branch is summed
 directly:
 
-$$left_sum = w \sum_i x_i + a_{left}$$
+$$left_{sum} = w \sum_i x_i + a_{left}$$
 
 The branch subtotals are then combined with the row of weights stored in
 `branch_weights`:
