@@ -4,6 +4,8 @@
 building and encoding a full session payload for the example project.
 `startup.jl` measures the server and worker path for the first project open,
 warm project opens, worker startup, and the first editor actions.
+`protocol.jl` measures encoded runner request and response sizes against the
+full session snapshot.
 
 ## Run them
 
@@ -11,6 +13,7 @@ warm project opens, worker startup, and the first editor actions.
 julia --project=Sourcebooks benchmark/reactivity.jl
 julia --project=Sourcebooks benchmark/payload.jl
 julia --project=Sourcebooks benchmark/startup.jl
+julia --project=Sourcebooks benchmark/protocol.jl
 ```
 
 The reactivity script builds a throwaway package in a temporary directory. It
@@ -141,20 +144,36 @@ the server model with typed runner calls.
 
 | Action | Samples | p50 | p95 | First |
 | --- | ---: | ---: | ---: | ---: |
-| First open | 1 | 674.8 ms | 674.8 ms | 674.8 ms |
-| First hydration | 1 | 4619.9 ms | 4619.9 ms | 4619.9 ms |
-| Warm open | 3 | 1.5 ms | 1.5 ms | 1.4 ms |
-| Warm hydration | 3 | 2670.3 ms | 2683.5 ms | 2656.4 ms |
-| Runner startup | 3 | 1933.1 ms | 1957.2 ms | 1921.9 ms |
-| First edit | 1 | 2878.8 ms | 2878.8 ms | 2878.8 ms |
-| First completion | 1 | 130.1 ms | 130.1 ms | 130.1 ms |
-| Output page fetch | 1 | 53.3 ms | 53.3 ms | 53.3 ms |
+| First open | 1 | 568.0 ms | 568.0 ms | 568.0 ms |
+| First hydration | 1 | 4278.7 ms | 4278.7 ms | 4278.7 ms |
+| Warm open | 3 | 1.3 ms | 1.4 ms | 1.3 ms |
+| Warm hydration | 3 | 2616.4 ms | 2704.3 ms | 2491.6 ms |
+| Runner startup | 3 | 1923.5 ms | 1970.7 ms | 1970.7 ms |
+| First edit | 1 | 597.1 ms | 597.1 ms | 597.1 ms |
+| First completion | 1 | 132.3 ms | 132.3 ms | 132.3 ms |
+| Output page fetch | 1 | 59.1 ms | 59.1 ms | 59.1 ms |
 
 The runner precompile workload warms workspace evaluation, output formatting,
 queries, cleanup, and protocol handling. The server workload warms project
 reading, topology analysis, session payload creation, MessagePack encoding,
 revision frames, planning, and saving to a temporary directory. Project workers
 load only `SourcebooksRunner`.
+
+## Protocol payload benchmark
+
+`protocol.jl` measures the serialized request and response sizes for running the
+example project cells and one weight edit. The full snapshot row uses
+MessagePack encoding of `session_state_payload`.
+
+Recorded on 2026-12-20 with Julia 1.13.5.
+
+| Item | Cells | Bytes |
+| --- | ---: | ---: |
+| All cells run request | 9 | 1242 |
+| All cells run response | 9 | 1978 |
+| Weight edit request | 5 | 886 |
+| Weight edit response | 5 | 1181 |
+| Full session snapshot | 9 | 7071 |
 
 ## Reading the numbers
 
