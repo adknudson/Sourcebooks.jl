@@ -152,6 +152,7 @@ export function Cell({
     cell.disabled ? "disabled" : "",
     codeDiffers ? "code-differs" : "",
     running ? "running" : "",
+    menuOpen ? "menu-open" : "",
   ]
     .filter(Boolean)
     .join(" ");

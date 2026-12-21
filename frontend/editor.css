@@ -1480,6 +1480,16 @@ button.sb-explorer-target > .sb-trace-tag {
   border-radius: 6px;
   font-size: 0.9rem;
   line-height: 1.2;
+  opacity: 0.45;
+  transition: opacity 140ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.sb-cell:hover .sb-cell-actions .sb-icon-btn,
+.sb-cell:focus-within .sb-cell-actions .sb-icon-btn,
+.sb-cell.menu-open .sb-cell-actions .sb-icon-btn,
+.sb-icon-btn:hover,
+.sb-icon-btn:focus-visible {
+  opacity: 1;
 }
 
 .sb-icon-btn:hover:not(:disabled) {
@@ -2154,12 +2164,28 @@ button.sb-explorer-target > .sb-trace-tag {
   color: var(--muted);
   font-size: 0.85rem;
   line-height: 1;
+  opacity: 0;
+  transition: opacity 140ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.sb-group-tab:hover .sb-group-tab-close,
+.sb-group-tab:focus-within .sb-group-tab-close,
+.sb-group-tab.active .sb-group-tab-close,
+.sb-group-tab-close:focus-visible {
+  opacity: 1;
 }
 
 .sb-group-tab-close:hover {
   color: var(--ink);
   background: var(--code-bg);
   border-radius: 4px;
+}
+
+@media (hover: none) {
+  .sb-group-tab-close,
+  .sb-cell-actions .sb-icon-btn {
+    opacity: 1;
+  }
 }
 
 .sb-group-actions {
