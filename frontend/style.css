@@ -300,8 +300,13 @@ h1 {
 }
 
 .status-dot.starting,
-.status-dot.hydrating {
+.status-dot.hydrating,
+.status-dot.stored {
   background: #2e90fa;
+}
+
+.status-dot.paused {
+  background: #b54708;
 }
 
 .status-dot.lost,
@@ -314,6 +319,19 @@ h1 {
   align-items: center;
   gap: 0.5rem;
   flex-shrink: 0;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.86rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.checkbox-row input {
+  margin: 0;
 }
 
 .project-forget {

@@ -227,6 +227,7 @@ function serve_print_page(
         catch err
             err isa WorkerActionError && return text_response(400, err.message)
             err isa WorkerLostError && return text_response(503, err.message)
+            err isa ProjectPausedError && return text_response(409, err.message)
             rethrow()
         end
     end
@@ -320,7 +321,8 @@ end
 function api_open(state::ServerState, req::HTTP.Request)
     payload = read_msgpack_body(req)
     path = required_string(payload, "path")
-    id, running = open_session!(state, path)
+    paused = something(optional_bool_field(payload, "paused"), false)
+    id, running = open_session!(state, path; paused=paused)
     return msgpack_response(200, Dict(
         "session" => session_payload(id, running),
         "home" => home_payload(state),
@@ -336,7 +338,9 @@ function api_new(state::ServerState, req::HTTP.Request)
     root = required_string(payload, "root")
     module_name = get(payload, "module", "")
     module_name isa AbstractString || throw(ArgumentError("The module name must be text."))
-    id, running = create_session!(state; folder=folder, module_name=module_name, root=root)
+    paused = something(optional_bool_field(payload, "paused"), false)
+    id, running = create_session!(state; folder=folder, module_name=module_name,
+        root=root, paused=paused)
     return msgpack_response(201, Dict(
         "session" => session_payload(id, running),
         "home" => home_payload(state),
@@ -448,6 +452,8 @@ function error_middleware(handler)
                 return error_response(err.code == "not_found" ? 404 : 400, err.message)
             elseif err isa WorkerLostError
                 return error_response(503, err.message)
+            elseif err isa ProjectPausedError
+                return error_response(409, err.message)
             end
             @error "Failed to handle request." method=req.method target=req.target exception=(err, catch_backtrace())
             return error_response(500, "Internal server error.")

@@ -73,7 +73,7 @@ function StatusDot({ status }) {
   return html`<span class="status-dot ${status}" title=${status}></span>`;
 }
 
-function RecentProjects({ recent, onOpen, onForget, busy }) {
+function RecentProjects({ recent, onOpen, onOpenPaused, onForget, busy }) {
   if (!recent.length) {
     return html`<p class="empty">No recent projects yet. Open one below.</p>`;
   }
@@ -94,6 +94,14 @@ function RecentProjects({ recent, onOpen, onForget, busy }) {
                 onClick=${() => onOpen(entry.root)}
               >
                 Open
+              </button>
+              <button
+                class="secondary"
+                disabled=${busy !== ""}
+                title="Open from the stored snapshot without starting Julia"
+                onClick=${() => onOpenPaused(entry.root)}
+              >
+                Open paused
               </button>
               <button
                 class="secondary project-forget"
@@ -289,6 +297,7 @@ function PathField({ id, value, onChange, placeholder }) {
 
 function OpenProject({ onOpened, busy, setBusy, setError }) {
   const [path, setPath] = useState("");
+  const [paused, setPaused] = useState(false);
 
   async function submit(event) {
     event.preventDefault();
@@ -297,10 +306,11 @@ function OpenProject({ onOpened, busy, setBusy, setError }) {
     try {
       const result = await requestMsgPack("/api/open", {
         method: "POST",
-        payload: { path },
+        payload: { path, paused },
       });
       onOpened(result.session, result.home);
       setPath("");
+      setPaused(false);
     } catch (error) {
       setError(error.message);
     } finally {
@@ -320,6 +330,14 @@ function OpenProject({ onOpened, busy, setBusy, setError }) {
         />
         <button type="submit" disabled=${busy !== "" || !path.trim()}>Open project</button>
       </div>
+      <label class="checkbox-row">
+        <input
+          type="checkbox"
+          checked=${paused}
+          onChange=${(event) => setPaused(event.currentTarget.checked)}
+        />
+        <span>Open paused (show the stored snapshot, start Julia only when asked)</span>
+      </label>
       <p class="hint">The directory must hold a Sourcebooks package with Project.toml.</p>
     </form>
   `;
@@ -504,13 +522,13 @@ function Home() {
     openEditor(session.id);
   }
 
-  async function openRecent(path) {
+  async function openRecent(path, paused = false) {
     setBusy("recent");
     setError("");
     try {
       const result = await requestMsgPack("/api/open", {
         method: "POST",
-        payload: { path },
+        payload: { path, paused },
       });
       opened(result.session, result.home);
     } catch (failure) {
@@ -615,7 +633,8 @@ function Home() {
               </div>
               <${RecentProjects}
                 recent=${home.recent}
-                onOpen=${openRecent}
+                onOpen=${(path) => openRecent(path, false)}
+                onOpenPaused=${(path) => openRecent(path, true)}
                 onForget=${forgetRecent}
                 busy=${busy}
               />

@@ -453,6 +453,17 @@
   color: var(--notice);
 }
 
+.sb-banner.stale {
+  background: color-mix(in srgb, var(--sb-dirty-accent) 16%, var(--panel));
+  color: var(--ink);
+  border: 2px solid var(--sb-dirty-accent);
+  border-left-width: 6px;
+}
+
+.sb-banner.stale strong {
+  color: var(--sb-dirty-accent);
+}
+
 .sb-banner-actions {
   display: flex;
   align-items: center;
@@ -826,8 +837,25 @@ button.sb-explorer-target > .sb-trace-tag {
 }
 
 .sb-cell.status-stale .sb-trafficlight {
-  background: var(--muted);
-  opacity: 0.55;
+  background: var(--sb-dirty-accent);
+  opacity: 0.8;
+}
+
+.sb-cell.status-stale .sb-cell-body {
+  border-color: color-mix(in srgb, var(--sb-dirty-accent) 55%, var(--line));
+}
+
+.sb-stale-banner {
+  padding: 0.35rem 0.85rem;
+  background: color-mix(in srgb, var(--sb-dirty-accent) 16%, var(--sb-cell-bg));
+  border-bottom: 1px solid color-mix(in srgb, var(--sb-dirty-accent) 45%, var(--line));
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.sb-cell.status-stale .sb-cell-output {
+  background: color-mix(in srgb, var(--sb-dirty-accent) 6%, var(--sb-cell-bg));
 }
 
 .sb-cell.code-differs .sb-trafficlight {
@@ -1503,8 +1531,10 @@ button.sb-explorer-target > .sb-trace-tag {
 }
 
 .sb-pill-stale {
-  background: color-mix(in srgb, var(--muted) 18%, transparent);
-  color: var(--muted);
+  background: var(--sb-dirty-accent);
+  color: #ffffff;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
 }
 
 .sb-pill-dirty {

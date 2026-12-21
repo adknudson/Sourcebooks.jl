@@ -18,6 +18,7 @@ const EDITOR_MESSAGE_TYPES = Set((
     "package_operation",
     "cancel_pkg",
     "get_pkg_state",
+    "start_project",
     "restart_project",
     "add_cell",
     "update_cell",
@@ -114,6 +115,12 @@ function editor_error_message(err, request_id)
             "code" => "worker_lost",
             "message" => err.message,
         ), request_id)
+    elseif err isa ProjectPausedError
+        return with_request_id(Dict{String,Any}(
+            "type" => "error",
+            "code" => "paused",
+            "message" => err.message,
+        ), request_id)
     elseif err isa SaveFailedError
         return with_request_id(Dict{String,Any}(
             "type" => "error",
@@ -134,7 +141,7 @@ function worker_mutate!(state::ServerState, session_id::UUID, running::RunningSe
     kind::AbstractString, data::AbstractDict; sender_id::Union{Nothing,UUID}=nothing,
     package_job::Union{Nothing,Int}=nothing,
 )
-    wait_for_session_ready(running)
+    wait_for_session_active(running)
     started = time_ns()
     frame = nothing
     extra = Dict{String,Any}()
@@ -183,6 +190,12 @@ function worker_mutate!(state::ServerState, session_id::UUID, running::RunningSe
             end
             return begin_revision!(session_id, running, running.payload, payload)
         end
+        if save_error === nothing
+            lock(running.lock) do
+                running.snapshot = snapshot_cells_from_payload(payload)
+            end
+            persist_snapshot!(running, payload)
+        end
         if kind == "restart_project" && waited >= RESTART_WAIT_REPORT_SECONDS
             extra["wait_seconds"] = round(waited; digits=2)
         end
@@ -208,6 +221,27 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
     end
 
     session_id = resolve_session_id(client, data)
+
+    if kind == "start_project"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        frame = start_session!(state, session_id, running)
+        broadcast_session!(state, session_id, frame; exclude_client=client.id)
+        broadcast_home!(state)
+        return session_reply("ack", frame; request_id=request_id)
+    elseif kind == "restart_project"
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        paused = lock(running.lock) do
+            running.runner_status === :paused
+        end
+        if paused
+            frame = start_session!(state, session_id, running)
+            broadcast_session!(state, session_id, frame; exclude_client=client.id)
+            broadcast_home!(state)
+            return session_reply("ack", frame; request_id=request_id)
+        end
+    end
 
     if kind in SESSION_READ_ACTIONS
         running = get_running_session(state, session_id)

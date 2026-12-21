@@ -6,7 +6,7 @@ packages.
 
 | Package | Owns |
 | --- | --- |
-| `Sourcebooks` | Notebook model, project files, topology, reactive plans, saved rendering, catalog state, payloads and diffs, HTTP and WebSocket routes, package jobs, worker lifecycle, and stored session frames. |
+| `Sourcebooks` | Notebook model, project files, topology, reactive plans, saved rendering, stored render snapshots, catalog state, payloads and diffs, HTTP and WebSocket routes, package jobs, worker lifecycle, and stored session frames. |
 | `SourcebooksRunner` | One workspace module per worker, cell execution, log capture, method tracking, output formatting, table pages, completions, docs, value reads, and the typed worker protocol. |
 | `SourcebooksVisualEditorInterface` | Public visual editor trait and descriptor types shared with plugin packages. |
 
@@ -70,16 +70,41 @@ runtime, and value summaries. They never return a full session snapshot.
 
 ### Opening a project
 
-1. `open_session!` reads and analyzes the project on the server and builds an
-   initial `Session`. Cells are marked stale in the first payload.
-2. The server returns that frame immediately and starts hydration in the
-   background.
+1. `open_session!` reads and analyzes the project on the server, loads the
+   stored render snapshot when one matches, and builds an initial `Session`.
+   Cells that match the snapshot show its output and every cell is marked
+   stale.
+2. The server returns that frame immediately. A normal open starts hydration
+   in the background. A paused open stops here and starts no worker.
 3. Hydration starts a worker, sends `OpenWorkspace`, and sends `RunCells` in
    small batches. Each batch updates the server model, removes finished cells
-   from the stale set, and broadcasts a partial frame.
-4. The final batch installs a ready frame with no stale markers.
+   from the stale set, keeps stored output for the cells that still wait, and
+   broadcasts a partial frame.
+4. The final batch installs a ready frame with no stale markers and writes a
+   fresh snapshot.
 
-Editor and package actions wait for hydration before they touch the runner.
+Editor and package actions wait for hydration before they touch the runner. An
+action on a paused session returns a `paused` error until the editor sends the
+`start_project` action.
+
+### Stored render snapshots
+
+The server writes one JSON snapshot per project at
+`<config directory>/projects/<project key>/snapshot.json`. The file sits
+outside the project tree, so it needs no `.gitignore` entry and Git never
+commits it. Each cell entry holds `source_hash`, `mime`, `body`, and optional
+display flags. The file also stores the schema version, the output renderer
+version, and the canonical project root.
+
+The snapshot is display-only. The server applies an entry only when the cell
+ID, the source hash, and the `ok` status match the current project. It never
+marks stored output fresh. The stored root must also match the opened project,
+so one project never shows another project's outputs. Missing, corrupt, stale,
+foreign, and oversized files fall back to an empty frame.
+
+The writer stores whole cells in cell-ID order until the file reaches
+`MAX_SNAPSHOT_BYTES`. A rewritten snapshot replaces the previous file, so each
+cell has at most one entry and removed or failed cells drop their old output.
 
 ### Editing a cell
 
@@ -96,7 +121,8 @@ Editor and package actions wait for hydration before they touch the runner.
 If a worker process stops, the server keeps the session model and its last
 payload. `runner_status` becomes `:lost`, and cells in the stored frame are
 marked stale. A fresh worker recovers by receiving `OpenWorkspace` and
-rerunning the server model with `restart!`.
+rerunning the server model with `restart!`. The `start_project` action starts
+the same recovery in the background for a lost or paused session.
 
 ## Error mapping
 

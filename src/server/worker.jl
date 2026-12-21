@@ -125,7 +125,7 @@ function project_worker_call(f::Function, running::RunningSession)
 end
 
 function worker_read(running::RunningSession, kind::AbstractString, data::AbstractDict)
-    wait_for_session_ready(running)
+    wait_for_session_active(running)
     return lock(running.worker_lock) do
         session = running.session
         session === nothing &&
@@ -185,11 +185,13 @@ function restart_worker!(running::RunningSession, session_id::UUID;
                 end
                 running.runner_status = :ready
                 install_payload!(running, payload)
+                running.snapshot = snapshot_cells_from_payload(payload)
                 running.worker = worker
                 running.starting = nothing
                 running.save_error = nothing
                 return current_session_frame_unlocked(session_id, running)
             end
+            persist_snapshot!(running, payload)
         catch
             closed = lock(running.lock) do
                 running.starting = nothing
@@ -242,6 +244,7 @@ function hydrate_session!(state::ServerState, session_id::UUID,
                     for id in ids
                         delete!(running.stale_cells, id)
                     end
+                    apply_snapshot!(payload, running.snapshot, running.stale_cells)
                     return begin_revision!(session_id, running, running.payload, payload)
                 end
                 frame === nothing && return
@@ -259,7 +262,11 @@ function hydrate_session!(state::ServerState, session_id::UUID,
             running.closed && return true
             running.runner_status = :lost
             if !isempty(running.payload)
-                running.payload = stale_session_payload(running.payload, "lost")
+                running.stale_cells = Set(
+                    UUID(id) for id in keys(running.payload["cells"])
+                )
+                running.payload = stale_session_payload(running.payload, "lost",
+                    running.stale_cells)
             end
             return false
         end
@@ -270,4 +277,36 @@ function hydrate_session!(state::ServerState, session_id::UUID,
         @warn "Project hydration failed." session_id=running.root exception=(err, catch_backtrace())
     end
     return nothing
+end
+
+"""
+    start_session!(state, session_id, running)
+
+Start background hydration for a paused or lost session. The function returns
+the current frame at once so the editor can show the starting state. A session
+that already starts or runs returns its current frame unchanged.
+"""
+function start_session!(state::ServerState, session_id::UUID,
+    running::RunningSession,
+)
+    started = Ref(false)
+    frame = lock(running.lock) do
+        running.closed && throw(ArgumentError("The project is closed."))
+        if running.runner_status === :paused || running.runner_status === :lost
+            running.runner_status = :starting
+            if !isempty(running.payload)
+                running.stale_cells = Set(
+                    UUID(id) for id in keys(running.payload["cells"])
+                )
+                running.payload = stale_session_payload(running.payload,
+                    "starting", running.stale_cells)
+            end
+            started[] = true
+        end
+        return current_session_frame_unlocked(session_id, running)
+    end
+    if started[]
+        @async hydrate_session!(state, session_id, running)
+    end
+    return frame
 end
