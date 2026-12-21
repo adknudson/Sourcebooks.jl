@@ -2415,12 +2415,26 @@ button.sb-explorer-target > .sb-trace-tag {
   background: transparent;
   border: 0;
   border-radius: 5px;
+  opacity: 0;
+  transition: opacity 140ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.sb-solution-row:hover .sb-solution-menu-trigger,
+.sb-solution-row.menu-open .sb-solution-menu-trigger,
+.sb-solution-menu-trigger:focus-visible {
+  opacity: 1;
 }
 
 .sb-solution-menu-trigger:hover:not(:disabled) {
   filter: none;
   color: var(--ink);
   background: var(--code-bg);
+}
+
+@media (hover: none) {
+  .sb-solution-menu-trigger {
+    opacity: 1;
+  }
 }
 
 .sb-solution-rename {

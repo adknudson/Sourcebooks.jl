@@ -117,7 +117,7 @@ function SheetRow({
   return html`
     <li class="sb-solution-node">
       <div
-        class=${`sb-solution-row sb-solution-sheet ${active ? "active" : ""} ${selected ? "selected" : ""} ${dragging ? "dragging" : ""}`}
+        class=${`sb-solution-row sb-solution-sheet ${active ? "active" : ""} ${selected ? "selected" : ""} ${dragging ? "dragging" : ""} ${menuOpen ? "menu-open" : ""}`}
         draggable=${!renaming}
         onDragStart=${(event) => onDragStart(sheet.name, event)}
         onDragEnd=${onDragEnd}
@@ -645,7 +645,7 @@ export function SolutionView({
     return html`
       <li key=${folder.path} class="sb-solution-node">
         <div
-          class=${`sb-solution-row sb-solution-folder ${target ? "drop-target" : ""} ${folderSelected ? "selected" : ""} ${dragging ? "dragging" : ""}`}
+          class=${`sb-solution-row sb-solution-folder ${target ? "drop-target" : ""} ${folderSelected ? "selected" : ""} ${dragging ? "dragging" : ""} ${folderMenuFor === folder.path ? "menu-open" : ""}`}
           draggable=${true}
           onDragStart=${(event) => handleFolderDragStart(folder.path, event)}
           onDragEnd=${handleDragEnd}
