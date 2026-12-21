@@ -46,7 +46,6 @@ import {
   closeTab,
   findGroup,
   focusGroup,
-  groupCount,
   moveTab,
   moveTabSplit,
   openDocument,
@@ -2075,7 +2074,6 @@ function EditorApp() {
               class="secondary sb-group-action"
               title="Close group"
               aria-label="Close group"
-              disabled=${groupCount(editors) <= 1}
               onClick=${() => closeEditorGroup(group.id)}
             >✕</button>
           </div>

@@ -217,7 +217,15 @@ function removeGroupFromTree(node, groupId) {
 }
 
 export function closeGroup(editors, groupId) {
-  if (groupCount(editors) <= 1) return editors;
+  const group = findGroup(editors.root, groupId);
+  if (!group) return editors;
+  if (groupCount(editors) <= 1) {
+    if (group.tabs.length === 0 && group.active === null) return editors;
+    return {
+      ...editors,
+      root: replaceNode(editors.root, groupId, { ...group, tabs: [], active: null }),
+    };
+  }
   const root = removeGroupFromTree(cloneNode(editors.root), groupId);
   if (!root) return editors;
   const groups = allGroups(root);
