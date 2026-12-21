@@ -203,7 +203,7 @@ export function ProjectTomlEditor({ request, runEnvironmentAction, onClose }) {
       view.destroy();
       viewRef.current = null;
     };
-  }, [data, request]);
+  }, [data, loading, loadError, request]);
 
   async function save() {
     if (!data || !data.writable || saving) return;

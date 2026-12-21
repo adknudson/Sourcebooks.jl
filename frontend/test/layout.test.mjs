@@ -30,7 +30,7 @@ import {
   visibleSlots,
 } from "../common/Layout.js";
 
-test("the default layout places the six built-in tools", () => {
+test("the default layout places the built-in tools", () => {
   const layout = defaultLayout();
   assert.deepEqual(layout.toolAreas.left[0].tools, ["solution", "files"]);
   assert.equal(layout.toolAreas.left[0].active, "solution");
@@ -39,13 +39,13 @@ test("the default layout places the six built-in tools", () => {
   assert.equal(layout.toolAreas.left[1].visible, false);
   assert.deepEqual(layout.toolAreas.right[0].tools, ["variables"]);
   assert.equal(layout.toolAreas.right[0].visible, true);
-  assert.deepEqual(layout.toolAreas.right[1].tools, ["docs", "process"]);
+  assert.deepEqual(layout.toolAreas.right[1].tools, ["docs"]);
   assert.equal(layout.toolAreas.right[1].visible, false);
   assert.deepEqual(layout.toolAreas.bottom, []);
   const ids = ["left", "right", "bottom"].flatMap((edge) =>
     toolsForEdge(layout, edge).map((entry) => entry.toolId));
   for (const id of ids) {
-    assert.ok(!["test", "tests", "debug", "debugger", "explorer"].includes(id.toLowerCase()));
+    assert.ok(!["test", "tests", "debug", "debugger", "explorer", "process"].includes(id.toLowerCase()));
   }
 });
 
@@ -76,13 +76,20 @@ test("parse restores a stored layout", () => {
   assert.equal(parsed.layout.toolAreas.left[1].visible, true);
 });
 
-test("retired test and debug tool ids are dropped from stored layouts", () => {
+test("retired pane and debugging tool ids are dropped from stored layouts", () => {
   const stored = defaultLayout();
   stored.toolAreas.right[0].tools.push("test", "Tests", "debug");
   stored.toolAreas.right[0].active = "debug";
   const { layout } = parseLayout(serializeLayout(stored));
   assert.deepEqual(layout.toolAreas.right[0].tools, ["variables"]);
   assert.equal(layout.toolAreas.right[0].active, "variables");
+
+  const withProcess = defaultLayout();
+  withProcess.toolAreas.right[1].tools.push("process");
+  withProcess.toolAreas.right[1].active = "process";
+  const retiredProcess = parseLayout(serializeLayout(withProcess));
+  assert.deepEqual(retiredProcess.layout.toolAreas.right[1].tools, ["docs"]);
+  assert.equal(retiredProcess.layout.toolAreas.right[1].active, "docs");
 
   const onlyTest = defaultLayout();
   onlyTest.toolAreas.bottom = [
@@ -146,11 +153,11 @@ test("moveTool moves between slots and clears the source", () => {
 
 test("moveToolRelative reorders tools within a slot", () => {
   const layout = defaultLayout();
-  const moved = moveToolRelative(layout, "process", "right", "docs", "before");
-  const slot = moved.toolAreas.right[1];
-  assert.deepEqual(slot.tools, ["process", "docs"]);
-  assert.equal(slot.visible, false);
-  assert.equal(slot.active, "process");
+  const moved = moveToolRelative(layout, "files", "left", "solution", "before");
+  const slot = moved.toolAreas.left[0];
+  assert.deepEqual(slot.tools, ["files", "solution"]);
+  assert.equal(slot.visible, true);
+  assert.equal(slot.active, "solution");
 });
 
 test("moveToolRelative moves a tool to another slot or edge", () => {

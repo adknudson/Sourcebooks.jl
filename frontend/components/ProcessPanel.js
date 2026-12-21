@@ -14,7 +14,7 @@ const STATUS_LABELS = {
 
 /**
  * Package terminal with a status line and the controls that act on it. The
- * docked tool and the full-screen dialog share this component.
+ * Imports tool and the full-screen dialog share this component.
  *
  * @param {{
  *   pkg: { label: string, status: string, lines: string[] },

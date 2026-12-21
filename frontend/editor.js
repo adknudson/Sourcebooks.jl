@@ -381,14 +381,14 @@ function EditorApp() {
           pending.resolve(message);
         } else {
           pending.reject(new Error(
-            "Could not update the package environment. The previous files were restored. See the Process pane for details.",
+            "Could not update the package environment. The previous files were restored. See the package output in the Imports pane.",
           ));
         }
       }
     }
     const applying = importsApplyRef.current;
     if (applying?.job === message.job && message.status && message.status !== "running") {
-      finishImports(message.status === "ok" ? "" : "Could not apply imports. See the Process pane for details.");
+      finishImports(message.status === "ok" ? "" : "Could not apply imports. See the package output in the Imports pane.");
     } else if (applying?.job != null && applying.job < message.job) {
       finishImports("Could not confirm the import result. Check the saved imports before applying again.");
     }
@@ -1164,7 +1164,7 @@ function EditorApp() {
         environmentJobsRef.current.set(reply.job, { resolve, reject });
       });
       handlePackageMessage(reply);
-      showToolById("process");
+      showToolById("imports");
       request("get_pkg_state").then(handlePackageMessage).catch(() => {});
       return pending;
     },
@@ -1185,7 +1185,7 @@ function EditorApp() {
         if (reply.type !== "pkg_started") return finishImports();
         applying.job = reply.job;
         handlePackageMessage(reply);
-        showToolById("process");
+        showToolById("imports");
         request("get_pkg_state").then(handlePackageMessage).catch(() => {});
       } catch (err) {
         finishImports(err?.message || "Failed to update imports.");
@@ -1557,18 +1557,12 @@ function EditorApp() {
           requestPackages=${() => request("list_packages")}
           requestStatus=${requestImportStatus}
           statusRevision=${`${connected}:${pkgJobRef.current}:${pkg.status}`}
-          request=${request}
-          runEnvironmentAction=${runEnvironmentAction}
-          onEditProjectToml=${() => setProjectTomlOpen(true)}
-        />
-      `;
-    }
-    if (toolId === "process") {
-      return html`
-        <${ProcessPanel}
           pkg=${pkg}
           onCancel=${cancelPackage}
           onExpand=${() => setPkgExpanded(true)}
+          request=${request}
+          runEnvironmentAction=${runEnvironmentAction}
+          onEditProjectToml=${() => setProjectTomlOpen(true)}
         />
       `;
     }
@@ -1694,23 +1688,15 @@ function EditorApp() {
                       <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
                     </svg>
                   `
-              : toolId === "process"
+              : toolId === "imports"
                 ? html`
                     <svg class="sb-tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                       stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M4 7l5 5-5 5"/>
-                      <path d="M12 17h8"/>
+                      <path d="M12 3v11"/>
+                      <path d="m8 10 4 4 4-4"/>
+                      <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
                     </svg>
                   `
-                : toolId === "imports"
-                  ? html`
-                      <svg class="sb-tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M12 3v11"/>
-                        <path d="m8 10 4 4 4-4"/>
-                        <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
-                      </svg>
-                    `
                   : toolId === "variables"
                     ? html`
                         <span class="sb-tool-icon-braces" aria-hidden="true">

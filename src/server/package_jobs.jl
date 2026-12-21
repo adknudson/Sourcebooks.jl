@@ -267,7 +267,7 @@ end
 """
     import_sync_label(additions, removals)
 
-The Process pane label for one import sync.
+The package output label for one import sync.
 """
 function import_sync_label(additions, removals)
     parts = String[]

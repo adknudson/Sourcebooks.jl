@@ -3014,8 +3014,71 @@ button.sb-explorer-target > .sb-trace-tag {
 .sb-imports-panel {
   display: flex;
   flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.sb-imports-scroll {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
   gap: 0.65rem;
+  min-height: 0;
   padding: 0.7rem;
+  overflow-y: auto;
+}
+
+.sb-imports-scroll > * {
+  flex: 0 0 auto;
+}
+
+.sb-imports-resizer {
+  position: relative;
+  flex: 0 0 6px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.sb-imports-resizer::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 0.7rem;
+  bottom: 2px;
+  left: 0.7rem;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+.sb-imports-resizer:hover::before,
+.sb-imports-resizer:focus-visible::before {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.sb-imports-resizer:focus-visible {
+  outline: none;
+}
+
+.sb-imports-process {
+  flex: 0 0 auto;
+  min-height: 96px;
+  max-height: calc(100% - 102px);
+  padding: 0 0.7rem 0.7rem;
+  box-sizing: border-box;
+}
+
+.sb-imports-process .sb-process-panel {
+  height: 100%;
+  padding: 0;
+  gap: 0.4rem;
+}
+
+.sb-imports-process .sb-pkg-terminal {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
 }
 
 .sb-tool-intro {
