@@ -85,12 +85,10 @@ end
 function workspace_value_summaries(workspace::Workspace, symbols::AbstractVector{Symbol})
     values = WorkspaceValue[]
     for name in symbols
-        isdefined(workspace.mod, name) || continue
-        value = try
-            Base.invokelatest(() -> getfield(workspace.mod, name))
-        catch
-            continue
+        found, value = Base.invokelatest() do
+            isdefined(workspace.mod, name) ? (true, getfield(workspace.mod, name)) : (false, nothing)
         end
+        found || continue
         value_type = typeof(value)
         push!(values, WorkspaceValue(
             name,
@@ -179,9 +177,12 @@ end
 
 function value!(request::ValueRequest)
     workspace = require_workspace()
-    isdefined(workspace.mod, request.name) ||
-        throw(ArgumentError("The symbol has no bound value."))
-    return ValueResponse(Base.invokelatest(() -> getfield(workspace.mod, request.name)))
+    found, value = Base.invokelatest() do
+        isdefined(workspace.mod, request.name) ?
+            (true, getfield(workspace.mod, request.name)) : (false, nothing)
+    end
+    found || throw(ArgumentError("The symbol has no bound value."))
+    return ValueResponse(value)
 end
 
 function format_cell!(request::FormatCellRequest)

@@ -37,6 +37,10 @@ end
     @test first.runtime >= 0
     @test ws.outputs_by_cell[x_id] == 1
 
+    summaries = SourcebooksRunner.workspace_value_summaries(ws, [:x])
+    @test [summary.name for summary in summaries] == [:x]
+    @test summaries[1].value_type === Int
+
     y_id = uuid4()
     second = SourcebooksRunner.evaluate_cell!(ws, y_id, "y = x + 1", path)
     @test second.output == 2
