@@ -7,7 +7,7 @@ abstract type RunnerResponse end
 A structured failure for an expected runner error. `code` names the failure
 kind and `extra` holds operation-specific fields.
 """
-struct RunnerError
+struct RunnerError <: Exception
     code::String
     message::String
     extra::Dict{String,Any}
@@ -15,6 +15,8 @@ end
 
 RunnerError(code::AbstractString, message::AbstractString) =
     RunnerError(String(code), String(message), Dict{String,Any}())
+
+Base.showerror(io::IO, err::RunnerError) = print(io, err.message)
 
 struct ErrorResponse <: RunnerResponse
     error::RunnerError
@@ -41,12 +43,18 @@ struct CellSpec
     code::String
     path::String
     method_paths::Vector{Vector{Symbol}}
+    symbols::Vector{Symbol}
+    suppressed::Bool
 end
 
 function CellSpec(cell_id::UUID, code::AbstractString, path::AbstractString,
-    method_paths::AbstractVector=Vector{Vector{Symbol}}())
+    method_paths::AbstractVector=Vector{Vector{Symbol}}(),
+    symbols::AbstractVector=Symbol[];
+    suppressed::Bool=false,
+)
     paths = Vector{Symbol}[Symbol[Symbol(name) for name in path] for path in method_paths]
-    return CellSpec(cell_id, String(code), String(path), paths)
+    names = Symbol[Symbol(name) for name in symbols]
+    return CellSpec(cell_id, String(code), String(path), paths, names, suppressed)
 end
 
 struct RunCells <: RunnerRequest
@@ -92,6 +100,21 @@ struct OutputPageRequest <: RunnerRequest
     page::Int
 end
 
+"""
+    WorkspaceValue
+
+One bound value summary returned with a successful cell result. `value_type` is
+the runtime type, the previews are compact text, and `too_large` reports
+whether a visual editor should reject the value.
+"""
+struct WorkspaceValue
+    name::Symbol
+    value_type::Any
+    type_preview::Union{Nothing,String}
+    preview::Union{Nothing,String}
+    too_large::Bool
+end
+
 struct WorkspaceOpened <: RunnerResponse end
 struct WorkspaceReset <: RunnerResponse end
 struct WorkspaceCleared <: RunnerResponse end
@@ -114,6 +137,7 @@ struct CellResult
     error::Union{Nothing,RunnerError}
     logs::Vector{CellLog}
     runtime::Float64
+    values::Vector{WorkspaceValue}
 end
 
 struct RunResponse <: RunnerResponse
@@ -129,5 +153,24 @@ struct DocsResponse <: RunnerResponse
 end
 
 struct OutputPageResponse <: RunnerResponse
+    output::Any
+end
+
+struct ValueRequest <: RunnerRequest
+    name::Symbol
+end
+
+ValueRequest(name::AbstractString) = ValueRequest(Symbol(name))
+
+struct ValueResponse <: RunnerResponse
+    value::Any
+end
+
+struct FormatCellRequest <: RunnerRequest
+    cell_id::UUID
+    table_rows::Int
+end
+
+struct FormatCellResponse <: RunnerResponse
     output::Any
 end

@@ -174,7 +174,17 @@ function session_read(session::Session, kind::AbstractString, data::AbstractDict
         page = required_int_field(data, "page")
         0 <= page <= div(typemax(Int), TABLE_PAGE_ROWS) ||
             throw(ArgumentError("Invalid page index."))
-        value = visible_cell_output(session, get_cell(session, cell_id))
+        cell = get_cell(session, cell_id)
+        if is_remote(session)
+            visible_cell_output(session, cell) === nothing &&
+                throw(ArgumentError("Cell has no table output."))
+            response = runner_call_or_error(session,
+                SourcebooksRunner.OutputPageRequest(cell_id, page))
+            response isa SourcebooksRunner.OutputPageResponse ||
+                throw(ArgumentError("The runner did not return an output page."))
+            return Dict{String,Any}("type" => "output_page", "output" => response.output)
+        end
+        value = visible_cell_output(session, cell)
         output = Base.invokelatest() do
             value !== nothing && Tables.istable(value) ||
                 throw(ArgumentError("Cell has no table output."))
@@ -185,17 +195,31 @@ function session_read(session::Session, kind::AbstractString, data::AbstractDict
         code = required_string(data, "code")
         offset = required_int_field(data, "pos")
         operators = something(optional_bool_field(data, "operators"), false)
-        payload = Base.invokelatest(
-            completions_payload, code, offset, session.workspace, session.root;
-            operators=operators,
-        )
+        payload = if is_remote(session)
+            response = runner_call_or_error(session,
+                SourcebooksRunner.CompleteRequest(code, offset; operators=operators))
+            response isa SourcebooksRunner.CompleteResponse ?
+                response.payload : Dict{String,Any}()
+        else
+            Base.invokelatest(
+                completions_payload, code, offset, session.workspace, session.root;
+                operators=operators,
+            )
+        end
         response = Dict{String,Any}("type" => "completions")
         merge!(response, payload)
         return response
     elseif kind == "docs"
         # An empty query is a no-op, so the pane can clear without an error.
         query = something(optional_string_field(data, "query"), "")
-        payload = Base.invokelatest(docs_payload, session.workspace, query)
+        payload = if is_remote(session)
+            response = runner_call_or_error(session,
+                SourcebooksRunner.DocsRequest(query))
+            response isa SourcebooksRunner.DocsResponse ?
+                response.payload : Dict{String,Any}()
+        else
+            Base.invokelatest(docs_payload, session.workspace, query)
+        end
         response = Dict{String,Any}("type" => "docs")
         merge!(response, payload)
         return response

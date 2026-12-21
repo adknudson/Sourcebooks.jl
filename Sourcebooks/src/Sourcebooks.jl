@@ -6,9 +6,10 @@ using Dates
 using Random
 using PrecompileTools: @compile_workload
 using RelocatableFolders: @path
-using SourcebooksEngine
-import SourcebooksEngine: session_state_payload, worker_read
-import SourcebooksRunner
+using ExpressionExplorer
+using PlutoDependencyExplorer
+using SourcebooksVisualEditorInterface
+using SourcebooksRunner
 import Base64
 import HTTP
 import JSON
@@ -17,12 +18,16 @@ import Malt
 import Markdown
 import MIMEs
 import MsgPack
+import JuliaSyntax
 import Pkg
 import REPL
+import Runic
+import Tables
 
 include_dependency("../Project.toml")
 const SOURCEBOOKS_VERSION = pkgversion(@__MODULE__)
 
+include("model/model.jl")
 include("packages.jl")
 include("server/server.jl")
 
@@ -64,6 +69,43 @@ export CatalogEntry, catalog, has_visual_editor
             ),
         ),
     ))
+end
+
+@compile_workload begin
+    # Keep this workload free of side effects. It precompiles the parser, the
+    # topology analysis, the first project open, and the first cell and sheet
+    # reorder actions. Starting a server would bind a port.
+    cells = [
+        Cell("x = 1"; sheet="sheet1.jl"),
+        Cell("y = x + 1"; sheet="sheet1.jl"),
+        Cell("table = (left = [1, 2], right = [3, 4])"; sheet="report.jl", layer=:summary),
+    ]
+    analyze(cells; sheet_order=["sheet1.jl", "report.jl"])
+    syntax_diagnostics("x = (1 + 2")
+    format_cell_code("x=1+2")
+    example_root = joinpath(@__DIR__, "..", "..", "examples", "reactive_project")
+    if isdir(example_root)
+        for (dir, _, files) in walkdir(example_root), file in files
+            include_dependency(joinpath(dir, file))
+        end
+        session = open_project(read_project_files(example_root))
+        cache = PayloadCache()
+        payload_id = UUID("00000000-0000-4000-8000-000000000000")
+        session_state_payload(payload_id, session; cache=cache)
+        session_action!(session, "move_cell", Dict{String,Any}(
+            "cell_id" => "20000000-0000-4000-8000-000000000004",
+            "index" => 1,
+        ))
+        session_action!(session, "move_sheet", Dict{String,Any}(
+            "name" => "summary.jl",
+            "index" => 1,
+        ))
+        session_state_payload(payload_id, session; cache=cache)
+        # A temporary target warms project saving without leaving files behind.
+        mktempdir() do target
+            save_project(session, target)
+        end
+    end
 end
 
 function maybe_show_welcome_banner()

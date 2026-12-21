@@ -2,7 +2,7 @@ function runner_call(worker, request::SourcebooksRunner.RunnerRequest)
     try
         return Malt.remote_eval_fetch(
             worker,
-            :(SourcebooksEngine.runner_handle_request($request)),
+            :(SourcebooksRunner.handle_request($request)),
         )
     catch err
         throw(worker_call_error(err))
@@ -16,6 +16,16 @@ function runner_worker_error(error::SourcebooksRunner.RunnerError)
     )
     merge!(payload, error.extra)
     return WorkerActionError(payload)
+end
+
+function session_backend(running::RunningSession)
+    return function (request)
+        return lock(running.worker_lock) do
+            project_worker_call(running) do worker
+                runner_call(worker, request)
+            end
+        end
+    end
 end
 
 """

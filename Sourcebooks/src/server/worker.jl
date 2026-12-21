@@ -51,7 +51,7 @@ end
     start_project_worker()
 
 Start one Malt worker in the server's boot environment. The worker loads
-SourcebooksEngine there, then points itself at a workbook project.
+`SourcebooksRunner` there, then serves typed runner requests.
 """
 function start_project_worker()
     boot = Base.active_project()
@@ -60,7 +60,7 @@ function start_project_worker()
     ))
     worker = Malt.Worker(exeflags=["--project=" * boot])
     try
-        Malt.remote_eval_fetch(worker, :(using SourcebooksEngine))
+        Malt.remote_eval_fetch(worker, :(using SourcebooksRunner))
     catch
         stop_project_worker(worker)
         rethrow()
@@ -102,38 +102,6 @@ function stop_running_session!(running::RunningSession)
     end
 end
 
-function call_worker_open(worker, id::UUID, root::AbstractString)
-    result = try
-        Malt.remote_eval_fetch(worker, :(SourcebooksEngine.worker_open($(string(id)), $root)))
-    catch err
-        throw(worker_call_error(err))
-    end
-    result["ok"] || throw(WorkerActionError(result["error"]))
-    return result["snapshot"]
-end
-
-function call_worker_apply(worker, kind::AbstractString, data::AbstractDict)
-    return Malt.remote_eval_fetch(
-        worker,
-        :(SourcebooksEngine.worker_apply($(String(kind)), $data)),
-    )
-end
-
-function call_worker_read(worker, kind::AbstractString, data::AbstractDict)
-    return Malt.remote_eval_fetch(
-        worker,
-        :(SourcebooksEngine.worker_read($(String(kind)), $data)),
-    )
-end
-
-function call_worker_ping(worker)
-    return Malt.remote_eval_fetch(worker, :(SourcebooksEngine.worker_ping()))
-end
-
-function call_worker_snapshot(worker)
-    return Malt.remote_eval_fetch(worker, :(SourcebooksEngine.worker_snapshot()))
-end
-
 function current_worker(running::RunningSession)
     return lock(running.lock) do
         running.closed && throw(ArgumentError("The project is closed."))
@@ -160,19 +128,19 @@ end
 
 function worker_read(running::RunningSession, kind::AbstractString, data::AbstractDict)
     return lock(running.worker_lock) do
-        result = project_worker_call(running) do worker
-            call_worker_read(worker, kind, data)
-        end
-        result["ok"] || throw(WorkerActionError(result["error"]))
-        return result["payload"]
+        session = running.session
+        session === nothing &&
+            throw(WorkerLostError("The project worker stopped. Restart the project."))
+        return session_read(session, kind, data)
     end
 end
 
 """
     restart_worker!(running, session_id)
 
-Open the saved project in a new worker and return its structural frame. Edits
-wait until the new worker is ready. If open fails, keep the current worker.
+Open a new worker workspace and hydrate it from the server session model. A
+new project creates the server session first. An existing session keeps its
+model and reruns it on the new worker.
 """
 function restart_worker!(running::RunningSession, session_id::UUID)
     return lock(running.worker_lock) do
@@ -181,23 +149,50 @@ function restart_worker!(running::RunningSession, session_id::UUID)
             throw(ArgumentError("Save the project before reloading its environment. The last save failed."))
         end
         worker = start_project_worker()
-        frame = try
+        frame = nothing
+        session = running.session
+        try
             lock(running.lock) do
                 running.closed && throw(ArgumentError("The project is closed."))
                 running.starting = worker
             end
-            snapshot = call_worker_open(worker, session_id, running.root)
-            lock(running.lock) do
-                running.closed && throw(ArgumentError("The project is closed."))
-                if !isempty(running.payload)
-                    running.version += 1
-                    running.seq += 1
+            backend = request -> runner_call(worker, request)
+            if session === nothing
+                session = open_remote_project(running.root, backend)
+                payload = session_state_payload(session_id, session;
+                    cache=running.payload_cache)
+                frame = lock(running.lock) do
+                    running.closed && throw(ArgumentError("The project is closed."))
+                    install_payload!(running, payload)
+                    running.session = session
+                    running.worker = worker
+                    running.starting = nothing
+                    running.save_error = nothing
+                    return current_session_frame_unlocked(session_id, running)
                 end
-                install_payload!(running, snapshot)
-                running.worker = worker
-                running.starting = nothing
-                running.save_error = nothing
-                return current_session_frame_unlocked(session_id, running)
+            else
+                old_backend = session.backend
+                set_backend!(session, backend)
+                try
+                    restart!(session)
+                catch
+                    set_backend!(session, old_backend)
+                    rethrow()
+                end
+                payload = session_state_payload(session_id, session;
+                    cache=running.payload_cache)
+                frame = lock(running.lock) do
+                    running.closed && throw(ArgumentError("The project is closed."))
+                    if !isempty(running.payload)
+                        running.version += 1
+                        running.seq += 1
+                    end
+                    install_payload!(running, payload)
+                    running.worker = worker
+                    running.starting = nothing
+                    running.save_error = nothing
+                    return current_session_frame_unlocked(session_id, running)
+                end
             end
         catch
             closed = lock(running.lock) do
@@ -208,6 +203,7 @@ function restart_worker!(running::RunningSession, session_id::UUID)
             closed && throw(ArgumentError("The project is closed."))
             rethrow()
         end
+        set_backend!(session, session_backend(running))
         stop_project_worker(old)
         return frame
     end

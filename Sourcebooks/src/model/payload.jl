@@ -101,6 +101,9 @@ function blocking_cells(session::Session, cell::Cell)
     end)
 end
 
+runtime_error_type(err::RemoteCellError) = err.error_type
+runtime_error_type(err) = string(nameof(typeof(err)))
+
 function cell_error_payload(session::Session, cell::Cell, status::Symbol)
     if haskey(session.diagnostics, cell.id)
         err = session.diagnostics[cell.id]
@@ -110,7 +113,7 @@ function cell_error_payload(session::Session, cell::Cell, status::Symbol)
             string(typeof(err))
         end
         return Dict(
-            "type" => string(nameof(typeof(err))),
+            "type" => runtime_error_type(err),
             "message" => truncate_text(message),
             "cells" => [string(source.id) for source in diagnostic_cells(session, cell, err)],
         )
@@ -152,6 +155,7 @@ end
 
 function visible_cell_output(session::Session, cell::Cell)
     get(session.statuses, cell.id, :error) === :ok || return nothing
+    is_remote(session) && return get(session.outputs, cell.id, nothing)
     suppresses_output(cell.code) && return nothing
     return get(session.outputs, cell.id, nothing)
 end
@@ -174,6 +178,7 @@ end
 function rendered_cell_output(session::Session, cell::Cell,
     cache::Union{Nothing,PayloadCache}=nothing; table_rows::Int=TABLE_PAGE_ROWS,
 )
+    is_remote(session) && return visible_cell_output(session, cell)
     value = visible_cell_output(session, cell)
     value === nothing && return nothing
     cache === nothing && return render_cell_value(session, cell, value; table_rows=table_rows)
@@ -266,7 +271,14 @@ function catalog_state_payload(session::Session,
     for entry in entries
         type_preview = nothing
         preview = nothing
-        if entry.value_type !== nothing
+        if is_remote(session)
+            summary = find_value_summary(session, entry.cell, entry.name)
+            if summary !== nothing
+                push!(seen, entry.name)
+                type_preview = summary.type_preview
+                preview = summary.preview
+            end
+        elseif entry.value_type !== nothing
             push!(seen, entry.name)
             if cache === nothing
                 type_preview = catalog_preview(entry.value_type)
@@ -294,6 +306,7 @@ function catalog_state_payload(session::Session,
 end
 
 function prune_payload_cache!(cache::PayloadCache, session::Session)
+    is_remote(session) && return cache
     filter!(cache.rendered) do pair
         id, entry = pair
         haskey(session.cells, id) || return false
@@ -496,11 +509,18 @@ const PRINT_TABLE_ROWS = 501 * TABLE_PAGE_ROWS
 function print_card_payload(session::Session, id::UUID)
     cell = get_cell(session, id)
     status = get(session.statuses, id, :error)
+    output = if is_remote(session)
+        status === :ok || suppresses_output(cell.code) ? nothing :
+            runner_call_or_error(session,
+                SourcebooksRunner.FormatCellRequest(id, PRINT_TABLE_ROWS)).output
+    else
+        rendered_cell_output(session, cell; table_rows=PRINT_TABLE_ROWS)
+    end
     return Dict(
         "id" => string(id),
         "metadata" => Dict(key => cell.metadata[key] for key in ("title", "width") if haskey(cell.metadata, key)),
         "definitions" => [string(sym) for sym in inspect(session, id).definitions],
-        "output" => rendered_cell_output(session, cell; table_rows=PRINT_TABLE_ROWS),
+        "output" => output,
         "error" => cell_error_payload(session, cell, status),
     )
 end

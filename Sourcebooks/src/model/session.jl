@@ -107,7 +107,7 @@ mutable struct Session
     project::ProjectFile
     sheets::Vector{SheetFile}
     topology::ProjectTopology
-    workspace::Module
+    workspace::Any
     cells::Dict{UUID,Cell}
     statuses::Dict{UUID,Symbol}
     outputs::Dict{UUID,Any}
@@ -122,7 +122,11 @@ mutable struct Session
     saved_sheets::Set{String}
     run_counter::Int
     output_runs::Dict{UUID,Int}
+    backend::Any
+    value_summaries::Dict{UUID,Vector{WorkspaceValue}}
 end
+
+is_remote(s::Session) = s.backend !== nothing
 
 """
     all_cells(s)
@@ -377,6 +381,8 @@ function evaluate_project(source::ProjectSource, cells::Dict{UUID,Cell},
         Set(source.project.includes),
         0,
         Dict{UUID,Int}(),
+        nothing,
+        Dict{UUID,Vector{WorkspaceValue}}(),
     )
     evaluation_started = time_ns()
     session.import_error = evaluate_imports!(session)
@@ -402,11 +408,13 @@ Static diagnostics stay in place, while runtime outputs, errors, method records,
 and timings are cleared before the pass.
 """
 function restart!(s::Session)
+    is_remote(s) && return apply_change!(s; project=s.project, sheets=s.sheets, reimport=true)
     evaluation_started = time_ns()
     s.workspace = new_workspace(s.project.name)
     s.statuses = copy(s.topology.statuses)
     s.outputs = Dict{UUID,Any}()
     s.output_runs = Dict{UUID,Int}()
+    s.value_summaries = Dict{UUID,Vector{WorkspaceValue}}()
     s.logs = Dict{UUID,Vector{CellLog}}()
     # Parse, layer, and cycle diagnostics still describe cells that do not run.
     s.diagnostics = copy(s.topology.diagnostics)
@@ -757,6 +765,7 @@ function apply_change!(s::Session;
     reimport::Bool=false,
 )
     plan = plan_change(s; project, sheets, seeds, reimport)
+    is_remote(s) && return apply_remote_change!(s, plan)
     execution = plan.execution
     stats = plan.stats
     evaluation_started = time_ns()
@@ -843,6 +852,7 @@ function apply_change!(s::Session;
     s.statuses = statuses
     s.outputs = outputs
     s.output_runs = output_runs
+    s.value_summaries = plan.value_summaries
     s.logs = logs
     s.diagnostics = diagnostics
     s.definitions = plan.definitions
@@ -1356,6 +1366,13 @@ function inspect(s::Session, id::UUID)
 end
 
 function workspace_binding(s::Session, name::Symbol)
+    if is_remote(s)
+        try
+            return (true, value(s, name))
+        catch
+            return (false, nothing)
+        end
+    end
     # The caller can still be in the world from before the session ran.
     return Base.invokelatest() do
         isdefined(s.workspace, name) || return (false, nothing)
@@ -1431,6 +1448,12 @@ function value(s::Session, name::Symbol)
 
     status = get(s.statuses, id, :error)
     status === :ok || throw(ValueUnavailableError(name, status, status_detail(s, id)))
+    if is_remote(s)
+        response = runner_call_or_error(s, SourcebooksRunner.ValueRequest(name))
+        response isa SourcebooksRunner.ValueResponse ||
+            throw(ValueUnavailableError(name, status, "The runner did not return a value."))
+        return response.value
+    end
     has_value, symbol_value = workspace_binding(s, name)
     has_value || throw(ValueUnavailableError(
         name, status, "Cell $(id) is :ok but the workspace has no binding for $(repr(name)).",

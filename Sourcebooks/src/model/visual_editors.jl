@@ -1,10 +1,21 @@
 function visual_current_value(s::Session, name::Symbol)
+    is_remote(s) && return value(s, name)
     return Base.invokelatest() do
         isdefined(s.workspace, name) || throw(ArgumentError(
             "The symbol has no bound value.",
         ))
         return getfield(s.workspace, name)
     end
+end
+
+function visual_value_is_too_large(s::Session, name::Symbol)
+    if is_remote(s)
+        cell_id = get(s.symbol_links, name, nothing)
+        cell_id === nothing && return true
+        summary = find_value_summary(s, cell_id, name)
+        return summary === nothing || summary.too_large
+    end
+    return Base.invokelatest(() -> visual_value_too_large(getfield(s.workspace, name)))
 end
 
 """
@@ -100,8 +111,7 @@ function visual_edit_check(s::Session, entry::CatalogEntry)
         return visual_edit_unavailable("This visual editor is not available yet.")
     end
 
-    current = Base.invokelatest(() -> getfield(s.workspace, entry.name))
-    visual_value_too_large(current) &&
+    visual_value_is_too_large(s, entry.name) &&
         return visual_edit_unavailable("The value is too large to edit visually.")
     return (editable=true, reason=nothing, const_binding=const_binding)
 end

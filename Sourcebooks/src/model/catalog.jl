@@ -36,8 +36,25 @@ function catalog_has_method(s::Session, cell::Cell, bound)
     return any(method -> method in recorded, methods(bound, s.workspace))
 end
 
+function find_value_summary(session::Session, cell_id::UUID, name::Symbol)
+    for summary in get(session.value_summaries, cell_id, SourcebooksRunner.WorkspaceValue[])
+        summary.name === name && return summary
+    end
+    return nothing
+end
+
 function catalog_entry(s::Session, cell::Cell, name::Symbol, status::Symbol)
     value_type = nothing
+    if is_remote(s)
+        if status === :ok
+            summary = find_value_summary(s, cell.id, name)
+            summary === nothing && return nothing
+            value_type = summary.value_type
+        end
+        editor = value_type === nothing ? nothing :
+                 Base.invokelatest(visual_editor, value_type)
+        return CatalogEntry(name, cell.id, cell.sheet, cell.layer, value_type, status, editor)
+    end
     if status === :ok
         isdefined(s.workspace, name) || return nothing
         bound = getfield(s.workspace, name)

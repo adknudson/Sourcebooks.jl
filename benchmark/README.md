@@ -135,8 +135,8 @@ the worker. The output page fetch uses a table built by the fixture copy.
 
 The precompile work from PR #122 stays. The runner workload warms project
 opening, snapshot rendering, cell and sheet reorder, and saving to a temporary
-directory. The split into `SourcebooksEngine` is temporary and the refactor
-replaces it with `SourcebooksRunner`.
+directory. The server model now lives in `Sourcebooks`, and project workers
+load only `SourcebooksRunner`.
 
 ## Reading the numbers
 

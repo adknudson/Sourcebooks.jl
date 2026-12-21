@@ -10,7 +10,7 @@
 
     forbidden = Set((
         "HTTP", "Malt", "Pkg", "JSON", "MIMEs", "MsgPack", "RelocatableFolders",
-        "Sourcebooks", "SourcebooksEngine",
+        "Sourcebooks",
     ))
     @test isempty(intersect(deps, forbidden))
 
@@ -18,7 +18,6 @@
         endswith(file, ".jl") || continue
         source = read(file, String)
         @test !occursin(r"^\s*(?:using|import)\s+Sourcebooks\b"m, source)
-        @test !occursin("SourcebooksEngine", source)
     end
 end
 

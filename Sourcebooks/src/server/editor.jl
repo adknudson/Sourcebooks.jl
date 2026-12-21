@@ -85,7 +85,22 @@ function editor_error_message(err, request_id)
             "code" => "invalid_argument",
             "message" => err.msg,
         ), request_id)
+    elseif err isa CellFormatError
+        return with_request_id(Dict{String,Any}(
+            "type" => "error",
+            "code" => "format_error",
+            "message" => err.message,
+            "diagnostics" => [copy(diagnostic) for diagnostic in err.diagnostics],
+        ), request_id)
     elseif err isa WorkerActionError
+        payload = Dict{String,Any}(
+            "type" => "error",
+            "code" => err.code,
+            "message" => err.message,
+        )
+        merge!(payload, err.extra)
+        return with_request_id(payload, request_id)
+    elseif err isa SourcebooksRunner.RunnerError
         payload = Dict{String,Any}(
             "type" => "error",
             "code" => err.code,
@@ -120,32 +135,57 @@ function worker_mutate!(state::ServerState, session_id::UUID, running::RunningSe
     package_job::Union{Nothing,Int}=nothing,
 )
     started = time_ns()
-    frame, extra, error = lock(running.worker_lock) do
+    frame = nothing
+    extra = Dict{String,Any}()
+    error = nothing
+    lock(running.worker_lock) do
         waited = (time_ns() - started) / 1e9
         kind == "set_imports" && check_import_job(running, package_job)
         if kind == "restart_project" && !worker_alive(current_worker(running))
-            return restart_worker!(running, session_id), Dict{String,Any}(), nothing
+            frame = restart_worker!(running, session_id)
+            return
         end
-        result = project_worker_call(running) do worker
-            call_worker_apply(worker, kind, data)
+        session = running.session
+        session === nothing &&
+            throw(WorkerLostError("The project worker stopped. Restart the project."))
+        save_error = nothing
+        try
+            extra = session_action!(session, kind, data)
+        catch err
+            if err isa InterruptException
+                message = "Evaluation was interrupted. The project was not saved."
+                error = WorkerActionError(Dict(
+                    "kind" => "interrupted",
+                    "message" => message,
+                ))
+                save_error = message
+            else
+                rethrow()
+            end
         end
-        error = result["ok"] ? nothing : WorkerActionError(result["error"])
-        haskey(result, "snapshot") || throw(error)
-        save_error = result["save_error"]
+        kind == "restart_project" && empty!(running.payload_cache)
+        if save_error === nothing && kind != "restart_project"
+            try
+                save_project(session)
+            catch err
+                err isa InterruptException && rethrow()
+                save_error = sprint(showerror, err)
+            end
+        end
+        payload = session_state_payload(session_id, session;
+            cache=running.payload_cache)
         frame = lock(running.lock) do
             running.closed && throw(ArgumentError("The project is closed."))
             if kind != "restart_project" || save_error !== nothing
                 running.save_error = save_error
                 save_error === nothing && (running.last_saved = timestamp())
             end
-            return begin_revision!(session_id, running, running.payload, result["snapshot"])
+            return begin_revision!(session_id, running, running.payload, payload)
         end
-        extra = get(result, "extra", Dict{String,Any}())
         if kind == "restart_project" && waited >= RESTART_WAIT_REPORT_SECONDS
             extra["wait_seconds"] = round(waited; digits=2)
         end
         error === nothing && save_error !== nothing && (error = SaveFailedError(save_error))
-        return frame, extra, error
     end
     broadcast_session!(state, session_id, frame; exclude_client=sender_id)
     broadcast_home!(state)

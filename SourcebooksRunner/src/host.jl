@@ -53,12 +53,67 @@ function workspace_import_path(workspace::Workspace, module_name::String)
     return joinpath(workspace.root, "src", module_name * ".jl")
 end
 
-function formatted_cell_output(result::CellRunResult)
+function catalog_preview_text(value)
+    try
+        preview = Base.invokelatest(compact_value_preview, value, 120)
+        return String(strip(replace(preview, r"\s+" => " ")))
+    catch err
+        err isa InterruptException && rethrow()
+        return nothing
+    end
+end
+
+function safe_type_supported(T)
+    if T isa TypeVar
+        return true
+    elseif T isa UnionAll
+        return safe_type_supported(T.body)
+    elseif T isa Union
+        return all(safe_type_supported, Base.uniontypes(T))
+    elseif T isa DataType
+        owner = Base.typename(T).module
+        (owner === Core || owner === Base) || return false
+        return all(safe_type_supported, T.parameters)
+    end
+    return false
+end
+
+function serializable_value_type(T)
+    return safe_type_supported(T) ? T : nothing
+end
+
+function workspace_value_summaries(workspace::Workspace, symbols::AbstractVector{Symbol})
+    values = WorkspaceValue[]
+    for name in symbols
+        isdefined(workspace.mod, name) || continue
+        value = try
+            Base.invokelatest(() -> getfield(workspace.mod, name))
+        catch
+            continue
+        end
+        value_type = typeof(value)
+        push!(values, WorkspaceValue(
+            name,
+            serializable_value_type(value_type),
+            catalog_preview_text(value_type),
+            catalog_preview_text(value),
+            visual_value_too_large(value),
+        ))
+    end
+    return values
+end
+
+function formatted_cell_output(workspace::Workspace, result::CellRunResult;
+    suppressed::Bool=false, table_rows::Int=TABLE_PAGE_ROWS,
+)
     result.status === :ok || return nothing
+    suppressed && return nothing
     value = result.output
     value === nothing && return nothing
-    value isa Function && !isempty(result.methods) && return function_output(value)
-    return render_cell_output(value)
+    if value isa Function && !isempty(result.methods)
+        return Base.invokelatest(function_output, value)
+    end
+    return render_cell_output(value; table_rows=table_rows)
 end
 
 function open_workspace!(request::OpenWorkspace)
@@ -100,13 +155,16 @@ function run_cells!(request::RunCells)
             sprint(showerror, result.failure),
             Dict{String,Any}("type" => string(nameof(typeof(result.failure)))),
         )
+        values = result.status === :ok ?
+            workspace_value_summaries(workspace, spec.symbols) : WorkspaceValue[]
         push!(results, CellResult(
             spec.cell_id,
             result.status,
-            formatted_cell_output(result),
+            formatted_cell_output(workspace, result; suppressed=spec.suppressed),
             error,
             result.logs,
             result.runtime,
+            values,
         ))
         result.status === :ok || break
     end
@@ -130,12 +188,32 @@ function output_page!(request::OutputPageRequest)
     return OutputPageResponse(output_page(workspace, request.cell_id, request.page))
 end
 
+function value!(request::ValueRequest)
+    workspace = require_workspace()
+    isdefined(workspace.mod, request.name) ||
+        throw(ArgumentError("The symbol has no bound value."))
+    return ValueResponse(Base.invokelatest(() -> getfield(workspace.mod, request.name)))
+end
+
+function format_cell!(request::FormatCellRequest)
+    workspace = require_workspace()
+    haskey(workspace.outputs_by_cell, request.cell_id) || return FormatCellResponse(nothing)
+    value = workspace.outputs_by_cell[request.cell_id]
+    value === nothing && return FormatCellResponse(nothing)
+    if value isa Function && haskey(workspace.methods_by_cell, request.cell_id)
+        return FormatCellResponse(Base.invokelatest(function_output, value))
+    end
+    return FormatCellResponse(render_cell_output(value; table_rows=request.table_rows))
+end
+
 dispatch_request(request::OpenWorkspace) = open_workspace!(request)
 dispatch_request(request::ResetWorkspace) = reset_workspace!(request)
 dispatch_request(request::RunCells) = run_cells!(request)
 dispatch_request(request::CompleteRequest) = complete!(request)
 dispatch_request(request::DocsRequest) = docs!(request)
 dispatch_request(request::OutputPageRequest) = output_page!(request)
+dispatch_request(request::ValueRequest) = value!(request)
+dispatch_request(request::FormatCellRequest) = format_cell!(request)
 dispatch_request(request::ClearWorkspace) = begin
     clear_workspace!(require_workspace();
         symbols=Set{Symbol}(request.symbols),

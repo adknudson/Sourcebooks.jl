@@ -117,22 +117,20 @@ julia --startup-file=no --project=examples/reactive_project -e 'using ReactivePr
 
 ## Development
 
-The repository holds four packages:
+The repository holds three packages:
 
 ```text
 Sourcebooks/
-SourcebooksEngine/
 SourcebooksRunner/
 SourcebooksVisualEditorInterface/
 ```
 
-`Sourcebooks` is the public package and server process. `SourcebooksRunner`
-holds worker execution, output formatting, workspace queries, and the typed
-request and response protocol for project workers. It does not depend on the
-server or its HTTP, worker, and package-management dependencies.
-`SourcebooksEngine` holds the current workbook engine and worker-facing code.
-`Sourcebooks` loads the engine for its own API, and project workers load
-`SourcebooksEngine`, which loads `SourcebooksRunner`.
+`Sourcebooks` is the public package and server process. It owns the notebook
+model, project files, topology, reactive plan, payloads, and editor routes.
+`SourcebooksRunner` holds worker execution, output formatting, workspace
+queries, and the typed request and response protocol. It does not depend on the
+server or its HTTP, worker, and package-management dependencies. Project
+workers load only `SourcebooksRunner`.
 
 Run the package tests from the repository root:
 

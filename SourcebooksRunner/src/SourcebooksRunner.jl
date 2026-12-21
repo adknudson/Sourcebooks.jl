@@ -46,8 +46,10 @@ export worker_boot_project, worker_set_project
 export RunnerRequest, RunnerResponse, RunnerError, ErrorResponse
 export OpenWorkspace, CellSpec, RunCells, ClearWorkspace, ResetWorkspace
 export CloseWorkspace, Ping, CompleteRequest, DocsRequest, OutputPageRequest
+export ValueRequest, FormatCellRequest
 export WorkspaceOpened, WorkspaceReset, WorkspaceCleared, WorkspaceClosed, Pong
-export CellResult, RunResponse, CompleteResponse, DocsResponse, OutputPageResponse
+export CellResult, WorkspaceValue, RunResponse, CompleteResponse, DocsResponse, OutputPageResponse
+export ValueResponse, FormatCellResponse
 export handle_request
 
 end
