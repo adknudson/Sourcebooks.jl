@@ -148,6 +148,7 @@ const diagnosticGutterPlugin = ViewPlugin.fromClass(DiagnosticGutterMarkers);
  *   cellId: string,
  *   group?: string,
  *   localCode: string,
+ *   visible?: boolean,
  *   readOnly?: boolean,
  *   focusAfterCreation?: boolean,
  *   placeholderText?: string,
@@ -172,6 +173,7 @@ export function CellInput({
   cellId,
   group = "",
   localCode,
+  visible = true,
   readOnly = false,
   focusAfterCreation = false,
   placeholderText = "Enter Julia code…",
@@ -476,6 +478,20 @@ export function CellInput({
       effects: readOnlyCompartmentRef.current.reconfigure(EditorState.readOnly.of(readOnly)),
     });
   }, [readOnly]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    if (!visible) {
+      const active = document.activeElement;
+      if (active && typeof active.blur === "function" &&
+          hostRef.current?.contains(active)) {
+        active.blur();
+      }
+      return;
+    }
+    view.requestMeasure();
+  }, [visible]);
 
   useLayoutEffect(() => {
     const view = viewRef.current;

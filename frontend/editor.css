@@ -1478,6 +1478,10 @@ button.sb-explorer-target > .sb-trace-tag {
   border-radius: 0 0 9px 0;
 }
 
+.sb-cell-input-wrap[hidden] {
+  display: none;
+}
+
 .sb-cm-host .cm-editor {
   font-family: var(--mono);
   font-size: 0.88rem;
