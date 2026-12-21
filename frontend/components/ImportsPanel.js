@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import htm from "htm";
 import { ImportsEditor } from "./ImportsEditor.js";
 import { PackageVersionControls } from "./PackageVersionControls.js";
+import { ProcessPanel } from "./ProcessPanel.js";
 
 const html = htm.bind(h);
 
@@ -22,6 +23,9 @@ const html = htm.bind(h);
  *   requestPackages: () => Promise<any>,
  *   requestStatus?: (text: string) => Promise<any>,
  *   statusRevision?: string,
+ *   pkg?: { label: string, status: string, lines: string[] },
+ *   onCancel?: () => void,
+ *   onExpand?: (() => void) | null,
  *   request?: (type: string, payload?: any) => Promise<any>,
  *   runEnvironmentAction?: (type: string, payload?: any) => Promise<any>,
  *   onEditProjectToml?: (() => void) | null,
@@ -38,6 +42,9 @@ export function ImportsPanel({
   requestPackages,
   requestStatus,
   statusRevision,
+  pkg = null,
+  onCancel = null,
+  onExpand = null,
   request,
   runEnvironmentAction,
   onEditProjectToml = null,
@@ -148,6 +155,18 @@ export function ImportsPanel({
           </button>
         </div>
       </form>
+
+      ${pkg && onCancel
+        ? html`
+            <section class="sb-imports-process" aria-label="Package output">
+              <${ProcessPanel}
+                pkg=${pkg}
+                onCancel=${onCancel}
+                onExpand=${onExpand}
+              />
+            </section>
+          `
+        : null}
 
       <section class="sb-package-list" aria-label="Installed packages">
         <h3>Packages</h3>

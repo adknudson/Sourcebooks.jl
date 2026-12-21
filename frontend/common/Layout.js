@@ -16,10 +16,10 @@ export const MIN_SLOT_FRACTION = 0.08;
 export const EDGES = ["left", "right", "bottom"];
 
 /**
- * Tool ids from retired test and debugging panes. Stored layouts drop these
+ * Tool ids from retired panes and debugging tools. Stored layouts drop these
  * ids so old layouts do not keep showing unknown panes.
  */
-const RETIRED_TOOL_IDS = new Set(["test", "tests", "debug", "debugger", "explorer"]);
+const RETIRED_TOOL_IDS = new Set(["test", "tests", "debug", "debugger", "explorer", "process"]);
 
 function isRetiredToolId(toolId) {
   return RETIRED_TOOL_IDS.has(String(toolId).toLowerCase());
@@ -28,7 +28,7 @@ function isRetiredToolId(toolId) {
 /**
  * Static tool descriptors. A tool that is not in this list is unknown to the
  * shell, but the model still preserves it so a saved layout stays stable when
- * a tool is added or removed. Retired test and debug ids are the exception.
+ * a tool is added or removed. Retired tool ids are the exception.
  */
 export const TOOL_DEFINITIONS = [
   { id: "solution", title: "Solution", icon: "◫", edge: "left", slot: 0, size: 280 },
@@ -36,7 +36,6 @@ export const TOOL_DEFINITIONS = [
   { id: "imports", title: "Imports", icon: "⇥", edge: "left", slot: 1, size: 220 },
   { id: "variables", title: "Variables", icon: "{𝑥}", edge: "right", slot: 0, size: 320 },
   { id: "docs", title: "Docs", icon: "?", edge: "right", slot: 1, size: 260 },
-  { id: "process", title: "Process", icon: "❯", edge: "right", slot: 1, size: 260 },
 ];
 
 const TOOL_BY_ID = new Map(TOOL_DEFINITIONS.map((tool) => [tool.id, tool]));
@@ -71,8 +70,8 @@ function ensureSlot(layout, edge, index, size = 240) {
 
 /**
  * The default layout: Solution and Files left top, Imports left bottom
- * (closed), Variables right top, and Docs and Process right bottom (closed
- * tabs). A closed tool keeps its strip icon.
+ * (closed), Variables right top, and Docs right bottom (closed). A closed tool
+ * keeps its strip icon.
  */
 export function defaultLayout(firstSheet = null) {
   const editors = defaultEditors();
@@ -128,8 +127,8 @@ function normalizeSlot(raw, fallback) {
  * Merge a stored layout onto the current defaults.
  *
  * Known tools that the stored layout does not place appear at their default
- * position, which is how a newly added tool shows up. Retired test and debug
- * tool ids are dropped. Other unknown tool ids and unknown fields stay in place.
+ * position, which is how a newly added tool shows up. Retired tool ids are
+ * dropped. Other unknown tool ids and unknown fields stay in place.
  */
 export function mergeLayout(raw, firstSheet = null) {
   const defaults = defaultLayout(firstSheet);
