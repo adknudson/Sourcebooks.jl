@@ -263,31 +263,3 @@ function prepare_remote_session(root::AbstractString)
     record_definitions!(session)
     return session
 end
-
-"""
-    open_remote_project(root, backend)
-
-Build the server-side session model for a project and run it through a remote
-runner backend. The backend is a callable that takes one typed runner request
-and returns one typed runner response.
-"""
-function open_remote_project(root::AbstractString, backend)
-    session = prepare_remote_session(root)
-    session.backend = backend
-    response = backend(SourcebooksRunner.OpenWorkspace(
-        session.root, session.project.name, session.project.imports,
-    ))
-    if response isa SourcebooksRunner.ErrorResponse
-        session.import_error = RemoteImportError(response.error.message)
-        for (id, status) in session.topology.statuses
-            status === :ok && (session.statuses[id] = :blocked)
-        end
-        record_definitions!(session)
-        return session
-    end
-    response isa SourcebooksRunner.WorkspaceOpened ||
-        error("Runner returned an unexpected open response.")
-    apply_change!(session; sheets=session.sheets, seeds=Set(keys(session.cells)))
-    record_definitions!(session)
-    return session
-end

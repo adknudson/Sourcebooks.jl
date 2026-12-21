@@ -163,46 +163,32 @@ function restart_worker!(running::RunningSession, session_id::UUID;
                 running.runner_status = :starting
             end
             backend = request -> runner_call(worker, request)
-            if session === nothing
-                session = open_remote_project(running.root, backend)
-                payload = session_state_payload(session_id, session;
-                    cache=running.payload_cache)
-                frame = lock(running.lock) do
-                    running.closed && throw(ArgumentError("The project is closed."))
-                    running.runner_status = :ready
-                    install_payload!(running, payload)
-                    running.session = session
-                    running.worker = worker
-                    running.starting = nothing
-                    running.save_error = nothing
-                    return current_session_frame_unlocked(session_id, running)
+            session === nothing &&
+                throw(ArgumentError("No server session is open."))
+            old_backend = session.backend
+            set_backend!(session, backend)
+            update_runner_status!(running, :hydrating)
+            on_status === nothing || on_status(:hydrating)
+            try
+                restart!(session; on_progress=on_progress, chunk_size=chunk_size)
+            catch
+                set_backend!(session, old_backend)
+                rethrow()
+            end
+            payload = session_state_payload(session_id, session;
+                cache=running.payload_cache)
+            frame = lock(running.lock) do
+                running.closed && throw(ArgumentError("The project is closed."))
+                if !isempty(running.payload)
+                    running.version += 1
+                    running.seq += 1
                 end
-            else
-                old_backend = session.backend
-                set_backend!(session, backend)
-                update_runner_status!(running, :hydrating)
-                on_status === nothing || on_status(:hydrating)
-                try
-                    restart!(session; on_progress=on_progress, chunk_size=chunk_size)
-                catch
-                    set_backend!(session, old_backend)
-                    rethrow()
-                end
-                payload = session_state_payload(session_id, session;
-                    cache=running.payload_cache)
-                frame = lock(running.lock) do
-                    running.closed && throw(ArgumentError("The project is closed."))
-                    if !isempty(running.payload)
-                        running.version += 1
-                        running.seq += 1
-                    end
-                    running.runner_status = :ready
-                    install_payload!(running, payload)
-                    running.worker = worker
-                    running.starting = nothing
-                    running.save_error = nothing
-                    return current_session_frame_unlocked(session_id, running)
-                end
+                running.runner_status = :ready
+                install_payload!(running, payload)
+                running.worker = worker
+                running.starting = nothing
+                running.save_error = nothing
+                return current_session_frame_unlocked(session_id, running)
             end
         catch
             closed = lock(running.lock) do

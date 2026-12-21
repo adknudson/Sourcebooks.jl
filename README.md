@@ -130,7 +130,8 @@ model, project files, topology, reactive plan, payloads, and editor routes.
 `SourcebooksRunner` holds worker execution, output formatting, workspace
 queries, and the typed request and response protocol. It does not depend on the
 server or its HTTP, worker, and package-management dependencies. Project
-workers load only `SourcebooksRunner`.
+workers load only `SourcebooksRunner`. See [ARCHITECTURE.md](ARCHITECTURE.md)
+for ownership rules, protocol types, and request flows.
 
 Run the package tests from the repository root:
 
@@ -147,6 +148,12 @@ SOURCEBOOKS_TEST_TAGS=format julia --startup-file=no --project=Sourcebooks -e 'u
 
 The Julia VS Code extension lists every item, and `juliati` from TestItemApp runs
 them in parallel.
+
+Run the runner package tests on their own:
+
+```sh
+julia --startup-file=no --project=SourcebooksRunner -e 'using Pkg; Pkg.test()'
+```
 
 The visual editor contract is a separate package in `SourcebooksVisualEditorInterface/`.
 Run its tests on their own:

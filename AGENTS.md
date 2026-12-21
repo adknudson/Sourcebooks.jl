@@ -15,6 +15,7 @@ deprecation paths, compatibility shims, or migrations unless the task asks.
 | Path | Holds |
 | --- | --- |
 | `README.md` | Project design and basic usage. |
+| `ARCHITECTURE.md` | Server and runner ownership, worker protocol, and request flows. |
 | `Sourcebooks/src/` | Public package and server code. Entry point: `Sourcebooks/src/Sourcebooks.jl`. |
 | `Sourcebooks/src/server/` | Local HTTP and WebSocket launcher. |
 | `Sourcebooks/src/model/` | Notebook model, files, topology, reactive plan, payload, and catalog. |
@@ -51,6 +52,10 @@ deprecation paths, compatibility shims, or migrations unless the task asks.
 - Transforms treat their arguments as read-only, and callers must not mutate
   values returned by the engine.
 - Summary code never feeds calculation.
+- The server owns notebook state. Project workers own only a runner workspace
+  and must not import Sourcebooks or server dependencies.
+- Runner request and response types live in `SourcebooksRunner`; do not add
+  dictionary envelopes or full session snapshots.
 - Loading a saved project in plain Julia and evaluating it in a Sourcebooks
   session must agree on values and errors.
 

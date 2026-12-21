@@ -132,17 +132,6 @@ function open_workspace!(request::OpenWorkspace)
     return WorkspaceOpened()
 end
 
-function reset_workspace!(request::ResetWorkspace)
-    workspace = require_workspace()
-    reset_workspace!(workspace; name=request.module_name)
-    failure = evaluate_import_lines(workspace.mod, request.imports,
-        workspace_import_path(workspace, workspace.name))
-    failure === nothing && return WorkspaceReset()
-    return ErrorResponse(RunnerError(
-        "import_error",
-        sprint(showerror, failure),
-    ))
-end
 
 function run_cells!(request::RunCells)
     workspace = require_workspace()
@@ -207,7 +196,6 @@ function format_cell!(request::FormatCellRequest)
 end
 
 dispatch_request(request::OpenWorkspace) = open_workspace!(request)
-dispatch_request(request::ResetWorkspace) = reset_workspace!(request)
 dispatch_request(request::RunCells) = run_cells!(request)
 dispatch_request(request::CompleteRequest) = complete!(request)
 dispatch_request(request::DocsRequest) = docs!(request)
