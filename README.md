@@ -24,8 +24,8 @@ Sourcebooks needs Julia 1.13.
 ```sh
 git clone https://github.com/adknudson/Sourcebooks.jl.git
 cd Sourcebooks.jl
-julia --project=Sourcebooks -e 'using Pkg; Pkg.instantiate()'
-julia --project=Sourcebooks -e 'using Sourcebooks; Sourcebooks.run()'
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
+julia --project=. -e 'using Sourcebooks; Sourcebooks.run()'
 ```
 
 The launcher prints a local URL and opens it in your browser. From there you can
@@ -117,12 +117,16 @@ julia --startup-file=no --project=examples/reactive_project -e 'using ReactivePr
 
 ## Development
 
-The repository holds three packages:
+The repository holds three packages in one monorepo:
 
 ```text
-Sourcebooks/
-SourcebooksRunner/
-SourcebooksVisualEditorInterface/
+Project.toml              # Sourcebooks
+src/
+test/
+frontend/
+lib/
+  SourcebooksRunner/
+  SourcebooksVisualEditorInterface/
 ```
 
 `Sourcebooks` is the public package and server process. It owns the notebook
@@ -136,14 +140,14 @@ for ownership rules, protocol types, and request flows.
 Run the package tests from the repository root:
 
 ```sh
-julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
+julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 ```
 
 The tests are `@testitem` blocks. Each block has an area tag such as `format`
 or `server`, and a speed tag, `fast` or `slow`. Run one area while you work:
 
 ```sh
-SOURCEBOOKS_TEST_TAGS=format julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
+SOURCEBOOKS_TEST_TAGS=format julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 ```
 
 The Julia VS Code extension lists every item, and `juliati` from TestItemApp runs
@@ -152,14 +156,14 @@ them in parallel.
 Run the runner package tests on their own:
 
 ```sh
-julia --startup-file=no --project=SourcebooksRunner -e 'using Pkg; Pkg.test()'
+julia --startup-file=no --project=lib/SourcebooksRunner -e 'using Pkg; Pkg.test()'
 ```
 
-The visual editor contract is a separate package in `SourcebooksVisualEditorInterface/`.
+The visual editor contract is a separate package in `lib/SourcebooksVisualEditorInterface/`.
 Run its tests on their own:
 
 ```sh
-julia --startup-file=no --project=SourcebooksVisualEditorInterface -e 'using Pkg; Pkg.test()'
+julia --startup-file=no --project=lib/SourcebooksVisualEditorInterface -e 'using Pkg; Pkg.test()'
 ```
 
 ## Plugin visual editors
@@ -185,9 +189,9 @@ visual_editor(::Type{Reel}) = VectorEditor()
 end
 ```
 
-The interface package lives beside `Sourcebooks/` in this repository.
-`Sourcebooks/Project.toml` points to it with a path source until it moves to its
-own repository. It has no dependency on Sourcebooks, HTTP, or the frontend. A
+The interface package lives under `lib/SourcebooksVisualEditorInterface/` in
+this repository. The root `Project.toml` points to it with a path source until
+it moves to its own repository. It has no dependency on Sourcebooks, HTTP, or the frontend. A
 workbook must list the plugin in its imports, because a trait method in a module
 that is not loaded is invisible to dispatch.
 

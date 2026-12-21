@@ -1,5 +1,5 @@
 # Test items for visual value editors. Run only this area with
-#   SOURCEBOOKS_TEST_TAGS=visual_editors julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
+#   SOURCEBOOKS_TEST_TAGS=visual_editors julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 
 @testsnippet MatrixVisualSetup begin
     using UUIDs

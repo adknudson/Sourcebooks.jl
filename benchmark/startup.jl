@@ -4,7 +4,7 @@ using UUIDs
 
 const STARTUP_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
 const STARTUP_TOKEN = "startup-benchmark-token"
-const STARTUP_FRONTEND_ROOT = joinpath(@__DIR__, "..", "Sourcebooks", "frontend")
+const STARTUP_FRONTEND_ROOT = joinpath(@__DIR__, "..", "frontend")
 const STARTUP_WEIGHT_ID = UUID("10000000-0000-4000-8000-000000000003")
 const STARTUP_TABLE_ID = UUID("30000000-0000-4000-8000-000000000003")
 const STARTUP_TABLE_CODE = "page_table = (index = collect(1:25), square = [i^2 for i in 1:25])"

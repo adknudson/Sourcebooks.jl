@@ -81,7 +81,7 @@ end
     analyze(cells; sheet_order=["sheet1.jl", "report.jl"])
     syntax_diagnostics("x = (1 + 2")
     format_cell_code("x=1+2")
-    example_root = joinpath(@__DIR__, "..", "..", "examples", "reactive_project")
+    example_root = joinpath(@__DIR__, "..", "examples", "reactive_project")
     if isdir(example_root)
         for (dir, _, files) in walkdir(example_root), file in files
             include_dependency(joinpath(dir, file))

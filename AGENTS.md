@@ -16,12 +16,12 @@ deprecation paths, compatibility shims, or migrations unless the task asks.
 | --- | --- |
 | `README.md` | Project design and basic usage. |
 | `ARCHITECTURE.md` | Server and runner ownership, worker protocol, and request flows. |
-| `Sourcebooks/src/` | Public package and server code. Entry point: `Sourcebooks/src/Sourcebooks.jl`. |
-| `Sourcebooks/src/server/` | Local HTTP and WebSocket launcher. |
-| `Sourcebooks/src/model/` | Notebook model, files, topology, reactive plan, payload, and catalog. |
-| `SourcebooksRunner/src/` | Worker execution, output formatting, and workspace queries. Entry point: `SourcebooksRunner/src/SourcebooksRunner.jl`. |
-| `Sourcebooks/frontend/` | Buildless browser assets. |
-| `Sourcebooks/test/` | Test items and `runtests.jl`. |
+| `src/` | Public package and server code. Entry point: `src/Sourcebooks.jl`. |
+| `src/server/` | Local HTTP and WebSocket launcher. |
+| `src/model/` | Notebook model, files, topology, reactive plan, payload, and catalog. |
+| `lib/SourcebooksRunner/src/` | Worker execution, output formatting, and workspace queries. Entry point: `lib/SourcebooksRunner/src/SourcebooksRunner.jl`. |
+| `frontend/` | Buildless browser assets. |
+| `test/` | Test items and `runtests.jl`. |
 | `examples/reactive_project/` | Reference multi-sheet package. |
 | `benchmark/` | Reactivity benchmark. |
 
@@ -64,7 +64,7 @@ deprecation paths, compatibility shims, or migrations unless the task asks.
 Run from the repository root:
 
 ```sh
-julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
+julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 ```
 
 `SOURCEBOOKS_TEST_TAGS` selects test items by area tag (`format`, `topology`,
@@ -75,9 +75,9 @@ runs when it matches any one tag. While working, run the affected area or the
 fast suite:
 
 ```sh
-SOURCEBOOKS_TEST_TAGS=format julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
-SOURCEBOOKS_TEST_TAGS=fast julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
-SOURCEBOOKS_TEST_TAGS=slow julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
+SOURCEBOOKS_TEST_TAGS=format julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+SOURCEBOOKS_TEST_TAGS=fast julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+SOURCEBOOKS_TEST_TAGS=slow julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
 ```
 
 `server` items are the slow integration tests. Run them when the change reaches
