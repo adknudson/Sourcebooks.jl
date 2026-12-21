@@ -257,15 +257,14 @@ end
     @test_throws ArgumentError Sourcebooks.parse_sheet(bad; name="main.jl")
 end
 
-@testitem "format: summary card metadata round-trip" tags=[:format, :fast] setup=[FormatSetup] begin
+@testitem "format: summary cell metadata round-trip" tags=[:format, :fast] setup=[FormatSetup] begin
     text = """
     ### A Sourcebooks.jl sheet ###
     # v0.1.0
     # ╠═╡ kind = "summary"
 
     # ╔═╡ 43000000-0000-4000-8000-000000000001
-    # ╠═╡ width = "half"
-    # ╠═╡ title = "Branch totals"
+    # ╠═╡ note = "Branch totals"
     rows = [(branch = :left, subtotal = 5)]
 
     # ╔═╡ Cell order:
@@ -275,21 +274,15 @@ end
     sheet = Sourcebooks.parse_sheet(text; name="report.jl")
     cell = only(sheet.cells)
     @test sheet.kind === :summary
-    @test cell.metadata == Dict("width" => "half", "title" => "Branch totals")
+    @test cell.metadata == Dict("note" => "Branch totals")
 
     reparsed = Sourcebooks.parse_sheet(Sourcebooks.format_sheet(sheet); name="report.jl")
     @test reparsed == sheet
-    @test reparsed.cells[1].metadata["width"] == "half"
-    @test reparsed.cells[1].metadata["title"] == "Branch totals"
+    @test reparsed.cells[1].metadata["note"] == "Branch totals"
 
-    # Validation runs on writes. A saved file may still hold any width.
-    @test Sourcebooks.validate_cell_metadata(Dict("width" => "half", "title" => "Branches")) ==
-          Dict{String,Any}("width" => "half", "title" => "Branches")
+    # Validation runs on writes and keeps unknown metadata keys.
     @test Sourcebooks.validate_cell_metadata(Dict("note" => "kept")) ==
           Dict{String,Any}("note" => "kept")
-    @test_throws ArgumentError Sourcebooks.validate_cell_metadata(Dict("width" => "wide"))
-    @test_throws ArgumentError Sourcebooks.validate_cell_metadata(Dict("width" => 2))
-    @test_throws ArgumentError Sourcebooks.validate_cell_metadata(Dict("title" => 2))
 end
 
 @testitem "format: project files hide the automatic Markdown import" tags=[:format, :fast] setup=[FormatSetup] begin

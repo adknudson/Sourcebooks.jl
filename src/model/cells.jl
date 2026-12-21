@@ -6,13 +6,6 @@ The two allowed Sourcebooks cell layers. The default layer is `:calculation`.
 const CELL_LAYERS = (:calculation, :summary)
 
 """
-    CELL_WIDTHS
-
-The allowed summary card widths. `full` is the default.
-"""
-const CELL_WIDTHS = ("full", "half", "third")
-
-"""
     CellEffect
 
 How a cell affects state outside its own output. `PURE` is deterministic and
@@ -144,25 +137,15 @@ end
 """
     validate_cell_metadata(metadata)
 
-Check metadata before a cell update. `width` must be `full`, `half`, or `third`,
-`title` must be text, and `effect` must name a `CellEffect`. All values must be
-writable as TOML. Throw `ArgumentError` if a value fails validation.
+Check metadata before a cell update. `effect` must name a `CellEffect`. All
+values must be writable as TOML. Throw `ArgumentError` if a value fails
+validation.
 """
 function validate_cell_metadata(metadata::AbstractDict)
     checked = Dict{String,Any}()
     for (key, value) in metadata
         name = string(key)
-        if name == "width"
-            value isa AbstractString || throw(ArgumentError("The cell width must be text."))
-            width = String(value)
-            width in CELL_WIDTHS || throw(ArgumentError(
-                "The cell width must be one of $(join(CELL_WIDTHS, ", ")), got $(repr(width)).",
-            ))
-            checked[name] = width
-        elseif name == "title"
-            value isa AbstractString || throw(ArgumentError("The cell title must be text."))
-            checked[name] = String(value)
-        elseif name == "effect"
+        if name == "effect"
             checked[name] = cell_effect_name(cell_effect_from_tag(value))
         else
             checked[name] = value

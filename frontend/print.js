@@ -2,7 +2,6 @@ import { h, render } from "preact";
 import htm from "htm";
 import { unpack } from "./msgpack.js";
 import { CellOutput } from "./components/CellOutput.js";
-import { summaryTitle, summaryWidth } from "./common/Summary.js";
 import { setupMathJax, typesetMath } from "./common/SetupMathJax.js";
 
 const html = htm.bind(h);
@@ -23,25 +22,18 @@ function PrintReport({ report }) {
     <main class="print-app">
     ${report.sheets.map((sheet) => html`
         <section class="print-sheet" key=${sheet.name}>
-          <header class="print-sheet-header">
-            <h1>${sheet.name}</h1>
-          </header>
-
-          <div class="print-cards">
-            ${sheet.cards.map(
+          <div class="print-flow">
+            ${sheet.cells.map(
               (cell) => html`
-                <article class="print-card" key=${cell.id} data-width=${summaryWidth(cell.metadata)}>
-                  <h2 class="print-card-title">${summaryTitle(cell)}</h2>
+                <div class="print-cell" key=${cell.id}>
                   ${cell.output
-                    ? html`<div class="print-card-output">
-                        <${CellOutput} output=${cell.output} />
-                      </div>`
+                    ? html`<${CellOutput} output=${cell.output} />`
                     : cell.error
-                      ? html`<p class="print-card-error">
+                      ? html`<p class="print-cell-error">
                           ${cell.error.type}: ${cell.error.message}
                         </p>`
                       : html`<p class="print-empty">No output.</p>`}
-                </article>
+                </div>
               `,
             )}
           </div>

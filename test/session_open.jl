@@ -311,6 +311,28 @@ end
     @test_throws ValueUnavailableError value(s, :calc_total)
 end
 
+@testitem "session_open: print report uses linear summary cell order" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+    first_id = UUID("74000000-0000-4000-8000-000000000001")
+    second_id = UUID("74000000-0000-4000-8000-000000000002")
+    sheet = Sourcebooks.SheetFile("report.jl"; kind=:summary, cells=[
+        Cell("headline = \"Hello\""; id=first_id, sheet="report.jl", layer=:summary,
+            metadata=Dict("width" => "half", "title" => "Old card")),
+        Cell("total = 2 + 2"; id=second_id, sheet="report.jl", layer=:summary),
+    ])
+    s = open_project(write_temp_project([sheet]))
+    report = Sourcebooks.session_read(s, "print_report", Dict{String,Any}())
+    sheet_payload = only(report["report"]["sheets"])
+
+    @test haskey(sheet_payload, "cells")
+    @test !haskey(sheet_payload, "cards")
+    @test [cell["id"] for cell in sheet_payload["cells"]] ==
+          [string(first_id), string(second_id)]
+    for cell in sheet_payload["cells"]
+        @test !haskey(cell, "metadata")
+        @test !haskey(cell, "definitions")
+    end
+end
+
 @testitem "session_open: a project with no successful cell is invalid" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
     sheet = Sourcebooks.SheetFile("main.jl"; cells=[
         Cell("only_value = error(\"nope\")"; id=UUID("73000000-0000-4000-8000-000000000001"), sheet="main.jl"),

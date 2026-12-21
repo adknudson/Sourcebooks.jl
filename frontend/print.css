@@ -8,7 +8,6 @@
   --sb-editor-bg: #ffffff;
   --sb-cell-bg: #ffffff;
   --sb-input-bg: #ffffff;
-  --sb-summary-card-border: #c9c9c9;
   --sb-summary-ink: #111111;
   --sb-summary-bg: #f0f0f0;
   --sb-runarea-bg: #ffffff;
@@ -50,68 +49,166 @@
   page-break-before: always;
 }
 
-.print-sheet-header h1 {
-  margin: 0 0 1rem;
-  font-size: 1.35rem;
-  font-weight: 700;
-}
-
-.print-cards {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 1rem;
-}
-
-.print-card {
-  flex: 0 0 100%;
-  min-width: 0;
-  padding: 0.9rem 1rem;
-  background: #ffffff;
-  border: 1px solid var(--sb-summary-card-border);
-  border-radius: 8px;
-  break-inside: avoid;
-  page-break-inside: avoid;
-}
-
-.print-card[data-width="half"] {
-  flex-basis: calc(50% - 0.5rem);
-}
-
-.print-card[data-width="third"] {
-  flex-basis: calc(33.333% - 0.67rem);
-}
-
-.print-card-title {
-  margin: 0 0 0.55rem;
-  font-size: 1rem;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-
-.print-card-output {
+.print-flow {
   min-width: 0;
 }
 
-.print-card .sb-output-plain,
-.print-card .sb-output-html,
-.print-card .sb-output-table-scroll {
+.print-cell {
+  min-width: 0;
+}
+
+.print-cell + .print-cell {
+  margin-top: 1rem;
+}
+
+.print-cell .sb-output-plain,
+.print-cell .sb-output-html,
+.print-cell .sb-output-table-scroll {
   max-height: none;
   overflow: visible;
 }
 
-.print-card .sb-output-table {
+.print-cell .sb-output-table {
   width: 100%;
   font-size: 0.82rem;
 }
 
-.print-card .sb-output-table th,
-.print-card .sb-output-table td {
+.print-cell .sb-output-table th,
+.print-cell .sb-output-table td {
   padding: 0.22rem 0.35rem;
   border-bottom: 1px solid var(--line);
 }
 
-.print-card-error {
+.print-cell img,
+.print-cell svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.print-flow .markdown > :first-child {
+  margin-top: 0;
+}
+
+.print-flow .markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.print-flow .markdown p {
+  margin: 0.65rem 0;
+  line-height: 1.55;
+}
+
+.print-flow .markdown ul,
+.print-flow .markdown ol {
+  margin: 0.5rem 0 0.75rem;
+  padding-left: 1.5rem;
+}
+
+.print-flow .markdown li {
+  margin: 0.2rem 0;
+}
+
+.print-flow .markdown li > p {
+  margin: 0.15rem 0;
+}
+
+.print-flow .markdown blockquote {
+  margin: 0.8rem 0;
+  padding: 0.1rem 0.9rem;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+}
+
+.print-flow .markdown pre {
+  margin: 0.7rem 0 1rem;
+  padding: 0.7rem 0.85rem;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--code-bg);
+}
+
+.print-flow .markdown code {
+  padding: 0.1rem 0.25rem;
+  border-radius: 4px;
+  background: var(--code-bg);
+  font-family: var(--mono);
+  font-size: 0.86rem;
+}
+
+.print-flow .markdown pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.print-flow .markdown h1,
+.print-flow .markdown h2,
+.print-flow .markdown h3,
+.print-flow .markdown h4,
+.print-flow .markdown h5,
+.print-flow .markdown h6 {
+  margin: 1.2rem 0 0.4rem;
+  padding-bottom: 0.2rem;
+  line-height: 1.25;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+.print-flow .markdown h1 {
+  font-size: 1.5rem;
+  border-bottom: 2px solid var(--line);
+}
+
+.print-flow .markdown h2 {
+  font-size: 1.25rem;
+  border-bottom: 1px dotted var(--line);
+}
+
+.print-flow .markdown h3 {
+  font-size: 1.1rem;
+}
+
+.print-flow .markdown h4,
+.print-flow .markdown h5,
+.print-flow .markdown h6 {
+  font-size: 1rem;
+}
+
+.print-flow .markdown h1 + *,
+.print-flow .markdown h2 + *,
+.print-flow .markdown h3 + *,
+.print-flow .markdown h4 + *,
+.print-flow .markdown h5 + *,
+.print-flow .markdown h6 + * {
+  margin-top: 0;
+}
+
+.print-flow .markdown table {
+  max-width: 100%;
+  margin: 0.75rem 0;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.print-flow .markdown th,
+.print-flow .markdown td {
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.print-flow .markdown th {
+  background: var(--code-bg);
+}
+
+.print-flow .markdown img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.print-cell-error {
   margin: 0;
   font-family: var(--mono);
   font-size: 0.82rem;
@@ -137,12 +234,6 @@
 @media screen and (max-width: 720px) {
   .print-app {
     padding: 0.75rem;
-  }
-
-  .print-card,
-  .print-card[data-width="half"],
-  .print-card[data-width="third"] {
-    flex-basis: 100%;
   }
 }
 
@@ -175,9 +266,11 @@
     page-break-before: always;
   }
 
-  .print-card,
-  .print-card table,
-  .print-card tr {
+  .print-cell img,
+  .print-cell table,
+  .print-cell tr,
+  .print-cell pre,
+  .print-cell blockquote {
     break-inside: avoid;
     page-break-inside: avoid;
   }
