@@ -17,7 +17,6 @@
     const REACTIVE_TOTAL_ID = UUID("20000000-0000-4000-8000-000000000004")
     const REACTIVE_TABLE_ID = UUID("30000000-0000-4000-8000-000000000001")
     const REACTIVE_HEADLINE_ID = UUID("30000000-0000-4000-8000-000000000002")
-    const REACTIVE_REPORT_ID = UUID("30000000-0000-4000-8000-000000000003")
 
     """
         write_reactivity_project(sheets; imports, name)
@@ -39,13 +38,6 @@
         ))))
         return root
     end
-
-    function example_role(s::Session, code::AbstractString)
-        matches = Sourcebooks.Cell[cell for cell in values(s.cells) if cell.code == code]
-        length(matches) == 1 || error("Expected one cell with code $(repr(code)).")
-        return only(matches)
-    end
-
 end
 
 @testitem "reactivity: example behavior table" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin

@@ -426,7 +426,3 @@ export function removeMissingSheets(editors, sheetNames) {
   }
   return next;
 }
-
-export function serializeEditors(editors) {
-  return JSON.stringify(editors);
-}
