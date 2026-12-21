@@ -621,10 +621,12 @@ function EditorApp() {
   }, []);
 
   const sheetListKey = sheetNamesOf(session).join("|");
+  const folderListKey = (session?.folders || []).join("|");
+  const projectTreeKey = `${sheetListKey}::${folderListKey}`;
   useEffect(() => {
     if (!session) return;
     refreshProjectTree();
-  }, [session?.id, sheetListKey, refreshProjectTree]);
+  }, [session?.id, projectTreeKey, refreshProjectTree]);
 
   const handleOutputPage = useCallback(async (cellId, page) => {
     const conn = connectionRef.current;
