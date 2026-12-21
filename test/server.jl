@@ -11,6 +11,7 @@
     using Sourcebooks
     import Markdown
     import MsgPack
+    import Tables
 
     const SERVER_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_project")
     const SERVER_FRONTEND_ROOT = joinpath(@__DIR__, "..", "frontend")
@@ -106,6 +107,26 @@
     Base.show(io::IO, ::MIME"image/svg+xml", ::ServerSVGPreview) = print(io, "<svg/>")
     Base.show(io::IO, ::MIME"image/png", ::ServerSVGPreview) = write(io, zeros(UInt8, 3))
 
+    struct ReportSVGFigure end
+    Base.show(io::IO, ::MIME"image/svg+xml", ::ReportSVGFigure) = print(io, "<svg/>")
+    Base.show(io::IO, ::MIME"text/html", ::ReportSVGFigure) = print(io, "<div>html figure</div>")
+
+    struct ReportHugeSVG end
+    Base.show(io::IO, ::MIME"image/svg+xml", ::ReportHugeSVG) =
+        print(io, repeat("x", Sourcebooks.MAX_REPORT_OUTPUT_BYTES + 1))
+    Base.show(io::IO, ::ReportHugeSVG) = print(io, "plain figure fallback")
+
+    struct ReportHugeHTML end
+    Base.show(io::IO, ::MIME"text/html", ::ReportHugeHTML) =
+        print(io, repeat("x", Sourcebooks.MAX_REPORT_OUTPUT_BYTES + 1))
+
+    struct ReportStyledTable end
+    Tables.istable(::Type{ReportStyledTable}) = true
+    Tables.rowaccess(::Type{ReportStyledTable}) = true
+    Tables.rows(::ReportStyledTable) = [(value = 1,)]
+    Base.show(io::IO, ::MIME"text/html", ::ReportStyledTable) =
+        print(io, "<table><tr><td>styled</td></tr></table>")
+
     struct ServerPlainStruct
         x::Int
     end
@@ -200,6 +221,47 @@ end
     @test wide_preview["columns_truncated"]
     @test length(only(wide_preview["rows"])) == length(wide_preview["columns"]) == 8
     @test endswith(first(only(wide_preview["rows"])), "…")
+end
+
+@testitem "server: report output prefers rich MIME and uses report limits" tags=[:server, :fast] setup=[ServerSetup] begin
+    render = Sourcebooks.render_cell_output
+
+    figure = render(ReportSVGFigure(); mode=:report)
+    @test figure["mime"] == "image/svg+xml"
+    @test !haskey(figure, "report_error")
+
+    styled_preview = render(ReportStyledTable())
+    @test styled_preview["mime"] == Sourcebooks.TABLE_MIME
+    styled_report = render(ReportStyledTable(); mode=:report)
+    @test styled_report["mime"] == "text/html"
+    @test occursin("styled", styled_report["body"])
+
+    huge_svg = render(ReportHugeSVG(); mode=:report)
+    @test huge_svg["report_error"]
+    @test occursin("too large", huge_svg["body"])
+    @test !occursin("plain figure fallback", huge_svg["body"])
+    huge_html = render(ReportHugeHTML(); mode=:report)
+    @test huge_html["report_error"]
+    @test occursin("text/html", huge_html["body"])
+
+    @test !render(ServerPlainPreview(); mode=:report)["truncated"]
+    @test occursin("<strong>bold</strong>",
+        render(ServerMarkdownPreview(); mode=:report)["body"])
+    @test_throws ArgumentError render(1; mode=:unknown)
+
+    wide_table = NamedTuple{ntuple(i -> Symbol("column", i), 20)}(
+        ntuple(_ -> [repeat("x", 500)], 20))
+    report_table = render(wide_table; mode=:report)
+    @test report_table["mime"] == Sourcebooks.TABLE_MIME
+    @test !report_table["body"]["columns_truncated"]
+    @test length(report_table["body"]["columns"]) == 20
+    @test length(first(report_table["body"]["rows"])) == 20
+    @test first(only(report_table["body"]["rows"])) == repeat("x", 500)
+
+    long_table = (value = collect(1:(Sourcebooks.REPORT_TABLE_ROWS + 1)),)
+    long_report = render(long_table; mode=:report)
+    @test length(long_report["body"]["rows"]) == Sourcebooks.REPORT_TABLE_ROWS
+    @test long_report["body"]["has_more"]
 end
 
 @testitem "server: server options" tags=[:server, :slow] setup=[ServerSetup] begin
@@ -1211,6 +1273,12 @@ end
         @test page isa SourcebooksRunner.OutputPageResponse
         @test length(page.output["body"]["rows"]) == 10
         @test page.output["body"]["has_more"]
+        report_table = Sourcebooks.runner_call(worker,
+            SourcebooksRunner.FormatCellRequest(table_id,
+                SourcebooksRunner.REPORT_TABLE_ROWS; mode=:report))
+        @test report_table isa SourcebooksRunner.FormatCellResponse
+        @test length(report_table.output["body"]["rows"]) == 25
+        @test !report_table.output["body"]["has_more"]
         invalid_page = Sourcebooks.runner_call(worker,
             SourcebooksRunner.OutputPageRequest(table_id, -1))
         @test invalid_page isa SourcebooksRunner.ErrorResponse

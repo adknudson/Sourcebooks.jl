@@ -160,6 +160,14 @@ end
 struct FormatCellRequest <: RunnerRequest
     cell_id::UUID
     table_rows::Int
+    mode::Symbol
+end
+
+function FormatCellRequest(cell_id::UUID, table_rows::Integer; mode::Symbol=:preview)
+    mode in (:preview, :report) || throw(ArgumentError(
+        "Output mode must be :preview or :report, got $(repr(mode)).",
+    ))
+    return FormatCellRequest(cell_id, Int(table_rows), mode)
 end
 
 struct FormatCellResponse <: RunnerResponse

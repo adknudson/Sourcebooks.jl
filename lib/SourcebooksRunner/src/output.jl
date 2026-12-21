@@ -1,6 +1,8 @@
 const MAX_OUTPUT_BYTES = 8_000
+const MAX_REPORT_OUTPUT_BYTES = 4 * 1024 * 1024
 const TABLE_MIME = "application/vnd.sourcebooks.table"
 const TABLE_PAGE_ROWS = 10
+const REPORT_TABLE_ROWS = 5_000
 const TABLE_PREVIEW_COLUMNS = 8
 const TABLE_FIELD_BYTES = 80
 const TREE_MIME = "application/vnd.sourcebooks.tree"
@@ -65,27 +67,41 @@ function compact_value_preview(value, limit::Int)
     return truncated ? text * "…" : text
 end
 
-function table_output(value, page::Int; max_rows::Int=TABLE_PAGE_ROWS)
+function report_value_text(value)
+    try
+        return value isa AbstractString ? String(value) : sprint(show, value)
+    catch err
+        err isa InterruptException && rethrow()
+        return "Error showing value: $(sprint(showerror, err))"
+    end
+end
+
+function table_output(value, page::Int; max_rows::Int=TABLE_PAGE_ROWS, report::Bool=false)
     rows = Tables.rows(value)
     schema = Tables.schema(rows)
     names = isnothing(schema) ? nothing : schema.names
     data = Vector{String}[]
     has_more = false
+    column_limit = report ? typemax(Int) : TABLE_PREVIEW_COLUMNS
+    cell_text = report ?
+        report_value_text :
+        (item -> compact_value_preview(item, TABLE_FIELD_BYTES))
     for row in Iterators.drop(rows, page * TABLE_PAGE_ROWS)
         if length(data) == max_rows
             has_more = true
             break
         end
         isnothing(names) && (names = Tables.columnnames(row))
-        column_count = min(length(names), TABLE_PREVIEW_COLUMNS)
-        push!(data, [compact_value_preview(Tables.getcolumn(row, col), TABLE_FIELD_BYTES) for col in 1:column_count])
+        column_count = min(length(names), column_limit)
+        push!(data, [cell_text(Tables.getcolumn(row, col)) for col in 1:column_count])
     end
     names = something(names, ())
-    columns = [compact_value_preview(string(names[col]), TABLE_FIELD_BYTES)
-        for col in 1:min(length(names), TABLE_PREVIEW_COLUMNS)]
+    columns = [report ? report_value_text(string(names[col])) :
+               compact_value_preview(string(names[col]), TABLE_FIELD_BYTES)
+        for col in 1:min(length(names), column_limit)]
     return Dict("mime" => TABLE_MIME, "body" => Dict(
         "columns" => columns,
-        "columns_truncated" => length(names) > TABLE_PREVIEW_COLUMNS,
+        "columns_truncated" => length(names) > column_limit,
         "rows" => data,
         "page" => page,
         "has_more" => has_more,
@@ -334,11 +350,11 @@ tree_output(value) = Dict(
     "body" => tree_data(value, Any[], 0),
 )
 
-function render_mime(value, mime::MIME)
+function render_mime(value, mime::MIME; max_bytes::Int=MAX_OUTPUT_BYTES)
     name = string(mime)
     is_image = mime isa Union{MIME"image/svg+xml", MIME"image/png"}
     prefix = "data:$name;base64,"
-    limit = is_image ? 3 * div(MAX_OUTPUT_BYTES - ncodeunits(prefix), 4) : MAX_OUTPUT_BYTES
+    limit = is_image ? 3 * div(max_bytes - ncodeunits(prefix), 4) : max_bytes
     bytes, truncated = capture_preview(io -> show(io, mime, value), limit)
     mime isa MIME"text/plain" && return Dict("mime" => name, "body" => preview_text(bytes), "truncated" => truncated)
     truncated && return nothing
@@ -348,14 +364,16 @@ function render_mime(value, mime::MIME)
     if mime isa MIME"text/markdown"
         markdown = Markdown.parse(text)
         markup = @htl("<div class='markdown'>$(markdown)</div>")
-        bytes, truncated = capture_preview(io -> show(io, MIME"text/html"(), markup), MAX_OUTPUT_BYTES)
+        bytes, truncated = capture_preview(io -> show(io, MIME"text/html"(), markup), max_bytes)
         truncated && return nothing
         text = preview_text(bytes)
     end
     return Dict("mime" => "text/html", "body" => text)
 end
 
-function render_cell_output(value::CellDocstring; table_rows::Int=TABLE_PAGE_ROWS)
+function render_cell_output(value::CellDocstring; table_rows::Union{Nothing,Int}=nothing,
+    mode::Symbol=:preview,
+)
     return doc_binding_output(value)
 end
 
@@ -392,11 +410,64 @@ function function_output(value::Function)
     return Dict("mime" => "text/html", "body" => markup, "function_output" => true)
 end
 
-function render_cell_output(value; table_rows::Int=TABLE_PAGE_ROWS)
+const REPORT_OUTPUT_MIMES = (MIME"image/svg+xml"(), MIME"image/png"(),
+    MIME"text/html"(), MIME"text/markdown"())
+
+function report_output_too_large(mime::MIME, max_bytes::Int)
+    return Dict(
+        "mime" => "text/plain",
+        "body" => "Report output is too large. The $(string(mime)) representation exceeds the $(max_bytes)-byte report limit.",
+        "report_error" => true,
+    )
+end
+
+function render_report_cell_output(value; table_rows::Int=REPORT_TABLE_ROWS)
+    value === nothing && return nothing
+    return Base.invokelatest() do
+        oversized = nothing
+        for mime in REPORT_OUTPUT_MIMES
+            try
+                showable(mime, value) || continue
+                output = render_mime(value, mime; max_bytes=MAX_REPORT_OUTPUT_BYTES)
+                if output === nothing
+                    oversized === nothing && (oversized = mime)
+                    continue
+                end
+                return output
+            catch err
+                err isa InterruptException && rethrow()
+            end
+        end
+        oversized === nothing || return report_output_too_large(oversized, MAX_REPORT_OUTPUT_BYTES)
+        if Tables.istable(value)
+            return table_output(value, 0; max_rows=table_rows, report=true)
+        end
+        mime = MIME"text/plain"()
+        try
+            showable(mime, value) || return nothing
+            output = render_mime(value, mime; max_bytes=MAX_REPORT_OUTPUT_BYTES)
+            return output !== nothing && !get(output, "truncated", false) ?
+                   output : report_output_too_large(mime, MAX_REPORT_OUTPUT_BYTES)
+        catch err
+            err isa InterruptException && rethrow()
+            return render_show_failure(err; max_bytes=MAX_REPORT_OUTPUT_BYTES)
+        end
+    end
+end
+
+function render_cell_output(value; table_rows::Union{Nothing,Int}=nothing,
+    mode::Symbol=:preview,
+)
+    mode in (:preview, :report) || throw(ArgumentError(
+        "Output mode must be :preview or :report, got $(repr(mode)).",
+    ))
+    rows = table_rows === nothing ?
+           (mode === :report ? REPORT_TABLE_ROWS : TABLE_PAGE_ROWS) : table_rows
+    mode === :report && return render_report_cell_output(value; table_rows=rows)
     value === nothing && return nothing
     return Base.invokelatest() do
         try
-            Tables.istable(value) && return table_output(value, 0; max_rows=table_rows)
+            Tables.istable(value) && return table_output(value, 0; max_rows=rows)
         catch err
             err isa InterruptException && rethrow()
         end
@@ -432,9 +503,9 @@ function render_cell_output(value; table_rows::Int=TABLE_PAGE_ROWS)
     end
 end
 
-function render_show_failure(err)
+function render_show_failure(err; max_bytes::Int=MAX_OUTPUT_BYTES)
     bytes, truncated = try
-        capture_preview(MAX_OUTPUT_BYTES) do io
+        capture_preview(max_bytes) do io
             print(io, "Error showing value: ")
             showerror(io, err)
         end

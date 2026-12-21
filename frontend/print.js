@@ -26,13 +26,17 @@ function PrintReport({ report }) {
             ${sheet.cells.map(
               (cell) => html`
                 <div class="print-cell" key=${cell.id}>
-                  ${cell.output
-                    ? html`<${CellOutput} output=${cell.output} />`
-                    : cell.error
-                      ? html`<p class="print-cell-error">
-                          ${cell.error.type}: ${cell.error.message}
-                        </p>`
-                      : html`<p class="print-empty">No output.</p>`}
+                  ${cell.output && cell.output.report_error
+                    ? html`<p class="print-cell-error" role="alert">
+                        ${cell.output.body}
+                      </p>`
+                    : cell.output
+                      ? html`<${CellOutput} output=${cell.output} />`
+                      : cell.error
+                        ? html`<p class="print-cell-error">
+                            ${cell.error.type}: ${cell.error.message}
+                          </p>`
+                        : html`<p class="print-empty">No output.</p>`}
                 </div>
               `,
             )}
