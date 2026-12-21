@@ -8,6 +8,7 @@ import {
   undoDeletePayload,
 } from "./common/UndoDelete.js";
 import { mergeSession } from "./common/Session.js";
+import { cellSource, pruneCellDrafts } from "./common/CellDrafts.js";
 import { dropSlotForY } from "./common/CellDrop.js";
 import { dependencyGraph, dependencyMarks } from "./common/Dependencies.js";
 import { prettytime } from "./common/TimeFormat.js";
@@ -268,18 +269,11 @@ function EditorApp() {
   }, []);
 
   const pruneDrafts = useCallback((nextSession) => {
-    setLocalCodes((prev) => {
-      let changed = false;
-      const next = { ...prev };
-      for (const [id, draft] of Object.entries(prev)) {
-        const cell = nextSession.cells?.[id];
-        if (!cell || (cell.code === draft && !pendingRuns.current.has(id))) {
-          delete next[id];
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
+    setLocalCodes((prev) => pruneCellDrafts(
+      prev,
+      nextSession.cells ?? {},
+      (cellId) => pendingRuns.current.has(cellId),
+    ));
   }, []);
 
   const applySessionFrame = useCallback((nextSession, frame) => {
@@ -1887,7 +1881,7 @@ function EditorApp() {
                             cell=${cell}
                             cells=${session.cells}
                             compatibleSheets=${compatibleSheets}
-                            localCode=${localCodes[cell.id] ?? cell.code}
+                            localCode=${cellSource(cell, localCodes)}
                             running=${runningIds.has(cell.id)}
                             focusAfterCreation=${focusCell?.groupId === group.id && focusCell?.cellId === cell.id}
                             isFirst=${index === 0}

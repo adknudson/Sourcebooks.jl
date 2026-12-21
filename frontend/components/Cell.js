@@ -364,40 +364,37 @@ export function Cell({
 
         ${header}
 
-        ${cell.folded
-          ? null
-          : html`
-              <div class="sb-cell-input-wrap">
-                <${CellInput}
-                  cellId=${cell.id}
-                  group=${group}
-                  localCode=${localCode}
-                  focusAfterCreation=${focusAfterCreation}
-                  onChange=${(nextCode) => onChangeCode(cell.id, nextCode)}
-                  onSubmit=${() => onRunCell(cell.id)}
-                  onRunAndAdd=${() => onRunAndAdd(cell.id)}
-                  onDelete=${() => onDelete(cell.id)}
-                  onComplete=${onComplete}
-                  onCompleteSymbols=${onCompleteSymbols}
-                  onDiagnose=${onDiagnose}
-                  onFormat=${() => onFormat(cell.id)}
-                  formatEdit=${formatEdit}
-                  onCursorQuery=${onCursorQuery}
-                  onDocsKey=${onDocsKey}
-                  onFocus=${onFocusCode}
-                  onFocusNeighbor=${(delta, atEnd) => onFocusNeighbor(cell.id, delta, atEnd)}
-                  onMoveCell=${(delta) => onMoveDelta(cell.id, delta)}
-                  onFold=${(nextFolded) => onToggleFold(cell.id, nextFolded)}
-                />
-                <${RunArea}
-                  runtimeNs=${result?.runtime_ns}
-                  running=${running}
-                  disabled=${cell.disabled}
-                  codeDiffers=${codeDiffers}
-                  onRun=${() => onRunCell(cell.id)}
-                />
-              </div>
-            `}
+        <div class="sb-cell-input-wrap" hidden=${cell.folded}>
+          <${CellInput}
+            cellId=${cell.id}
+            group=${group}
+            localCode=${localCode}
+            visible=${!cell.folded}
+            focusAfterCreation=${focusAfterCreation}
+            onChange=${(nextCode) => onChangeCode(cell.id, nextCode)}
+            onSubmit=${() => onRunCell(cell.id)}
+            onRunAndAdd=${() => onRunAndAdd(cell.id)}
+            onDelete=${() => onDelete(cell.id)}
+            onComplete=${onComplete}
+            onCompleteSymbols=${onCompleteSymbols}
+            onDiagnose=${onDiagnose}
+            onFormat=${() => onFormat(cell.id)}
+            formatEdit=${formatEdit}
+            onCursorQuery=${onCursorQuery}
+            onDocsKey=${onDocsKey}
+            onFocus=${onFocusCode}
+            onFocusNeighbor=${(delta, atEnd) => onFocusNeighbor(cell.id, delta, atEnd)}
+            onMoveCell=${(delta) => onMoveDelta(cell.id, delta)}
+            onFold=${(nextFolded) => onToggleFold(cell.id, nextFolded)}
+          />
+          <${RunArea}
+            runtimeNs=${result?.runtime_ns}
+            running=${running}
+            disabled=${cell.disabled}
+            codeDiffers=${codeDiffers}
+            onRun=${() => onRunCell(cell.id)}
+          />
+        </div>
       </div>
 
       <button
