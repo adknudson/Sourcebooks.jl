@@ -836,6 +836,19 @@ function clear_cell_methods!(methods_by_cell::Dict{UUID,Set{Method}}, affected::
     end
 end
 
+function clear_cell_docstrings!(workspace::Module,
+    cells::AbstractDict{UUID,Cell}, affected::AbstractSet{UUID},
+)
+    Base.invokelatest() do
+        for id in affected
+            cell = get(cells, id, nothing)
+            cell === nothing && continue
+            SourcebooksRunner.clear_cell_docstring!(workspace, cell.code)
+        end
+    end
+    return nothing
+end
+
 function clear_cell_bindings!(workspace::Module, definitions::Dict{UUID,Set{Symbol}},
     affected::Set{UUID})
     # The caller can predate the bindings installed by earlier cell evaluations.
