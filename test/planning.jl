@@ -12,6 +12,7 @@
     const PLANNING_TOTAL_ID = UUID("20000000-0000-4000-8000-000000000004")
     const PLANNING_TABLE_ID = UUID("30000000-0000-4000-8000-000000000001")
     const PLANNING_HEADLINE_ID = UUID("30000000-0000-4000-8000-000000000002")
+    const PLANNING_REPORT_ID = UUID("30000000-0000-4000-8000-000000000003")
 
     function planning_edited_cell(cell::Cell; code::AbstractString=cell.code,
         disabled::Bool=cell.disabled,
@@ -47,12 +48,12 @@ end
 
     affected = Set((
         PLANNING_WEIGHT_ID, PLANNING_LEFT_SUM_ID, PLANNING_TOTAL_ID,
-        PLANNING_TABLE_ID, PLANNING_HEADLINE_ID,
+        PLANNING_TABLE_ID, PLANNING_HEADLINE_ID, PLANNING_REPORT_ID,
     ))
     @test plan.affected == affected
     @test plan.execution.workspace === :reuse
     @test plan.execution.clear_symbols ==
-          Set((:weight, :left_sum, :total, :summary_table, :headline))
+          Set((:weight, :left_sum, :total, :summary_table, :headline, :report))
     @test plan.execution.clear_methods == affected
     @test plan.execution.clear_docstrings == affected
 
@@ -62,6 +63,8 @@ end
           findfirst(==(PLANNING_TOTAL_ID), order)
     @test findfirst(==(PLANNING_TOTAL_ID), order) <
           findfirst(==(PLANNING_TABLE_ID), order)
+    @test findfirst(==(PLANNING_TOTAL_ID), order) <
+          findfirst(==(PLANNING_REPORT_ID), order)
     @test !haskey(plan.outputs, PLANNING_WEIGHT_ID)
 
     # Planning must leave the live session and its workspace untouched.

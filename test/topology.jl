@@ -23,20 +23,26 @@ end
     @test topo.statuses[CALC_HELPER_ID] == :ok
     @test topo.statuses[CALC_TOTAL_ID] == :ok
     @test topo.statuses[SUMMARY_HEADLINE_ID] == :ok
-    @test length(topo.statuses) == 9
+    @test length(topo.statuses) == 15
     @test all(==(:ok), values(topo.statuses))
     @test isempty(topo.diagnostics)
 
-    @test topo.include_order == ["inputs.jl", "calculations.jl", "summary.jl"]
+    @test topo.include_order == [
+        "inputs.jl",
+        "model/shares.jl",
+        "calculations.jl",
+        "notes/methodology.jl",
+        "reports/summary.jl",
+    ]
 
     positions = Dict{UUID,Int}(cell.id => i for (i, cell) in enumerate(topo.execution_order))
-    @test length(positions) == 9
+    @test length(positions) == 15
     @test positions[CALC_HELPER_ID] < positions[CALC_TOTAL_ID]
     @test positions[INPUT_LEFT_ID] < positions[CALC_TOTAL_ID]
     @test positions[CALC_TOTAL_ID] < positions[SUMMARY_HEADLINE_ID]
 
     @test topo.topology isa PlutoDependencyExplorer.NotebookTopology
-    @test length(topo.topology.cell_order) == 9
+    @test length(topo.topology.cell_order) == 15
 end
 
 @testitem "topology: out-of-order sheets and cells sort into valid orders" tags=[:topology, :fast] setup=[TopologySetup] begin
@@ -281,8 +287,14 @@ end
 
     topo = analyze(shuffled)
 
-    @test length(topo.execution_order) == 9
-    @test topo.include_order == ["inputs.jl", "calculations.jl", "summary.jl"]
+    @test length(topo.execution_order) == 15
+    @test length(topo.include_order) == 5
+    @test findfirst(==("inputs.jl"), topo.include_order) <
+          findfirst(==("calculations.jl"), topo.include_order)
+    @test findfirst(==("model/shares.jl"), topo.include_order) <
+          findfirst(==("reports/summary.jl"), topo.include_order)
+    @test findfirst(==("calculations.jl"), topo.include_order) <
+          findfirst(==("reports/summary.jl"), topo.include_order)
     @test isempty(topo.diagnostics)
 end
 

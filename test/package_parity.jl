@@ -14,6 +14,7 @@
     const PARITY_TOTAL_ID = UUID("20000000-0000-4000-8000-000000000004")
     const PARITY_TABLE_ID = UUID("30000000-0000-4000-8000-000000000001")
     const PARITY_HEADLINE_ID = UUID("30000000-0000-4000-8000-000000000002")
+    const PARITY_REPORT_ID = UUID("30000000-0000-4000-8000-000000000003")
 
     """
         copy_example_project()
@@ -69,7 +70,13 @@ end
     move_cell!(s, PARITY_HEADLINE_ID, 2)
 
     tabs = inspect(s).sheets
-    @test tabs == ["inputs.jl", "calculations.jl", "summary.jl"]
+    @test tabs == [
+        "notes/methodology.jl",
+        "model/shares.jl",
+        "inputs.jl",
+        "calculations.jl",
+        "reports/summary.jl",
+    ]
     @test save_project(s) === s
     @test inspect(s).stats.cells_evaluated == 0
 
@@ -84,8 +91,11 @@ end
         PARITY_LEFT_SUM_ID, PARITY_TOTAL_ID, PARITY_RIGHT_SUM_ID, PARITY_HELPER_ID,
     ]
 
-    summary = Sourcebooks.read_sheet_file(joinpath(root, "src", "summary.jl"))
-    @test summary.display_order == [PARITY_TABLE_ID, PARITY_HEADLINE_ID]
+    summary = Sourcebooks.read_sheet_file(
+        joinpath(root, "src", "reports", "summary.jl"))
+    @test summary.display_order == [
+        PARITY_REPORT_ID, PARITY_HEADLINE_ID, PARITY_TABLE_ID,
+    ]
 
     plain = Base.include(Module(:PlainParity), entry)
     for (name, _) in inspect(s).symbols

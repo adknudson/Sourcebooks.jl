@@ -444,7 +444,7 @@ end
             session = response_msgpack(response)["session"]
             @test session["name"] == "ReactiveProject"
             @test session["status"] == "ready"
-            @test session["sheets"] == 3
+            @test session["sheets"] == 5
             id = String(session["id"])
 
             # A repeated open reuses the live session, even with a trailing slash.
@@ -502,7 +502,7 @@ end
             ))
             @test ack["type"] == "ack"
             @test ack["session"]["cells"]["20000000-0000-4000-8000-000000000004"]["output"]["body"] == "22"
-            @test ack["session"]["stats"]["cells_evaluated"] == 5
+            @test ack["session"]["stats"]["cells_evaluated"] == 6
             reloaded = open_project(root)
             @test value(reloaded, :total) == 22
 
@@ -581,13 +581,13 @@ end
 
             moved_sheet = ws_send_action(ws, "rename_sheet", Dict(
                 "name" => "report.jl",
-                "new_name" => "reports/summary",
+                "new_name" => "extra/summary",
             ))
             @test moved_sheet["type"] == "ack"
-            @test moved_sheet["sheet"] == "reports/summary.jl"
-            @test isfile(joinpath(root, "src", "reports", "summary.jl"))
+            @test moved_sheet["sheet"] == "extra/summary.jl"
+            @test isfile(joinpath(root, "src", "extra", "summary.jl"))
             @test !ispath(joinpath(root, "src", "report.jl"))
-            @test any(sheet -> sheet["name"] == "reports/summary.jl",
+            @test any(sheet -> sheet["name"] == "extra/summary.jl",
                 moved_sheet["session"]["sheets"])
 
             # SheetCycleError rejects the edit and preserves the saved project.
@@ -607,7 +607,7 @@ end
             del_notes = ws_send_action(ws, "delete_sheet", Dict("name" => "notes.jl"))
             @test del_notes["type"] == "ack"
             @test !ispath(joinpath(root, "src", "notes.jl"))
-            del_report = ws_send_action(ws, "delete_sheet", Dict("name" => "reports/summary.jl"))
+            del_report = ws_send_action(ws, "delete_sheet", Dict("name" => "extra/summary.jl"))
             @test del_report["type"] == "ack"
 
             bad_imp = ws_send_action(ws, "set_imports", Dict("imports" => ["x = 1"]))
@@ -969,7 +969,7 @@ end
         @test running.payload["stale"]
         @test all(cell -> cell["stale"], values(running.payload["cells"]))
         @test running.session !== nothing
-        @test length(running.session.cells) == 9
+        @test length(running.session.cells) == 15
         @test running.session.statuses[UUID(weight_id)] === :ok
 
         frame = Sourcebooks.restart_worker!(running, id)

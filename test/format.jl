@@ -31,39 +31,67 @@ end
     @test project.name == "ReactiveProject"
     @test project.version == "0.1.0"
     @test project.imports == ["using TOML"]
-    @test project.includes == ["inputs.jl", "calculations.jl", "summary.jl"]
+    @test project.includes == [
+        "inputs.jl",
+        "model/shares.jl",
+        "calculations.jl",
+        "notes/methodology.jl",
+        "reports/summary.jl",
+    ]
+    @test project.folders == ["model", "notes", "reports"]
 end
 
 @testitem "format: the example sheets parse" tags=[:format, :fast] setup=[FormatSetup] begin
     source = Sourcebooks.read_project_files(EXAMPLE_ROOT)
+    sheets = Dict(sheet.name => sheet for sheet in source.sheets)
 
     @test source.project.name == "ReactiveProject"
-    @test [sheet.name for sheet in source.sheets] ==
-          ["inputs.jl", "calculations.jl", "summary.jl"]
+    @test [sheet.name for sheet in source.sheets] == [
+        "inputs.jl",
+        "model/shares.jl",
+        "calculations.jl",
+        "notes/methodology.jl",
+        "reports/summary.jl",
+    ]
 
-    inputs = source.sheets[1]
+    inputs = sheets["inputs.jl"]
     @test inputs.version == "0.1.0"
     @test [cell.code for cell in inputs.cells] == [
         "left = TOML.parsefile(joinpath(@__DIR__, \"..\", \"data\", \"left.toml\"))[\"values\"]",
-        "right = [5, 7]",
+        "right = Int[5, 7]",
         "weight = 1",
+        "branch_adjustments = Dict{String, Int}(\"left\" => 0, \"right\" => 0)",
+        "branch_weights = Int[1 1]",
     ]
     @test all(cell -> cell.layer === :calculation, inputs.cells)
     @test [cell.id for cell in inputs.cells] == [
         UUID("10000000-0000-4000-8000-000000000001"),
         UUID("10000000-0000-4000-8000-000000000002"),
         UUID("10000000-0000-4000-8000-000000000003"),
+        UUID("10000000-0000-4000-8000-000000000004"),
+        UUID("10000000-0000-4000-8000-000000000005"),
     ]
     @test inputs.display_order == [cell.id for cell in inputs.cells]
     @test all(cell -> !cell.folded, inputs.cells)
     @test all(cell -> !cell.disabled, inputs.cells)
 
-    calculations = source.sheets[2]
+    shares = sheets["model/shares.jl"]
+    @test shares.kind === :calculation
+    @test length(shares.cells) == 1
+    @test occursin("branch_share(subtotal, total)", only(shares.cells).code)
+
+    calculations = sheets["calculations.jl"]
     @test [cell.code for cell in calculations.cells] == [
-        "weighted_sum(xs, w) = w * sum(xs)",
-        "left_sum = weighted_sum(left, weight)",
-        "right_sum = sum(right)",
-        "total = left_sum + right_sum",
+        """
+        \"\"\"
+            weighted_sum(xs, w)
+
+        Return the weighted sum `w * sum(xs)` of a collection `xs`.
+        \"\"\"
+        weighted_sum(xs, w) = w * sum(xs)""",
+        "left_sum = weighted_sum(left, weight) + branch_adjustments[\"left\"]",
+        "right_sum = sum(right) + branch_adjustments[\"right\"]",
+        "total = only(branch_weights * [left_sum, right_sum])",
     ]
     @test all(cell -> cell.layer === :calculation, calculations.cells)
     @test [cell.folded for cell in calculations.cells] ==
@@ -75,12 +103,23 @@ end
         UUID("20000000-0000-4000-8000-000000000001"),
     ]
 
-    summary = source.sheets[3]
+    notes = sheets["notes/methodology.jl"]
+    @test notes.kind === :summary
+    @test [cell.id for cell in notes.cells] == [
+        UUID("50000000-0000-4000-8000-000000000001"),
+        UUID("50000000-0000-4000-8000-000000000002"),
+    ]
+    @test all(cell -> cell.layer === :summary, notes.cells)
+    @test all(cell -> occursin("Markdown.parse", cell.code) ||
+                      occursin("md\"\"\"", cell.code), notes.cells)
+
+    summary = sheets["reports/summary.jl"]
     @test inputs.kind === :calculation
     @test calculations.kind === :calculation
     @test summary.kind === :summary
-    @test [cell.layer for cell in summary.cells] == [:summary, :summary]
+    @test [cell.layer for cell in summary.cells] == [:summary, :summary, :summary]
     @test summary.display_order == [
+        UUID("30000000-0000-4000-8000-000000000003"),
         UUID("30000000-0000-4000-8000-000000000002"),
         UUID("30000000-0000-4000-8000-000000000001"),
     ]

@@ -6,7 +6,7 @@ const STARTUP_EXAMPLE_ROOT = joinpath(@__DIR__, "..", "examples", "reactive_proj
 const STARTUP_TOKEN = "startup-benchmark-token"
 const STARTUP_FRONTEND_ROOT = joinpath(@__DIR__, "..", "frontend")
 const STARTUP_WEIGHT_ID = UUID("10000000-0000-4000-8000-000000000003")
-const STARTUP_TABLE_ID = UUID("30000000-0000-4000-8000-000000000003")
+const STARTUP_TABLE_ID = UUID("31000000-0000-4000-8000-000000000001")
 const STARTUP_TABLE_CODE = "page_table = (index = collect(1:25), square = [i^2 for i in 1:25])"
 const STARTUP_WARM_OPENS = 3
 const STARTUP_RUNNER_SAMPLES = 3
@@ -45,13 +45,13 @@ function copy_example()
         cp(joinpath(STARTUP_EXAMPLE_ROOT, entry), joinpath(root, entry); force=true)
     end
     project = Sourcebooks.read_project_files(root)
-    summary_index = findfirst(sheet -> sheet.name == "summary.jl", project.sheets)
-    summary_index === nothing && error("Timing fixture has no summary.jl sheet.")
+    summary_index = findfirst(sheet -> sheet.name == "reports/summary.jl", project.sheets)
+    summary_index === nothing && error("Timing fixture has no reports/summary.jl sheet.")
     summary = project.sheets[summary_index]
-    cell = Cell(STARTUP_TABLE_CODE; id=STARTUP_TABLE_ID, sheet="summary.jl", layer=:summary)
+    cell = Cell(STARTUP_TABLE_CODE; id=STARTUP_TABLE_ID, sheet="reports/summary.jl", layer=:summary)
     push!(summary.cells, cell)
     push!(summary.display_order, STARTUP_TABLE_ID)
-    Sourcebooks.write_sheet_file(joinpath(root, "src", "summary.jl"), summary)
+    Sourcebooks.write_sheet_file(joinpath(root, "src", "reports", "summary.jl"), summary)
     return root
 end
 

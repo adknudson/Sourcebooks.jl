@@ -119,8 +119,10 @@ save_project(s)
 
 ## Example
 
-`examples/reactive_project/` is a three-sheet package with two calculation
-sheets and one summary sheet. It runs as a standard Julia package:
+`examples/reactive_project/` is a package with sheets in subfolders, Markdown
+notes, documented functions, a summary report table, and inputs with built-in
+visual editors for vectors, dictionaries, and matrices. It runs as a standard
+Julia package:
 
 ```sh
 julia --startup-file=no --project=examples/reactive_project -e 'using ReactiveProject'
