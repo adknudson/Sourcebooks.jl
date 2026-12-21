@@ -801,32 +801,6 @@ function replace_sheet(sheets::Vector{SheetFile}, replacement::SheetFile)
     ]
 end
 
-function changed_cell_ids(old_cells::Dict{UUID,Cell}, new_cells::Dict{UUID,Cell})
-    changed = Set{UUID}()
-    for (id, new_cell) in new_cells
-        old_cell = get(old_cells, id, nothing)
-        if old_cell === nothing ||
-           old_cell.code != new_cell.code ||
-           old_cell.layer != new_cell.layer ||
-           old_cell.disabled != new_cell.disabled ||
-           old_cell.sheet != new_cell.sheet
-            push!(changed, id)
-        end
-    end
-    for id in keys(old_cells)
-        haskey(new_cells, id) || push!(changed, id)
-    end
-    return changed
-end
-
-function definers_by_symbol(definitions::Dict{UUID,Set{Symbol}})
-    definers = Dict{Symbol,Set{UUID}}()
-    for (id, names) in definitions, name in names
-        push!(get!(definers, name, Set{UUID}()), id)
-    end
-    return definers
-end
-
 function clear_cell_methods!(methods_by_cell::Dict{UUID,Set{Method}}, affected::Set{UUID})
     for id in affected
         for method in pop!(methods_by_cell, id, ())
@@ -862,80 +836,24 @@ function clear_cell_bindings!(workspace::Module, definitions::Dict{UUID,Set{Symb
     end
 end
 
-"""
-    dependent_closure(topology, cells, seeds)
-
-Add every cell that reads a value created by a seed cell, directly or through
-another dependent cell.
-"""
-function dependent_closure(topology::ProjectTopology, cells::Dict{UUID,Cell},
-    seeds::AbstractSet{UUID})
-    affected = Set{UUID}(seeds)
-    queue = UUID[id for id in seeds if haskey(cells, id)]
-    while !isempty(queue)
-        cell = cells[pop!(queue)]
-        haskey(topology.topology.nodes, cell) || continue
-        for dependent in PlutoDependencyExplorer.where_referenced(topology.topology, cell)
-            dependent.id in affected && continue
-            push!(affected, dependent.id)
-            push!(queue, dependent.id)
-        end
-    end
-    return affected
-end
-
-function has_global_import(topology::ProjectTopology, cell::Union{Cell,Nothing})
-    cell === nothing && return false
-    codes = topology.topology.codes
-    haskey(codes, cell) || return false
-    imports = codes[cell].module_usings_imports
-    return any(imports.usings_isglobal) || any(imports.imports_isglobal)
-end
-
-"""
-    block_downstream!(topology, statuses, cell)
-
-Mark every transitive dependent of a failed cell as `:blocked`. The caller
-already reran or skipped those cells in this action.
-"""
-function block_downstream!(topology::ProjectTopology, statuses::Dict{UUID,Symbol},
-    cell::Cell)
-    queue = Cell[cell]
-    seen = Set{UUID}((cell.id,))
-    while !isempty(queue)
-        current = pop!(queue)
-        haskey(topology.topology.nodes, current) || continue
-        for dependent in PlutoDependencyExplorer.where_referenced(topology.topology, current)
-            dependent.id in seen && continue
-            push!(seen, dependent.id)
-            get(statuses, dependent.id, :error) === :ok && (statuses[dependent.id] = :blocked)
-            push!(queue, dependent)
-        end
-    end
-    return statuses
-end
-
-function symbol_links_for(sheets::Vector{SheetFile},
-    definitions::Dict{UUID,Set{Symbol}}, statuses::Dict{UUID,Symbol})
-    links = Dict{Symbol,UUID}()
-    for sheet in sheets, cell in sheet.cells
-        for name in get(definitions, cell.id, Set{Symbol}())
-            linked = get!(links, name, cell.id)
-            if get(statuses, linked, :error) !== :ok &&
-               get(statuses, cell.id, :error) === :ok
-                links[name] = cell.id
+function clear_symbols!(workspace::Module, symbols::AbstractSet{Symbol})
+    Base.invokelatest() do
+        for name in symbols
+            if isdefined(workspace, name) &&
+               Base.binding_module(workspace, name) === workspace
+                Base.delete_binding(workspace, name)
             end
         end
     end
-    return links
+    return nothing
 end
 
 """
     apply_change!(s; project, sheets, seeds, reimport)
 
-Analyze a candidate copy of the project, clear bindings that no longer exist,
-and rerun only the edited cells and their dependents. The session keeps its old
-shape when the analysis throws.
+Plan a candidate copy of the project, update the workspace, and run only the
+stale cells and their dependents. The session keeps its old shape when the
+analysis throws.
 """
 function apply_change!(s::Session;
     project::ProjectFile=s.project,
@@ -943,108 +861,33 @@ function apply_change!(s::Session;
     seeds::AbstractSet{UUID}=Set{UUID}(),
     reimport::Bool=false,
 )
-    old_cells = s.cells
-    old_topology = s.topology
-    old_statuses = copy(s.statuses)
-    old_outputs = copy(s.outputs)
-    old_output_runs = copy(s.output_runs)
-    old_logs = copy(s.logs)
-    old_diagnostics = copy(s.diagnostics)
-    old_runtimes = copy(s.runtimes)
-    new_cells = index_project_cells(sheets)
-    source = ProjectSource(s.root, project, sheets)
-    topology_started = time_ns()
-    new_topology = analyze(source; previous=old_topology)
-    topology_time = (time_ns() - topology_started) / 1e9
-    final_project = project_with(project; includes=new_topology.include_order)
-    validate_project_order(final_project, "<session>")
-    sheets_by_name = sheet_by_name_from(sheets)
-    ordered = SheetFile[sheets_by_name[name] for name in new_topology.include_order]
-
-    new_definitions = collect_definitions(ordered, new_topology)
-    changed = changed_cell_ids(old_cells, new_cells)
-    affected_seeds = Set{UUID}(seeds)
-    for id in changed
-        old_cell = get(old_cells, id, nothing)
-        new_cell = get(new_cells, id, nothing)
-        if old_cell !== nothing && new_cell !== nothing &&
-           old_cell.layer == new_cell.layer &&
-           old_cell.disabled == new_cell.disabled &&
-           old_cell.sheet == new_cell.sheet &&
-           same_code_semantics(old_cell.code, new_cell.code)
-            continue
-        end
-        push!(affected_seeds, id)
-    end
-
-    # A cell that becomes runnable or blocked by a static rule needs a visit,
-    # even when its own code did not change.
-    for id in union(keys(old_topology.statuses), keys(new_topology.statuses))
-        get(old_topology.statuses, id, nothing) == get(new_topology.statuses, id, nothing) ||
-            push!(affected_seeds, id)
-    end
-    if !isempty(affected_seeds) && any(err -> err isa InterruptException, values(old_diagnostics))
-        # An interrupt can skip runnable cells outside the failed cell's branch.
-        for (id, status) in old_statuses
-            if status === :blocked && old_topology.statuses[id] === :ok
-                push!(affected_seeds, id)
-            end
-        end
-    end
-
-    affected = dependent_closure(old_topology, old_cells, affected_seeds)
-    union!(affected, dependent_closure(new_topology, new_cells, affected_seeds))
-    # A cell's imports can change names anywhere in the workspace.
-    rebuild_workspace = reimport || any(affected) do id
-        has_global_import(old_topology, get(old_cells, id, nothing)) ||
-            has_global_import(new_topology, get(new_cells, id, nothing))
-    end
-    if rebuild_workspace
-        union!(affected, keys(old_cells), keys(new_cells))
-    end
-
-    statuses = Dict{UUID,Symbol}()
-    outputs = Dict{UUID,Any}()
-    output_runs = Dict{UUID,Int}()
-    logs = Dict{UUID,Vector{CellLog}}()
-    diagnostics = Dict{UUID,Exception}()
-    runtimes = Dict{UUID,Float64}()
-    for id in keys(new_cells)
-        if haskey(new_topology.diagnostics, id)
-            statuses[id] = :error
-            diagnostics[id] = new_topology.diagnostics[id]
-            logs[id] = CellLog[]
-        elseif id in affected
-            statuses[id] = new_topology.statuses[id]
-            logs[id] = CellLog[]
-        else
-            statuses[id] = old_statuses[id]
-            haskey(old_outputs, id) && (outputs[id] = old_outputs[id])
-            haskey(old_output_runs, id) && (output_runs[id] = old_output_runs[id])
-            haskey(old_logs, id) && (logs[id] = old_logs[id])
-            haskey(old_diagnostics, id) && (diagnostics[id] = old_diagnostics[id])
-            haskey(old_runtimes, id) && (runtimes[id] = old_runtimes[id])
-        end
-    end
-
-    stats = SessionStats(length(new_cells), 0, topology_time, 0.0)
+    plan = plan_change(s; project, sheets, seeds, reimport)
+    execution = plan.execution
+    stats = plan.stats
     evaluation_started = time_ns()
     import_error = s.import_error
     workspace = s.workspace
-    if rebuild_workspace
-        workspace = new_workspace(final_project.name)
-        import_error = evaluate_import_lines(workspace, final_project.imports,
-            joinpath(s.root, "src", final_project.name * ".jl"))
-    elseif !isempty(affected)
-        clear_cell_docstrings!(workspace, old_cells, affected)
-        clear_cell_bindings!(workspace, s.definitions, affected)
+    if execution.workspace === :replace
+        workspace = new_workspace(plan.project.name)
+        import_error = evaluate_import_lines(workspace, plan.project.imports,
+            joinpath(s.root, "src", plan.project.name * ".jl"))
+    elseif execution.workspace === :reuse
+        clear_cell_docstrings!(workspace, s.cells, execution.clear_docstrings)
+        clear_symbols!(workspace, execution.clear_symbols)
     end
     methods_by_cell = copy(s.methods_by_cell)
-    clear_cell_methods!(methods_by_cell, affected)
+    clear_cell_methods!(methods_by_cell, execution.clear_methods)
 
+    statuses = plan.statuses
+    outputs = plan.outputs
+    output_runs = plan.output_runs
+    logs = plan.logs
+    diagnostics = plan.diagnostics
+    runtimes = plan.runtimes
+    blocked = copy(plan.blocked)
     interrupted = nothing
     if import_error !== nothing
-        for id in keys(new_cells)
+        for id in keys(plan.cells)
             if get(statuses, id, :error) in (:ok, :blocked)
                 statuses[id] = :blocked
                 delete!(outputs, id)
@@ -1053,12 +896,9 @@ function apply_change!(s::Session;
             end
         end
     else
-        existing_failures = Set(id for (id, status) in statuses if status === :error && !(id in affected))
-        blocked = dependent_closure(new_topology, new_cells, existing_failures)
         failed_runs = Set{UUID}()
-        for cell in new_topology.execution_order
+        for cell in execution.rerun
             id = cell.id
-            id in affected || continue
             get(statuses, id, :error) === :ok || continue
             if id in blocked || interrupted !== nothing
                 statuses[id] = :blocked
@@ -1067,7 +907,7 @@ function apply_change!(s::Session;
 
             stats.cells_evaluated += 1
             started = time_ns()
-            output, failure, cell_logs = evaluate_cell!(methods_by_cell, workspace, new_topology,
+            output, failure, cell_logs = evaluate_cell!(methods_by_cell, workspace, plan.topology,
                 cell, cell_path(s, cell))
             logs[id] = cell_logs
             runtimes[id] = (time_ns() - started) / 1e9
@@ -1080,11 +920,11 @@ function apply_change!(s::Session;
                 statuses[id] = :error
                 diagnostics[id] = failure
                 push!(failed_runs, id)
-                block_downstream!(new_topology, statuses, cell)
+                block_downstream!(plan.topology, statuses, cell)
                 failure isa InterruptException && (interrupted = failure)
             end
         end
-        for id in affected
+        for id in plan.affected
             if get(statuses, id, :error) === :blocked && haskey(outputs, id)
                 delete!(outputs, id)
                 delete!(output_runs, id)
@@ -1094,26 +934,26 @@ function apply_change!(s::Session;
         end
         if !isempty(failed_runs)
             # A failed assignment can expose the old value after Julia restores the binding.
-            clear_cell_bindings!(workspace, new_definitions, failed_runs)
+            clear_cell_bindings!(workspace, plan.definitions, failed_runs)
             clear_cell_methods!(methods_by_cell, failed_runs)
         end
     end
     stats.evaluation_time = (time_ns() - evaluation_started) / 1e9
 
-    s.project = final_project
-    s.sheets = ordered
-    s.topology = new_topology
+    s.project = plan.project
+    s.sheets = plan.sheets
+    s.topology = plan.topology
     s.workspace = workspace
-    s.cells = new_cells
+    s.cells = plan.cells
     s.statuses = statuses
     s.outputs = outputs
     s.output_runs = output_runs
     s.logs = logs
     s.diagnostics = diagnostics
-    s.definitions = new_definitions
+    s.definitions = plan.definitions
     s.methods_by_cell = methods_by_cell
     s.runtimes = runtimes
-    s.symbol_links = symbol_links_for(ordered, new_definitions, statuses)
+    s.symbol_links = symbol_links_for(plan.sheets, plan.definitions, statuses)
     s.import_error = import_error
     s.stats = stats
 

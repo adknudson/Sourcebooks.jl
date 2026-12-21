@@ -21,6 +21,7 @@ include("format.jl")
 include("diagnostics.jl")
 include("topology.jl")
 include("session.jl")
+include("plan.jl")
 include("formatting.jl")
 include("catalog.jl")
 include("visual_editors.jl")
@@ -33,6 +34,7 @@ export CellEffect, cell_effect, PURE, EVERYWHERE, RESOURCE, VOLATILE, IMPURE
 export ProjectTopology, analyze
 export CyclicReferenceError, MultipleDefinitionsError, LayerError, SheetLayerError, SheetCycleError, CellParseError, MultipleExpressionsError
 export Session, SessionStats, open_project, new_project, normalize_module_name, save_project, inspect, value
+export ExecutionPlan, ReactivePlan, plan_change
 export restart!
 export add_cell!, update_cell!, format_cell!, delete_cell!, move_cell!, set_disabled!, set_folded!
 export CellFormatError
