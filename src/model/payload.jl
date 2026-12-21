@@ -53,11 +53,14 @@ function cache_put!(dict::AbstractDict, key, value, limit::Int)
     return dict
 end
 
-function output_render_key(table_rows::Int)
+function output_render_key(table_rows::Union{Nothing,Int}, mode::Symbol=:preview)
     return (
         OUTPUT_RENDERER_VERSION,
+        mode,
         table_rows,
         MAX_OUTPUT_BYTES,
+        MAX_REPORT_OUTPUT_BYTES,
+        REPORT_TABLE_ROWS,
         TABLE_PAGE_ROWS,
         TABLE_PREVIEW_COLUMNS,
         TABLE_FIELD_BYTES,
@@ -169,30 +172,35 @@ function cell_defines_function(session::Session, cell::Cell)
         !isempty(node.funcdefs_without_signatures)
 end
 
-function render_cell_value(session::Session, cell::Cell, value; table_rows::Int=TABLE_PAGE_ROWS)
+function render_cell_value(session::Session, cell::Cell, value;
+    table_rows::Union{Nothing,Int}=nothing, mode::Symbol=:preview,
+)
     if value isa Function && cell_defines_function(session, cell)
         return Base.invokelatest(function_output, value)
     end
-    return render_cell_output(value; table_rows=table_rows)
+    return render_cell_output(value; table_rows=table_rows, mode=mode)
 end
 
 function rendered_cell_output(session::Session, cell::Cell,
-    cache::Union{Nothing,PayloadCache}=nothing; table_rows::Int=TABLE_PAGE_ROWS,
+    cache::Union{Nothing,PayloadCache}=nothing;
+    table_rows::Union{Nothing,Int}=nothing, mode::Symbol=:preview,
 )
     is_remote(session) && return visible_cell_output(session, cell)
     value = visible_cell_output(session, cell)
     value === nothing && return nothing
-    cache === nothing && return render_cell_value(session, cell, value; table_rows=table_rows)
+    cache === nothing && return render_cell_value(session, cell, value;
+        table_rows=table_rows, mode=mode)
 
     run_id = get(session.output_runs, cell.id, 0)
-    key = output_render_key(table_rows)
+    key = output_render_key(table_rows, mode)
     cached = get(cache.rendered, cell.id, nothing)
     if cached !== nothing && cached.run_id == run_id && cached.key == key &&
        cached.value === value
         return cached.output
     end
 
-    rendered = render_cell_value(session, cell, value; table_rows=table_rows)
+    rendered = render_cell_value(session, cell, value;
+        table_rows=table_rows, mode=mode)
     cache_put!(cache.rendered, cell.id,
         RenderedOutputEntry(run_id, key, value, rendered), cache.max_entries)
     return rendered
@@ -524,17 +532,17 @@ function import_lines_field(data::AbstractDict)
 end
 
 
-const PRINT_TABLE_ROWS = 501 * TABLE_PAGE_ROWS
-
 function print_cell_payload(session::Session, id::UUID)
     cell = get_cell(session, id)
     status = get(session.statuses, id, :error)
+    # Report outputs exist only in the print response, so large figures never enter snapshots.
     output = if is_remote(session)
         status === :ok || suppresses_output(cell.code) ? nothing :
             runner_call_or_error(session,
-                SourcebooksRunner.FormatCellRequest(id, PRINT_TABLE_ROWS)).output
+                SourcebooksRunner.FormatCellRequest(id, REPORT_TABLE_ROWS; mode=:report)).output
     else
-        rendered_cell_output(session, cell; table_rows=PRINT_TABLE_ROWS)
+        rendered_cell_output(session, cell;
+            table_rows=REPORT_TABLE_ROWS, mode=:report)
     end
     return Dict(
         "id" => string(id),

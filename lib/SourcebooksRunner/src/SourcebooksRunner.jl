@@ -27,9 +27,9 @@ export CellLog, CellLogger, capture_cell_run
 export completions_payload
 export render_cell_output, table_output, tree_output, function_output
 export compact_value_preview, TABLE_MIME, TABLE_PAGE_ROWS
-export TABLE_PREVIEW_COLUMNS, TABLE_FIELD_BYTES
+export REPORT_TABLE_ROWS, TABLE_PREVIEW_COLUMNS, TABLE_FIELD_BYTES
 export TREE_MIME, TREE_DISPLAY_LIMIT, TREE_MAX_DEPTH, TREE_FIELD_BYTES
-export OUTPUT_MIMES, MAX_OUTPUT_BYTES, MAX_FUNCTION_METHODS
+export OUTPUT_MIMES, MAX_OUTPUT_BYTES, MAX_REPORT_OUTPUT_BYTES, MAX_FUNCTION_METHODS
 export visual_editor_payload, visual_editor_kind
 export visual_edit_unavailable, visual_scalar_kind, visual_scalar_range
 export visual_type_literal, visual_type_symbol_matches, has_julia_comment
@@ -87,6 +87,7 @@ export handle_request
     handle_request(DocsRequest(""))
     handle_request(OutputPageRequest(ids[10], 1))
     handle_request(FormatCellRequest(ids[8], TABLE_PAGE_ROWS))
+    handle_request(FormatCellRequest(ids[10], REPORT_TABLE_ROWS; mode=:report))
     handle_request(ValueRequest(:total))
     handle_request(ClearWorkspace(; symbols=[:left], cells=[ids[1]]))
     handle_request(CloseWorkspace())

@@ -193,7 +193,8 @@ function format_cell!(request::FormatCellRequest)
     if value isa Function && haskey(workspace.methods_by_cell, request.cell_id)
         return FormatCellResponse(Base.invokelatest(function_output, value))
     end
-    return FormatCellResponse(render_cell_output(value; table_rows=request.table_rows))
+    return FormatCellResponse(render_cell_output(value; table_rows=request.table_rows,
+        mode=request.mode))
 end
 
 dispatch_request(request::OpenWorkspace) = open_workspace!(request)

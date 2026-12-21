@@ -311,13 +311,18 @@ end
     @test_throws ValueUnavailableError value(s, :calc_total)
 end
 
-@testitem "session_open: print report uses linear summary cell order" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+@testitem "session_open: print report uses linear summary cell order and full tables" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
     first_id = UUID("74000000-0000-4000-8000-000000000001")
     second_id = UUID("74000000-0000-4000-8000-000000000002")
+    table_id = UUID("74000000-0000-4000-8000-000000000003")
+    wide_column = repeat("x", 100)
+    table_code = "wide_table = (a = [1], b = [2], c = [3], d = [4], e = [5], " *
+                 "f = [6], g = [7], h = [8], i = [9], note = [\"$wide_column\"])"
     sheet = Sourcebooks.SheetFile("report.jl"; kind=:summary, cells=[
         Cell("headline = \"Hello\""; id=first_id, sheet="report.jl", layer=:summary,
             metadata=Dict("width" => "half", "title" => "Old card")),
         Cell("total = 2 + 2"; id=second_id, sheet="report.jl", layer=:summary),
+        Cell(table_code; id=table_id, sheet="report.jl", layer=:summary),
     ])
     s = open_project(write_temp_project([sheet]))
     report = Sourcebooks.session_read(s, "print_report", Dict{String,Any}())
@@ -326,11 +331,17 @@ end
     @test haskey(sheet_payload, "cells")
     @test !haskey(sheet_payload, "cards")
     @test [cell["id"] for cell in sheet_payload["cells"]] ==
-          [string(first_id), string(second_id)]
+          [string(first_id), string(second_id), string(table_id)]
     for cell in sheet_payload["cells"]
         @test !haskey(cell, "metadata")
         @test !haskey(cell, "definitions")
     end
+    table_cell = only(filter(cell -> cell["output"] !== nothing &&
+        cell["output"]["mime"] == Sourcebooks.TABLE_MIME, sheet_payload["cells"]))
+    @test table_cell["id"] == string(table_id)
+    @test length(table_cell["output"]["body"]["columns"]) == 10
+    @test !table_cell["output"]["body"]["columns_truncated"]
+    @test only(table_cell["output"]["body"]["rows"])[end] == wide_column
 end
 
 @testitem "session_open: a project with no successful cell is invalid" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
