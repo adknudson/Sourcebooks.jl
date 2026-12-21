@@ -421,17 +421,13 @@ export function TextViewer({
           `
         : null}
 
-      ${data?.protected
+      ${data?.protected && !protectedUnlocked
         ? html`
             <div class="sb-text-notice warning">
               <strong>Protected file.</strong>
               <p>${data.protected_reason || "Edits to this managed file can affect the workbook."}</p>
-              ${protectedUnlocked
-                ? html`<p>Editing is enabled at your own risk.</p>`
-                : html`
-                    <button type="button" class="secondary" disabled=${saving}
-                      onClick=${unlockProtected}>Continue editing at my own risk</button>
-                  `}
+              <button type="button" class="secondary" disabled=${saving}
+                onClick=${unlockProtected}>Continue editing at my own risk</button>
             </div>
           `
         : null}
