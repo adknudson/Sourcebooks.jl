@@ -194,6 +194,7 @@ function EditorApp() {
     /** @type {{ edge: string, toolId: string, position: "before" | "after" } | null} */ (null),
   );
   const [fileDocs, setFileDocs] = useState(() => new Map());
+  const [dirtyFiles, setDirtyFiles] = useState(() => new Set());
   const [projectTree, setProjectTree] = useState(/** @type {any} */ (null));
   const [treeLoading, setTreeLoading] = useState(false);
   const [treeError, setTreeError] = useState("");
@@ -235,6 +236,8 @@ function EditorApp() {
   const layoutLoadedRef = useRef(false);
   const fileDocsRef = useRef(fileDocs);
   fileDocsRef.current = fileDocs;
+  const dirtyFilesRef = useRef(dirtyFiles);
+  dirtyFilesRef.current = dirtyFiles;
   const fileRequests = useRef(new Map());
   const fileViewStates = useRef(new Map());
   const suppressStripClickRef = useRef(0);
@@ -613,6 +616,24 @@ function EditorApp() {
     });
   }, []);
 
+  const keepOpenCopy = useCallback((path) => {
+    setFileDocs((prev) => {
+      const entry = prev.get(path);
+      if (!entry?.pending) return prev;
+      return new Map(prev).set(path, { data: entry.data, error: entry.error });
+    });
+  }, []);
+
+  const handleFileDirtyChange = useCallback((path, dirty) => {
+    setDirtyFiles((prev) => {
+      if (dirty === prev.has(path)) return prev;
+      const next = new Set(prev);
+      if (dirty) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  }, []);
+
   const renderMarkdown = useCallback(async (text) => {
     const reply = await request("render_markdown", { text });
     return typeof reply?.body === "string" ? reply.body : "";
@@ -678,6 +699,10 @@ function EditorApp() {
     setFileDocs((prev) => {
       const entries = [...prev].filter(([path]) => openPaths.has(path));
       return entries.length === prev.size ? prev : new Map(entries);
+    });
+    setDirtyFiles((prev) => {
+      const entries = [...prev].filter((path) => openPaths.has(path));
+      return entries.length === prev.size ? prev : new Set(entries);
     });
     if (!connected) return;
     for (const group of groups) {
@@ -866,6 +891,10 @@ function EditorApp() {
   useEffect(() => {
     const onKeyDown = (/** @type {KeyboardEvent} */ event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        const target = event.target;
+        if (target && typeof target.closest === "function" && target.closest(".sb-text-view")) {
+          return;
+        }
         event.preventDefault();
         handleRunAllDirty();
       }
@@ -1137,6 +1166,14 @@ function EditorApp() {
   }, [updateEditors]);
 
   const closeTabFromGroup = useCallback((groupId, key) => {
+    const group = findGroup(layoutRef.current.editors.root, groupId);
+    const tab = group?.tabs.find((candidate) => tabKey(candidate) === key);
+    if (tab?.kind === "file" && dirtyFilesRef.current.has(tab.id)) {
+      const approved = window.confirm(
+        `Close ${tab.id} without saving?\n\nUnsaved changes will be lost.`,
+      );
+      if (!approved) return;
+    }
     updateEditors((current) => closeTab(current, groupId, key));
   }, [updateEditors]);
 
@@ -1145,6 +1182,13 @@ function EditorApp() {
   }, [updateEditors]);
 
   const closeEditorGroup = useCallback((groupId) => {
+    const group = findGroup(layoutRef.current.editors.root, groupId);
+    if (group?.tabs.some((tab) => tab.kind === "file" && dirtyFilesRef.current.has(tab.id))) {
+      const approved = window.confirm(
+        "Close this editor group with unsaved file changes?\n\nUnsaved changes will be lost.",
+      );
+      if (!approved) return;
+    }
     updateEditors((current) => closeGroup(current, groupId));
   }, [updateEditors]);
 
@@ -1186,6 +1230,49 @@ function EditorApp() {
     },
     [handlePackageMessage, request, showToolById],
   );
+
+  const saveFile = useCallback(async (path, text, options = {}) => {
+    let reply = await request("write_text_file", {
+      path,
+      text,
+      revision: options.revision ?? null,
+      overwrite: options.overwrite === true,
+      confirmed: options.confirmed === true,
+    });
+    if (reply?.environment) {
+      const environment = reply.environment;
+      const pending = new Promise((resolve, reject) => {
+        environmentJobsRef.current.set(environment.job, { resolve, reject });
+      });
+      handlePackageMessage({
+        type: "pkg_started",
+        job: environment.job,
+        label: environment.label,
+        status: "running",
+      });
+      showToolById("imports");
+      request("get_pkg_state").then(handlePackageMessage).catch(() => {});
+      try {
+        await pending;
+      } catch (error) {
+        try {
+          const latest = await request("read_text_file", { path });
+          setFileDocs((prev) => new Map(prev).set(path, { data: latest }));
+        } catch {
+          // Keep the old payload if the restored file cannot be read.
+        }
+        throw error;
+      }
+      try {
+        reply = await request("read_text_file", { path });
+      } catch {
+        // The saved payload still describes the file.
+      }
+    }
+    setFileDocs((prev) => new Map(prev).set(path, { data: reply }));
+    refreshProjectTree().catch(() => {});
+    return reply;
+  }, [handlePackageMessage, refreshProjectTree, request, showToolById]);
 
   const handleApplyImports = useCallback(
     async () => {
@@ -1819,9 +1906,12 @@ function EditorApp() {
           entry=${fileDocs.get(tab.id)}
           onReload=${() => loadFile(tab.id, { reload: true })}
           onAcceptChanged=${() => acceptChangedFile(tab.id)}
+          onKeepOpenCopy=${() => keepOpenCopy(tab.id)}
           onClose=${() => closeTabFromGroup(group.id, tabKey(tab))}
           onRenderMarkdown=${renderMarkdown}
           onOpenProjectFile=${(target) => openFile(target, group.id)}
+          onSave=${saveFile}
+          onDirtyChange=${handleFileDirtyChange}
         />
       `;
     } else if (tab.kind !== "sheet") {
@@ -2009,6 +2099,7 @@ function EditorApp() {
                 ? (session.sheets || []).find((candidate) => candidate.name === groupTab.id)
                 : null;
               const summaryTab = groupSheet?.kind === "summary";
+              const fileDirty = groupTab.kind === "file" && dirtyFiles.has(groupTab.id);
               const reorderPosition = tabReorderTarget?.groupId === group.id &&
                 tabReorderTarget.key === key
                 ? tabReorderTarget.position
@@ -2017,6 +2108,7 @@ function EditorApp() {
                 "sb-group-tab",
                 active ? "active" : "",
                 groupTab.preview ? "preview" : "",
+                fileDirty ? "dirty" : "",
                 draggedTab?.groupId === group.id && draggedTab.key === key ? "dragging" : "",
                 reorderPosition ? `drop-${reorderPosition}` : "",
               ].filter(Boolean).join(" ");
@@ -2058,6 +2150,9 @@ function EditorApp() {
                         `
                       : html`<span class="sb-group-tab-kind" aria-hidden="true">▥</span>`}
                     <span class="sb-group-tab-name">${tabLabel(groupTab)}</span>
+                    ${fileDirty
+                      ? html`<span class="sb-tab-dirty-dot" aria-label="Unsaved changes" title="Unsaved changes"></span>`
+                      : null}
                   </button>
                   <button
                     type="button"

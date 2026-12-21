@@ -41,6 +41,7 @@ const EDITOR_MESSAGE_TYPES = Set((
     "set_layout",
     "list_project_files",
     "read_text_file",
+    "write_text_file",
     "render_markdown",
 ))
 
@@ -83,6 +84,12 @@ function editor_error_message(err, request_id)
             "type" => "error",
             "code" => "not_found",
             "message" => "Requested session or cell was not found.",
+        ), request_id)
+    elseif err isa TextFileConflictError
+        return with_request_id(Dict{String,Any}(
+            "type" => "error",
+            "code" => "text_conflict",
+            "message" => err.message,
         ), request_id)
     elseif err isa ArgumentError
         return with_request_id(Dict{String,Any}(
@@ -209,6 +216,122 @@ function worker_mutate!(state::ServerState, session_id::UUID, running::RunningSe
     broadcast_home!(state)
     error === nothing || throw(error)
     return frame, extra
+end
+
+function text_file_response(running::RunningSession, relative::AbstractString,
+    payload::AbstractDict,
+)
+    kind = protected_text_file_kind(running.session, relative)
+    response = Dict{String,Any}("type" => "text_file")
+    merge!(response, payload)
+    response["protected"] = kind !== :plain
+    response["protected_reason"] = protected_text_file_reason(kind)
+    response["writable"] = text_file_writable(running.root, relative)
+    return response
+end
+
+function validate_managed_text_write(running::RunningSession, kind::Symbol,
+    relative::AbstractString, text::AbstractString,
+)
+    kind === :plain && return String(text), nothing, nothing
+    session = running.session
+    if kind === :project_toml
+        content = validate_project_toml_text(text)
+        if session !== nothing
+            parsed = TOML.parse(content)
+            name = get(parsed, "name", nothing)
+            name isa AbstractString && name == session.project.name || throw(ArgumentError(
+                "The name in Project.toml must stay $(repr(session.project.name)).",
+            ))
+        end
+        return content, nothing, nothing
+    elseif kind === :manifest
+        return validate_manifest_toml_text(text), nothing, nothing
+    end
+    session === nothing && throw(WorkerLostError("The project worker stopped. Restart the project."))
+    if kind === :sheet
+        wire = project_wire_path(relative)
+        sheet_name = chopprefix(wire, "src/")
+        any(sheet -> sheet.name == sheet_name, session.sheets) || throw(ArgumentError(
+            "Unknown workbook sheet $(repr(sheet_name)).",
+        ))
+        replacement = parse_sheet(String(text); name=sheet_name, filename=relative)
+        sheets = SheetFile[
+            sheet.name == sheet_name ? replacement : sheet for sheet in session.sheets
+        ]
+        plan_change(session; sheets=sheets)
+        return String(text), session.project, sheets
+    elseif kind === :entry
+        project = parse_project(text; filename=relative)
+        expected = splitext(basename(project_wire_path(relative)))[1]
+        project.name == expected || throw(ArgumentError(
+            "The module name in $(relative) must stay $(repr(expected)).",
+        ))
+        session.project.name == expected || throw(ArgumentError(
+            "The module name in $(relative) must stay $(repr(session.project.name)).",
+        ))
+        sheets = SheetFile[]
+        for included in project.includes
+            validate_sheet_path(String(included))
+            path = joinpath(running.root, "src", included)
+            isfile(path) || throw(ArgumentError("Sheet file not found: src/$included."))
+            push!(sheets, read_sheet_file(path; name=included))
+        end
+        plan_change(session; project=project, sheets=sheets, reimport=true)
+        return String(text), project, sheets
+    end
+    throw(ArgumentError("Unknown managed file kind."))
+end
+
+function refresh_workbook_after_raw_write!(state::ServerState, session_id::UUID,
+    running::RunningSession, project::ProjectFile, sheets::Vector{SheetFile};
+    reimport::Bool,
+)
+    lock(running.worker_lock) do
+        session = running.session
+        session === nothing && throw(WorkerLostError("The project worker stopped. Restart the project."))
+        active = lock(running.lock) do
+            running.closed && throw(ArgumentError("The project is closed."))
+            return running.runner_status === :ready && worker_alive(running.worker)
+        end
+        if active
+            apply_change!(session; project=project, sheets=sheets, reimport=reimport)
+            session.saved_sheets = Set(session.project.includes)
+            session.saved_folders = Set(session.project.folders)
+            empty!(running.payload_cache)
+            payload = session_state_payload(session_id, session; cache=running.payload_cache)
+            frame = lock(running.lock) do
+                running.closed && throw(ArgumentError("The project is closed."))
+                running.last_saved = timestamp()
+                running.save_error = nothing
+                return begin_revision!(session_id, running, running.payload, payload)
+            end
+            lock(running.lock) do
+                running.snapshot = snapshot_cells_from_payload(payload)
+            end
+            persist_snapshot!(running, payload)
+            broadcast_session!(state, session_id, frame)
+            broadcast_home!(state)
+            return nothing
+        end
+        new_session = prepare_remote_session(ProjectSource(running.root, project, sheets))
+        empty!(running.payload_cache)
+        payload = session_state_payload(session_id, new_session; cache=running.payload_cache)
+        frame = lock(running.lock) do
+            running.closed && throw(ArgumentError("The project is closed."))
+            running.session = new_session
+            running.stale_cells = Set(keys(new_session.cells))
+            snapshot = running.snapshot === nothing ?
+                read_snapshot(running.config_path, running.root) : running.snapshot
+            running.snapshot = snapshot
+            apply_snapshot!(payload, snapshot, running.stale_cells)
+            running.last_saved = timestamp()
+            return begin_revision!(session_id, running, running.payload, payload)
+        end
+        broadcast_session!(state, session_id, frame)
+        broadcast_home!(state)
+        return nothing
+    end
 end
 
 function execute_editor_action(state::ServerState, client::ClientConnection, kind::String, data::AbstractDict, request_id)
@@ -409,8 +532,60 @@ function execute_editor_action(state::ServerState, client::ClientConnection, kin
         running = get_running_session(state, session_id)
         running === nothing && throw(KeyError(session_id))
         payload = read_text_file_payload(canonical_path(running.root), relative)
-        response = Dict{String,Any}("type" => "text_file")
-        merge!(response, payload)
+        return with_request_id(text_file_response(running, relative, payload), request_id)
+    elseif kind == "write_text_file"
+        relative = optional_string_field(data, "path")
+        relative === nothing && throw(ArgumentError("Missing text field \"path\"."))
+        text = optional_string_field(data, "text")
+        text === nothing && throw(ArgumentError("Missing text field \"text\"."))
+        ncodeunits(text) <= MAX_TEXT_BYTES || throw(ArgumentError(
+            "The file is larger than $(MAX_TEXT_BYTES) bytes.",
+        ))
+        isvalid(text) || throw(ArgumentError("The file text is not valid UTF-8."))
+        occursin('\0', text) && throw(ArgumentError("Text files cannot contain NUL bytes."))
+        revision = optional_string_field(data, "revision")
+        overwrite = something(optional_bool_field(data, "overwrite"), false)
+        confirmed = something(optional_bool_field(data, "confirmed"), false)
+        running = get_running_session(state, session_id)
+        running === nothing && throw(KeyError(session_id))
+        file_kind = protected_text_file_kind(running.session, relative)
+        if file_kind !== :plain && !confirmed
+            reason = protected_text_file_reason(file_kind)
+            throw(ArgumentError(
+                "This file is protected. Confirm that you want to edit it at your own risk. $(reason)",
+            ))
+        end
+        clean, project, sheets = validate_managed_text_write(running, file_kind, relative, text)
+        payload = nothing
+        environment = nothing
+        if file_kind === :project_toml || file_kind === :manifest
+            status = wait_for_session_ready(running)
+            if status === :paused
+                payload = write_text_file_payload(running.root, relative, clean;
+                    revision=revision, overwrite=overwrite)
+            else
+                label = "update " * relative
+                job, job_label, payload = apply_environment_text_file(
+                    state, session_id, running, relative, clean;
+                    revision=revision, overwrite=overwrite, label=label,
+                )
+                environment = Dict{String,Any}(
+                    "job" => job,
+                    "label" => job_label,
+                    "status" => "running",
+                )
+            end
+        elseif file_kind === :sheet || file_kind === :entry
+            payload = write_text_file_payload(running.root, relative, clean;
+                revision=revision, overwrite=overwrite)
+            refresh_workbook_after_raw_write!(state, session_id, running,
+                project, sheets; reimport=(file_kind === :entry))
+        else
+            payload = write_text_file_payload(running.root, relative, clean;
+                revision=revision, overwrite=overwrite)
+        end
+        response = text_file_response(running, relative, payload)
+        environment === nothing || (response["environment"] = environment)
         return with_request_id(response, request_id)
     elseif kind == "render_markdown"
         text = optional_string_field(data, "text")

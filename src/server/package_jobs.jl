@@ -360,6 +360,46 @@ function apply_project_toml(state::ServerState, session_id::UUID,
 end
 
 """
+    apply_environment_text_file(state, session_id, running, relative, text; revision,
+        overwrite, label, command)
+
+Save raw `Project.toml` or `Manifest.toml` text, then resolve, instantiate, and
+restart the worker. When the package job fails, the previous environment files
+are restored.
+"""
+function apply_environment_text_file(state::ServerState, session_id::UUID,
+    running::RunningSession, relative::AbstractString, text::AbstractString;
+    revision::Union{Nothing,AbstractString}=nothing,
+    overwrite::Bool=false,
+    label::AbstractString,
+    command::Union{Nothing,Cmd}=nothing,
+)
+    wait_for_session_active(running)
+    return lock(running.worker_lock) do
+        lock(running.lock) do
+            running.closed && throw(ArgumentError("The project is closed."))
+            check_import_job(running, nothing)
+        end
+        snapshot = package_environment_snapshot(running.root)
+        try
+            payload = write_text_file_payload(running.root, relative, text;
+                revision=revision, overwrite=overwrite)
+            cmd = command === nothing ? environment_apply_command(running.root) : command
+            job = start_package_job!(state, session_id, running; label, cmd,
+                restart=true, environment=snapshot)
+            return job, String(label), payload
+        catch
+            try
+                restore_package_environment!(snapshot)
+            catch err
+                err isa InterruptException && rethrow()
+            end
+            rethrow()
+        end
+    end
+end
+
+"""
     apply_package_compat(state, session_id, running, name, action; value, command)
 
 Apply one version-picker choice to `Project.toml`, then resolve, instantiate,

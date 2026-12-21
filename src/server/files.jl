@@ -4,6 +4,57 @@ const PROJECT_IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bm
 const MAX_PROJECT_TREE_ENTRIES = 5_000
 const HEAVY_PROJECT_NAMES = Set(("node_modules", ".CondaPkg", ".venv", "venv", "__pycache__", ".cache"))
 
+"""
+    TextFileConflictError
+
+A text file changed on disk since the editor loaded it. The save is refused
+unless the caller explicitly overwrites the disk copy.
+"""
+struct TextFileConflictError <: Exception
+    message::String
+end
+
+Base.showerror(io::IO, err::TextFileConflictError) = print(io, err.message)
+
+text_file_revision(stats) = (stats.device, stats.inode, stats.size, stats.mtime, stats.ctime)
+
+function protected_text_file_kind(session, relative::AbstractString)
+    wire = project_wire_path(relative)
+    wire == "Project.toml" && return :project_toml
+    wire == "Manifest.toml" && return :manifest
+    session === nothing && return :plain
+    entry = "src/" * session.project.name * ".jl"
+    wire == entry && return :entry
+    if startswith(wire, "src/")
+        sheet = chopprefix(wire, "src/")
+        sheet in session.project.includes && return :sheet
+    end
+    return :plain
+end
+
+function protected_text_file_reason(kind::Symbol)
+    if kind === :project_toml
+        return "Project.toml controls package dependencies and compatibility. " *
+            "Sourcebooks validates it and refreshes the package environment when the project is running."
+    elseif kind === :manifest
+        return "Manifest.toml pins exact package versions. " *
+            "Sourcebooks refreshes the package environment when the project is running."
+    elseif kind === :entry
+        return "This module entry file controls workbook imports and sheet include order. " *
+            "Sourcebooks refreshes workbook state after a raw edit."
+    elseif kind === :sheet
+        return "Workbook sheet files use Sourcebooks cell markers. " *
+            "Raw edits can change cell IDs, layers, or code, and affected cells may rerun."
+    end
+    return nothing
+end
+
+function text_file_writable(root::AbstractString, relative::AbstractString)
+    clean = realpath(canonical_path(root))
+    path = safe_project_path(clean, relative)
+    return isfile(path) && iswritable(path) && iswritable(dirname(path))
+end
+
 project_wire_path(path::AbstractString) = Sys.iswindows() ? replace(path, '\\' => '/') : String(path)
 
 """
@@ -173,17 +224,16 @@ function read_text_file_payload(root::AbstractString, relative::AbstractString;
     expected = lstat(path)
     isfile(expected) || throw(ArgumentError("File not found: $(relative)."))
     retry = ArgumentError("The file changed while it was read. Try again.")
-    revision(stats) = (stats.device, stats.inode, stats.size, stats.mtime, stats.ctime)
     bytes, before = try
         with_project_parent(clean, split(project_wire_path(relative), '/')) do child
             fs = Base.Filesystem
             io = fs.open(child, fs.JL_O_RDONLY | fs.JL_O_NOFOLLOW | fs.JL_O_NONBLOCK)
             try
                 before = stat(io)
-                isfile(before) && revision(before) == revision(expected) || throw(retry)
+                isfile(before) && text_file_revision(before) == text_file_revision(expected) || throw(retry)
                 count = min(Int(before.size), limit)
                 bytes = read(io, count)
-                length(bytes) == count && revision(stat(io)) == revision(before) || throw(retry)
+                length(bytes) == count && text_file_revision(stat(io)) == text_file_revision(before) || throw(retry)
                 return bytes, before
             finally
                 close(io)
@@ -199,7 +249,7 @@ function read_text_file_payload(root::AbstractString, relative::AbstractString;
         err isa Union{Base.IOError,SystemError,ArgumentError} || rethrow()
         throw(retry)
     end
-    revision(current) == revision(before) || throw(retry)
+    text_file_revision(current) == text_file_revision(before) || throw(retry)
     size = Int(before.size)
     truncated = size > limit
 
@@ -214,11 +264,51 @@ function read_text_file_payload(root::AbstractString, relative::AbstractString;
         "text" => text,
         "size" => size,
         "mtime" => file_mtime(before),
-        "revision" => join(revision(before), ':'),
+        "revision" => join(text_file_revision(before), ':'),
         "truncated" => truncated,
         "binary" => binary,
         "invalid_utf8" => invalid_utf8,
     )
+end
+
+"""
+    write_text_file_payload(root, relative, text; revision, overwrite=false, limit=MAX_TEXT_BYTES)
+
+Save one text file atomically inside the project. The text must be valid UTF-8
+and within the read limit. An unchanged revision is required unless `overwrite`
+is true. Symbolic links and paths outside the project are rejected.
+"""
+function write_text_file_payload(root::AbstractString, relative::AbstractString,
+    text::AbstractString;
+    revision::Union{Nothing,AbstractString}=nothing,
+    overwrite::Bool=false,
+    limit::Integer=MAX_TEXT_BYTES,
+)
+    clean = realpath(canonical_path(root))
+    path = safe_project_path(clean, relative)
+    isfile(path) || throw(ArgumentError("File not found: $(relative)."))
+    islink(path) && throw(ArgumentError("Symbolic links are not supported."))
+    iswritable(path) && iswritable(dirname(path)) ||
+        throw(ArgumentError("The file is read-only: $(relative)."))
+
+    content = String(text)
+    isvalid(content) || throw(ArgumentError("The file text is not valid UTF-8."))
+    occursin('\0', content) && throw(ArgumentError("Text files cannot contain NUL bytes."))
+    ncodeunits(content) <= limit || throw(ArgumentError(
+        "The file is larger than $(limit) bytes.",
+    ))
+
+    return lock(PROJECT_WRITE_LOCK) do
+        if !overwrite
+            revision === nothing && throw(ArgumentError("Missing text field \"revision\"."))
+            current = join(text_file_revision(lstat(path)), ':')
+            current == String(revision) || throw(TextFileConflictError(
+                "$(relative) changed on disk since it was opened. Reload it or overwrite the disk copy.",
+            ))
+        end
+        replace_files([path => content])
+        read_text_file_payload(clean, relative; limit=limit)
+    end
 end
 
 """
@@ -241,20 +331,19 @@ function project_image_file(root::AbstractString, relative::AbstractString;
         "The image is larger than $(limit) bytes.",
     ))
     retry = ArgumentError("The image changed while it was read. Try again.")
-    revision(stats) = (stats.device, stats.inode, stats.size, stats.mtime, stats.ctime)
     bytes = try
         with_project_parent(clean, split(wire, '/')) do child
             fs = Base.Filesystem
             io = fs.open(child, fs.JL_O_RDONLY | fs.JL_O_NOFOLLOW | fs.JL_O_NONBLOCK)
             try
                 before = stat(io)
-                isfile(before) && revision(before) == revision(expected) || throw(retry)
+                isfile(before) && text_file_revision(before) == text_file_revision(expected) || throw(retry)
                 count = Int(before.size)
                 count <= limit || throw(ArgumentError(
                     "The image is larger than $(limit) bytes.",
                 ))
                 data = read(io, count)
-                length(data) == count && revision(stat(io)) == revision(before) || throw(retry)
+                length(data) == count && text_file_revision(stat(io)) == text_file_revision(before) || throw(retry)
                 return data
             finally
                 close(io)
@@ -270,7 +359,7 @@ function project_image_file(root::AbstractString, relative::AbstractString;
         err isa Union{Base.IOError,SystemError,ArgumentError} || rethrow()
         throw(retry)
     end
-    revision(current) == revision(expected) || throw(retry)
+    text_file_revision(current) == text_file_revision(expected) || throw(retry)
     mime = MIMEs.mime_from_path(path)
     mime === nothing && throw(ArgumentError("Unsupported image type."))
     return Dict{String,Any}(

@@ -231,7 +231,10 @@ function prepare_remote_session(root::AbstractString)
     isfile(joinpath(directory, "Project.toml")) || throw(ArgumentError(
         "No Project.toml in $(repr(directory)).",
     ))
-    source = read_project_files(directory)
+    return prepare_remote_session(read_project_files(directory))
+end
+
+function prepare_remote_session(source::ProjectSource)
     cells = index_project_cells(source.sheets)
     topology_started = time_ns()
     topology = analyze(source)

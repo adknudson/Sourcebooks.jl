@@ -244,6 +244,22 @@ function validate_project_toml_text(text::AbstractString)
 end
 
 """
+    validate_manifest_toml_text(text)
+
+Check that `text` parses as TOML for a Manifest.toml file. Return `text`
+unchanged or throw `ArgumentError`.
+"""
+function validate_manifest_toml_text(text::AbstractString)
+    try
+        TOML.parse(String(text))
+    catch err
+        err isa InterruptException && rethrow()
+        throw(ArgumentError("Manifest.toml is not valid TOML: $(sprint(showerror, err))"))
+    end
+    return String(text)
+end
+
+"""
     project_compat_entries(root)
 
 Read the direct `[compat]` entries from `Project.toml`. A missing or malformed
