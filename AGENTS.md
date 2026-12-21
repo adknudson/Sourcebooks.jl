@@ -63,9 +63,9 @@ julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
 ```
 
 `SOURCEBOOKS_TEST_TAGS` selects test items by area tag (`format`, `topology`,
-`reactivity`, `session_open`, `catalog`, `logs`, `restart`, `runner`,
-`package_parity`, `diagnostics`, `formatting`, `server`) or speed tag (`fast`,
-`slow`). An item
+`reactivity`, `planning`, `session_open`, `catalog`, `logs`, `restart`,
+`runner`, `package_parity`, `diagnostics`, `formatting`, `server`) or speed
+tag (`fast`, `slow`). An item
 runs when it matches any one tag. While working, run the affected area or the
 fast suite:
 
