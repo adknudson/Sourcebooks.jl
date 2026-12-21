@@ -1034,3 +1034,268 @@ end
         Sourcebooks.stop_server!(state)
     end
 end
+
+@testitem "server: stored render snapshots round trip, invalidate, and stay capped" tags=[:server, :fast] setup=[ServerSetup] begin
+    root = joinpath(mktempdir(), "SnapshotProject")
+    session = Sourcebooks.new_project(root; name="SnapshotProject")
+    x_id = UUID("81000000-0000-4000-8000-000000000001")
+    y_id = UUID("81000000-0000-4000-8000-000000000002")
+    Sourcebooks.add_cell!(session, "sheet1.jl", "x = 1"; id=x_id)
+    Sourcebooks.add_cell!(session, "sheet1.jl", "y = x + 1"; id=y_id)
+    Sourcebooks.save_project(session)
+
+    payload = Sourcebooks.session_state_payload(uuid4(), session;
+        cache=Sourcebooks.PayloadCache())
+    cells = Sourcebooks.snapshot_cells_from_payload(payload)
+    @test length(cells) == 2
+    @test cells[x_id].source_hash == Sourcebooks.source_hash("x = 1")
+    @test cells[x_id].mime == "text/plain"
+    @test cells[x_id].body == "1"
+
+    config = joinpath(mktempdir(), "config.toml")
+    @test Sourcebooks.write_snapshot(config, root, cells) == 2
+    path = Sourcebooks.snapshot_path(config, root)
+    @test isfile(path)
+    @test filesize(path) <= Sourcebooks.MAX_SNAPSHOT_BYTES
+    loaded = Sourcebooks.read_snapshot(config, root)
+    @test loaded !== nothing
+    @test length(loaded) == 2
+    @test loaded[y_id].body == "2"
+
+    remote = Sourcebooks.prepare_remote_session(root)
+    stale = Set(keys(remote.cells))
+    remote_payload = Sourcebooks.session_state_payload(uuid4(), remote;
+        cache=Sourcebooks.PayloadCache())
+    @test Sourcebooks.apply_snapshot!(remote_payload, loaded, stale) == 2
+    @test remote_payload["cells"][string(x_id)]["output"]["body"] == "1"
+    @test remote_payload["cells"][string(x_id)]["stale"] === true
+
+    changed = Sourcebooks.session_state_payload(uuid4(), remote;
+        cache=Sourcebooks.PayloadCache())
+    changed["cells"][string(x_id)]["code"] = "x = 2"
+    @test Sourcebooks.apply_snapshot!(changed, loaded, stale) == 1
+    @test changed["cells"][string(x_id)]["output"] === nothing
+    @test changed["cells"][string(y_id)]["output"]["body"] == "2"
+
+    # A rewritten snapshot replaces the old entry for a cell.
+    replacement = Dict(x_id => Sourcebooks.SnapshotCell(
+        Sourcebooks.source_hash("x = 1"), "text/plain", "9"))
+    @test Sourcebooks.write_snapshot(config, root, replacement) == 1
+    rewritten = Sourcebooks.read_snapshot(config, root)
+    @test length(rewritten) == 1
+    @test rewritten[x_id].body == "9"
+
+    # Missing, corrupt, and oversized files fall back without an exception.
+    @test Sourcebooks.read_snapshot(config, joinpath(mktempdir(), "MissingProject")) === nothing
+    write(path, "{broken")
+    @test Sourcebooks.read_snapshot(config, root) === nothing
+    write(path, repeat("x", Sourcebooks.MAX_SNAPSHOT_BYTES + 1))
+    @test Sourcebooks.read_snapshot(config, root) === nothing
+
+    # A snapshot copied under another project's state directory is ignored.
+    @test Sourcebooks.write_snapshot(config, root, cells) == 2
+    other_root = joinpath(mktempdir(), "OtherProject")
+    mkpath(other_root)
+    other_path = Sourcebooks.snapshot_path(config, other_root)
+    mkpath(dirname(other_path))
+    cp(path, other_path; force=true)
+    @test Sourcebooks.read_snapshot(config, other_root) === nothing
+
+    # The writer drops whole cells until the encoded file fits the byte cap.
+    cap_root = joinpath(mktempdir(), "CapProject")
+    mkpath(cap_root)
+    big = Dict{UUID,Sourcebooks.SnapshotCell}()
+    for index in 1:200
+        big[uuid4()] = Sourcebooks.SnapshotCell(
+            Sourcebooks.source_hash("x = $index"), "text/plain",
+            repeat("x", 5_000))
+    end
+    stored = Sourcebooks.write_snapshot(config, cap_root, big)
+    @test 0 < stored < 200
+    cap_path = Sourcebooks.snapshot_path(config, cap_root)
+    @test filesize(cap_path) <= Sourcebooks.MAX_SNAPSHOT_BYTES
+    capped = Sourcebooks.read_snapshot(config, cap_root)
+    @test capped !== nothing
+    @test length(capped) == stored
+end
+
+@testitem "server: paused open serves a stored snapshot without starting a worker" tags=[:server, :fast] setup=[ServerSetup] begin
+    root = joinpath(mktempdir(), "PausedProject")
+    session = Sourcebooks.new_project(root; name="PausedProject")
+    x_id = UUID("82000000-0000-4000-8000-000000000001")
+    Sourcebooks.add_cell!(session, "sheet1.jl", "x = 1"; id=x_id)
+    Sourcebooks.save_project(session)
+    payload = Sourcebooks.session_state_payload(uuid4(), session;
+        cache=Sourcebooks.PayloadCache())
+    cells = Sourcebooks.snapshot_cells_from_payload(payload)
+
+    state, _ = start_test_server()
+    try
+        Sourcebooks.write_snapshot(state.config_path, root, cells)
+        id, running = Sourcebooks.open_session!(state, root; paused=true)
+        @test running.runner_status === :paused
+        @test running.worker === nothing
+        @test running.starting === nothing
+        @test running.payload["runner_status"] == "paused"
+        @test running.payload["stale"]
+        @test all(cell -> cell["stale"], values(running.payload["cells"]))
+        @test running.payload["cells"][string(x_id)]["output"]["body"] == "1"
+        @test_throws Sourcebooks.ProjectPausedError Sourcebooks.wait_for_session_active(running)
+        @test Sourcebooks.close_session!(state, id)
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
+@testitem "server: stored snapshot streams live results and paused start" tags=[:server, :slow] setup=[ServerSetup] begin
+    state, _ = start_test_server()
+    base = "http://127.0.0.1:$(state.port)"
+    ws_headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
+    total_id = "20000000-0000-4000-8000-000000000004"
+    try
+        root = copy_server_example()
+        id, running = Sourcebooks.open_session!(state, root)
+        @test Sourcebooks.wait_for_session_ready(running) === :ready
+        @test running.payload["cells"][total_id]["output"]["body"] == "17"
+        snapshot_file = Sourcebooks.snapshot_path(state.config_path, root)
+        @test isfile(snapshot_file)
+        @test Sourcebooks.read_snapshot(state.config_path, root) !== nothing
+        @test Sourcebooks.close_session!(state, id)
+
+        # A normal reopen serves the stored frame before hydration finishes.
+        reopened_id, reopened = Sourcebooks.open_session!(state, root)
+        @test reopened.runner_status === :stored
+        @test reopened.payload["runner_status"] == "stored"
+        @test reopened.payload["stale"]
+        @test all(cell -> cell["stale"], values(reopened.payload["cells"]))
+        @test reopened.payload["cells"][total_id]["output"]["body"] == "17"
+        @test Sourcebooks.wait_for_session_ready(reopened) === :ready
+        @test !reopened.payload["stale"]
+        @test reopened.payload["cells"][total_id]["output"]["body"] == "17"
+
+        # A successful edit rewrites the snapshot with the new output.
+        weight_id = "10000000-0000-4000-8000-000000000003"
+        edited, _ = Sourcebooks.worker_mutate!(state, reopened_id, reopened,
+            "update_cell", Dict("cell_id" => weight_id, "code" => "weight = 2",
+                "force_run" => true))
+        @test edited.session["cells"][total_id]["output"]["body"] == "22"
+        after_edit = Sourcebooks.read_snapshot(state.config_path, root)
+        @test after_edit !== nothing
+        @test after_edit[UUID(total_id)].body == "22"
+        Sourcebooks.worker_mutate!(state, reopened_id, reopened,
+            "update_cell", Dict("cell_id" => weight_id, "code" => "weight = 1",
+                "force_run" => true))
+        @test Sourcebooks.read_snapshot(state.config_path, root)[UUID(total_id)].body == "17"
+        @test Sourcebooks.close_session!(state, reopened_id)
+
+        # Paused open boots nothing until the user starts the project.
+        paused_id, paused = Sourcebooks.open_session!(state, root; paused=true)
+        @test paused.runner_status === :paused
+        @test paused.worker === nothing
+        @test paused.payload["cells"][total_id]["output"]["body"] == "17"
+        error = try
+            Sourcebooks.worker_mutate!(state, paused_id, paused, "update_cell",
+                Dict("cell_id" => "10000000-0000-4000-8000-000000000003",
+                    "code" => "weight = 2", "force_run" => true))
+            nothing
+        catch err
+            err
+        end
+        @test error isa Sourcebooks.ProjectPausedError
+
+        ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$paused_id"
+        HTTP.WebSockets.open(ws_url; headers=ws_headers) do ws
+            hello = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+            @test hello["type"] == "hello"
+            initial = ws_receive_until(ws, message -> message["type"] == "session")
+            @test initial["session"]["runner_status"] == "paused"
+            @test initial["session"]["cells"][total_id]["output"]["body"] == "17"
+
+            request_id = string(uuid4())
+            HTTP.WebSockets.send(ws, Sourcebooks.pack_msgpack(Dict(
+                "type" => "start_project",
+                "request_id" => request_id,
+                "session_id" => string(paused_id),
+            )))
+            ack_seen = false
+            saw_partial = false
+            saw_partial_snapshot = false
+            saw_ready = false
+            merged_cells = Dict{String,Any}(
+                String(key) => Dict{String,Any}(value)
+                for (key, value) in initial["session"]["cells"]
+            )
+            for _ in 1:200
+                message = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+                if get(message, "request_id", nothing) == request_id
+                    @test message["type"] == "ack"
+                    ack_seen = true
+                end
+                if !(message["type"] in ("session", "ack")) || !haskey(message, "session")
+                    continue
+                end
+                frame_session = message["session"]
+                if message["kind"] == "structural"
+                    merged_cells = Dict{String,Any}(
+                        String(key) => Dict{String,Any}(value)
+                        for (key, value) in frame_session["cells"]
+                    )
+                else
+                    for (cell_id, delta) in frame_session["cells"]
+                        current = get(merged_cells, cell_id, Dict{String,Any}())
+                        merged_cells[cell_id] = merge(current, Dict{String,Any}(delta))
+                    end
+                end
+                status = get(frame_session, "runner_status", nothing)
+                if status === "hydrating" || status === "starting"
+                    stale_ids = [cell_id for (cell_id, cell) in merged_cells
+                        if get(cell, "stale", false)]
+                    live_ids = [cell_id for (cell_id, cell) in merged_cells
+                        if !get(cell, "stale", false)]
+                    if !isempty(stale_ids) && !isempty(live_ids)
+                        saw_partial = true
+                        if any(cell_id -> get(
+                                get(merged_cells[cell_id], "output", nothing),
+                                "body", nothing) !== nothing, stale_ids)
+                            saw_partial_snapshot = true
+                        end
+                    end
+                end
+                if status === "ready"
+                    @test !frame_session["stale"]
+                    saw_ready = true
+                    break
+                end
+            end
+            @test ack_seen
+            @test saw_ready
+            @test saw_partial
+            @test saw_partial_snapshot
+        end
+        @test Sourcebooks.wait_for_session_ready(paused) === :ready
+        @test paused.runner_status === :ready
+        @test !paused.payload["stale"]
+        @test paused.payload["cells"][total_id]["output"]["body"] == "17"
+        @test Sourcebooks.close_session!(state, paused_id)
+
+        # The HTTP open route accepts paused mode and returns the stored status.
+        response = server_post(base * "/api/open", SERVER_TOKEN,
+            Dict{String,Any}("path" => root, "paused" => true))
+        @test response.status == 200
+        session_summary = response_msgpack(response)["session"]
+        @test session_summary["runner_status"] == "paused"
+        @test Sourcebooks.close_session!(state, UUID(String(session_summary["id"])))
+
+        # A corrupt snapshot file does not block open.
+        broken_root = copy_server_example()
+        broken_file = Sourcebooks.snapshot_path(state.config_path, broken_root)
+        mkpath(dirname(broken_file))
+        write(broken_file, "{broken")
+        broken_id, broken = Sourcebooks.open_session!(state, broken_root; paused=true)
+        @test broken.runner_status === :paused
+        @test broken.payload["cells"][total_id]["output"] === nothing
+        @test Sourcebooks.close_session!(state, broken_id)
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end

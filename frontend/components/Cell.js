@@ -166,7 +166,9 @@ export function Cell({
             </span>`
           : null}
         ${cell.disabled ? html`<span class="sb-pill-disabled">Disabled</span>` : null}
-        ${cell.stale ? html`<span class="sb-pill-stale">Stale</span>` : null}
+        ${cell.stale
+          ? html`<span class="sb-pill-stale" title="Stored result. Not live.">Not live</span>`
+          : null}
         ${codeDiffers ? html`<span class="sb-pill-dirty">Unsaved edit</span>` : null}
       </div>
 
@@ -320,6 +322,14 @@ export function Cell({
       <div class="sb-trafficlight" title=${`Cell status: ${cell.status}`}></div>
 
       <div class="sb-cell-body">
+        ${cell.stale
+          ? html`
+              <div class="sb-stale-banner" role="note">
+                Not live. This stored result stays marked until the workspace finishes loading.
+              </div>
+            `
+          : null}
+
         ${hasOutput
           ? html`
               <div class=${richOutput

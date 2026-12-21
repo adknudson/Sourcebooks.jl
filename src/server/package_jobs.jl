@@ -235,7 +235,7 @@ function start_package_job!(state::ServerState, session_id::UUID, running::Runni
     imports::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
     environment=nothing, registry_changed::Bool=false,
 )
-    wait_for_session_ready(running)
+    wait_for_session_active(running)
     job, process, pipe, snapshot = lock(running.worker_lock) do
         lock(running.lock) do
             running.closed && throw(ArgumentError("The project is closed."))
@@ -337,7 +337,7 @@ function apply_project_toml(state::ServerState, session_id::UUID,
     revision::Union{Nothing,AbstractString}=nothing,
     command::Union{Nothing,Cmd}=nothing,
 )
-    wait_for_session_ready(running)
+    wait_for_session_active(running)
     return lock(running.worker_lock) do
         lock(running.lock) do
             running.closed && throw(ArgumentError("The project is closed."))
@@ -369,7 +369,7 @@ function apply_package_compat(state::ServerState, session_id::UUID,
     running::RunningSession, name::AbstractString, action::AbstractString;
     value::AbstractString="", command::Union{Nothing,Cmd}=nothing,
 )
-    wait_for_session_ready(running)
+    wait_for_session_active(running)
     return lock(running.worker_lock) do
         lock(running.lock) do
             running.closed && throw(ArgumentError("The project is closed."))
@@ -401,7 +401,7 @@ function apply_imports(state::ServerState, session_id::UUID, running::RunningSes
     command::Union{Nothing,Cmd}=nothing,
     sender_id::Union{Nothing,UUID}=nothing,
 )
-    wait_for_session_ready(running)
+    wait_for_session_active(running)
     return lock(running.worker_lock) do
         check_import_job(running, nothing)
         clean = normalize_import_lines(lines)

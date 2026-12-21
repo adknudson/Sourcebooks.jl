@@ -2,12 +2,13 @@
     RunningSession
 
 One live project on the server. The server keeps the newest worker payload, the
-layout, the revision counters, and the worker handle. `lock` guards those
-fields. `worker_lock` orders worker calls without blocking cached reads or
-server shutdown.
+stored render snapshot, the layout, the revision counters, and the worker
+handle. `lock` guards those fields. `worker_lock` orders worker calls without
+blocking cached reads or server shutdown.
 """
 mutable struct RunningSession
     const root::String
+    const config_path::String
     const opened_at::String
     last_saved::String
     version::Int
@@ -17,6 +18,7 @@ mutable struct RunningSession
     payload::Dict{String,Any}
     session::Any
     payload_cache::Any
+    snapshot::Union{Nothing,Dict{UUID,SnapshotCell}}
     worker::Union{Nothing,Malt.Worker}
     starting::Union{Nothing,Malt.Worker}
     closed::Bool
@@ -33,12 +35,48 @@ mutable struct RunningSession
     pending_imports::Union{Nothing,Vector{String}}
 end
 
-function RunningSession(root::String, layout::Union{Nothing,String})
+function RunningSession(root::String, layout::Union{Nothing,String};
+    config_path::AbstractString=default_config_path(),
+)
     opened = timestamp()
-    return RunningSession(root, opened, opened, 0, 0, layout, 0, Dict{String,Any}(),
-        nothing, PayloadCache(), nothing, nothing, false, :starting, Set{UUID}(), nothing,
-        ReentrantLock(), ReentrantLock(),
+    return RunningSession(root, String(config_path), opened, opened, 0, 0, layout, 0,
+        Dict{String,Any}(), nothing, PayloadCache(), nothing, nothing, nothing, false,
+        :starting, Set{UUID}(), nothing, ReentrantLock(), ReentrantLock(),
         String[], :idle, "", nothing, 0, nothing)
+end
+
+"""
+    ProjectPausedError
+
+The project is open from a stored snapshot with no worker running. Start the
+project before an action needs the workspace.
+"""
+struct ProjectPausedError <: Exception
+    message::String
+end
+
+Base.showerror(io::IO, err::ProjectPausedError) = print(io, err.message)
+
+"""
+    persist_snapshot!(running, payload=running.payload)
+
+Save the render snapshot of a ready session. A failed write only logs a
+warning, because the project files and live session stay valid without it.
+"""
+function persist_snapshot!(running::RunningSession,
+    payload::AbstractDict=running.payload,
+)
+    ready = running.runner_status === :ready ||
+        get(payload, "runner_status", nothing) == "ready"
+    ready || return nothing
+    try
+        cells = snapshot_cells_from_payload(payload)
+        write_snapshot(running.config_path, running.root, cells)
+    catch err
+        err isa InterruptException && rethrow()
+        @warn "Could not save the project snapshot." root=running.root exception=(err, catch_backtrace())
+    end
+    return nothing
 end
 
 function mark_worker_lost!(running::RunningSession, worker)
@@ -66,11 +104,7 @@ function stale_session_payload(payload::Dict{String,Any},
     cells = Dict{String,Any}()
     for (id, cell) in payload["cells"]
         copy_cell = Dict{String,Any}(cell)
-        if stale_cells === nothing || UUID(id) in stale_cells
-            copy_cell["stale"] = true
-        else
-            delete!(copy_cell, "stale")
-        end
+        copy_cell["stale"] = stale_cells === nothing || UUID(id) in stale_cells
         cells[id] = copy_cell
     end
     stale["cells"] = cells
@@ -96,9 +130,17 @@ function wait_for_session_ready(running::RunningSession)
             running.closed && throw(ArgumentError("The project is closed."))
             return running.runner_status
         end
-        (status === :ready || status === :lost) && return status
+        (status === :ready || status === :lost || status === :paused) && return status
         sleep(0.01)
     end
+end
+
+function wait_for_session_active(running::RunningSession)
+    status = wait_for_session_ready(running)
+    status === :paused && throw(ProjectPausedError(
+        "The project is paused. Start the project before using the workspace.",
+    ))
+    return status
 end
 
 """
@@ -430,12 +472,16 @@ function home_payload(state::ServerState)
 end
 
 """
-    open_session!(state, root)
+    open_session!(state, root; paused=false)
 
 Open a project and register it. Opening a project that is already live returns
-the existing session.
+the existing session. A stored snapshot is served immediately when one matches
+the current project files. With `paused=true`, the server keeps that snapshot
+and does not start a worker until the user starts the project.
 """
-function open_session!(state::ServerState, root::AbstractString)
+function open_session!(state::ServerState, root::AbstractString;
+    paused::Bool=false,
+)
     path = canonical_path(root)
     isdir(path) || throw(ArgumentError("Project directory not found: $path."))
 
@@ -448,19 +494,24 @@ function open_session!(state::ServerState, root::AbstractString)
         for (id, running) in state.sessions
             same_path(running.root, path) && return id, running, false
         end
-        running = RunningSession(path, read_layout(state.config_path, path))
+        running = RunningSession(path, read_layout(state.config_path, path);
+            config_path=state.config_path)
         state.opening[key] = running
         return uuid4(), running, true
     end
     try
         if is_new
             session = prepare_remote_session(path)
+            snapshot = read_snapshot(state.config_path, path)
             payload = session_state_payload(id, session;
                 cache=running.payload_cache)
             lock(running.lock) do
                 running.session = session
-                running.runner_status = :starting
+                running.snapshot = snapshot
                 running.stale_cells = Set(keys(session.cells))
+                applied = apply_snapshot!(payload, snapshot, running.stale_cells)
+                running.runner_status = paused ? :paused :
+                    (applied > 0 ? :stored : :starting)
                 install_payload!(running, payload)
             end
         end
@@ -485,7 +536,7 @@ function open_session!(state::ServerState, root::AbstractString)
             end
         end
     end
-    if is_new
+    if is_new && !paused
         @async hydrate_session!(state, id, running)
     end
     broadcast_home!(state)
@@ -524,6 +575,7 @@ function create_session!(state::ServerState;
     folder::AbstractString,
     module_name::AbstractString = "",
     root::AbstractString,
+    paused::Bool=false,
 )
     clean_folder = validate_project_folder(folder)
 
@@ -547,7 +599,7 @@ function create_session!(state::ServerState;
         # the first evaluation already uses the workbook environment.
         new_project(path; name=module_name)
     end
-    return open_session!(state, path)
+    return open_session!(state, path; paused=paused)
 end
 
 """

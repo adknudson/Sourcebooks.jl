@@ -164,6 +164,7 @@ function EditorApp() {
   const environmentJobsRef = useRef(new Map());
   const [projectTomlOpen, setProjectTomlOpen] = useState(false);
   const [restarting, setRestarting] = useState(false);
+  const [startingProject, setStartingProject] = useState(false);
   const [focusCell, setFocusCell] = useState(/** @type {{ groupId: string, cellId: string } | null} */ (null));
   const [jumpTarget, setJumpTarget] = useState(/** @type {{ groupId: string, cellId: string } | null} */ (null));
   const [dragCellId, setDragCellId] = useState(/** @type {string | null} */ (null));
@@ -845,6 +846,18 @@ function EditorApp() {
     }
   }, [request, restarting]);
 
+  const handleStartProject = useCallback(async () => {
+    if (startingProject) return;
+    setStartingProject(true);
+    try {
+      await request("start_project");
+    } catch (err) {
+      setBanner(formatActionError(err));
+    } finally {
+      setStartingProject(false);
+    }
+  }, [request, startingProject]);
+
   // Ctrl+S / Cmd+S runs all modified cells and saves.
   useEffect(() => {
     const onKeyDown = (/** @type {KeyboardEvent} */ event) => {
@@ -1444,6 +1457,37 @@ function EditorApp() {
   const totalNs =
     ((session.stats?.topology_time || 0) + (session.stats?.evaluation_time || 0)) * 1e9;
   const evaluatedCount = session.stats?.cells_evaluated ?? 0;
+  const runnerStatus = session.runner_status && session.runner_status !== "ready"
+    ? session.runner_status
+    : session.status;
+  const runnerLabel = runnerStatus === "hydrating" ? "loading workspace" : runnerStatus;
+  const runnerActive = Boolean(session.runner_status && session.runner_status !== "ready");
+  const staleCount = Object.values(session.cells ?? {}).filter((cell) => cell.stale).length;
+  const totalCells = Object.keys(session.cells ?? {}).length;
+  const paused = session.runner_status === "paused";
+  const canStartProject = paused || session.runner_status === "lost";
+  const staleNotice = (() => {
+    if (runnerStatus === "paused") {
+      return {
+        title: "Opened paused. Stored results are not live.",
+        message: "No Julia process is running. Edit freely, then start the project when you need live values.",
+        action: "Start project",
+      };
+    }
+    if (runnerStatus === "lost") {
+      return {
+        title: "Workspace stopped. Last results are not live.",
+        message: "The project worker stopped. Restart the project to load fresh values.",
+        action: "Restart project",
+      };
+    }
+    return {
+      title: "Loading workspace. Stored results are not live.",
+      message: totalCells > 0
+        ? `${staleCount} of ${totalCells} cells still show stored values until live results arrive.`
+        : "Stored values stay marked not live until live results arrive.",
+    };
+  })();
   // An existing project can use sheet1.jl as its module entry file.
   const firstCalculationSheet = session.name.toLowerCase() === "sheet1" ? "sheet2.jl" : "sheet1.jl";
 
@@ -2078,9 +2122,9 @@ function EditorApp() {
             <a class="sb-home-btn" href="/" title="Back to Home">← Home</a>
             <span class="sb-divider" aria-hidden="true"></span>
             <h1 class="sb-project-title" title=${session.root}>${session.name}</h1>
-            <span class="sb-status-pill ${session.runner_status && session.runner_status !== "ready" ? session.runner_status : session.status}">
-              <span class="status-dot ${session.runner_status && session.runner_status !== "ready" ? session.runner_status : session.status}"></span>
-              ${session.runner_status && session.runner_status !== "ready" ? session.runner_status : session.status}
+            <span class="sb-status-pill ${runnerStatus}">
+              <span class="status-dot ${runnerStatus}"></span>
+              ${runnerLabel}
             </span>
           </div>
 
@@ -2101,11 +2145,13 @@ function EditorApp() {
             <button
               type="button"
               class="secondary sb-topbar-btn sb-restart-btn"
-              disabled=${restarting}
-              title="Rerun every cell in a fresh workspace"
-              onClick=${handleRestartProject}
+              disabled=${paused ? startingProject : restarting}
+              title=${paused ? "Start the project workspace" : "Rerun every cell in a fresh workspace"}
+              onClick=${paused ? handleStartProject : handleRestartProject}
             >
-              ${restarting ? "Restarting…" : "Restart project"}
+              ${paused
+                ? (startingProject ? "Starting…" : "Start project")
+                : (restarting ? "Restarting…" : "Restart project")}
             </button>
 
             <div class="sb-view-wrap" ref=${viewWrapRef}>
@@ -2231,6 +2277,26 @@ function EditorApp() {
                 <strong>Session shut down.</strong> This project is no longer running in Julia.
               </div>
               <a class="sb-home-link-btn" href="/">Return to Home</a>
+            </div>
+          `
+        : null}
+
+      ${runnerActive
+        ? html`
+            <div class="sb-banner stale ${runnerStatus}" role="status">
+              <div>
+                <strong>${staleNotice.title}</strong> ${staleNotice.message}
+              </div>
+              ${canStartProject
+                ? html`
+                    <button
+                      type="button"
+                      class="secondary"
+                      disabled=${startingProject}
+                      onClick=${handleStartProject}
+                    >${startingProject ? "Starting…" : staleNotice.action}</button>
+                  `
+                : null}
             </div>
           `
         : null}

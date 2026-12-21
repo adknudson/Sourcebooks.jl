@@ -33,6 +33,11 @@ open an existing project folder or create a new one. To set the address
 yourself, call `Sourcebooks.run(; host="127.0.0.1", port=1234,
 launch_browser=false)`. Press `Ctrl+C` in Julia to stop the server.
 
+Sourcebooks saves compact render snapshots under
+`~/.config/Sourcebooks/projects/`. A reopened project shows the stored results
+while the workspace loads. Use **Open paused** or set `paused = true` on
+`/api/open` to review and edit the stored view without starting a Julia worker.
+
 ### Configuration
 
 `Sourcebooks.run()` reads `~/.config/Sourcebooks/config.toml`. Set

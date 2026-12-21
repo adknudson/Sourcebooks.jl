@@ -45,6 +45,7 @@ function payload_fingerprint(payload::AbstractDict)
             runtime = cell["runtime_ns"],
             output = cell["output"],
             logs = cell["logs"],
+            stale = get(cell, "stale", false),
         )
     end
     sheets = Any[
@@ -101,7 +102,8 @@ function revision_kind(before::PayloadFingerprint, after::PayloadFingerprint)
             previous.layer != current.layer ||
             previous.sheet != current.sheet ||
             previous.metadata != current.metadata ||
-            previous.disabled != current.disabled
+            previous.disabled != current.disabled ||
+            previous.stale != current.stale
         changed && return "value"
     end
     return "status"
@@ -166,19 +168,21 @@ before it builds the frame.
 """
 function begin_revision!(id::UUID, running, before::AbstractDict, after::AbstractDict)
     before_print = payload_fingerprint(before)
+    stamp_payload!(running, after)
     after_print = payload_fingerprint(after)
     kind = revision_kind(before_print, after_print)
     kind == "structural" && (running.version += 1)
     running.seq += 1
 
-    install_payload!(running, after)
+    stamp_payload!(running, after)
+    running.payload = after
 
     payload = kind == "structural" ?
         after : session_patch_payload(id, running, after, before_print, after_print, kind)
     return SessionFrame(kind, running.seq, running.version, payload)
 end
 
-function install_payload!(running::RunningSession, payload::Dict{String,Any})
+function stamp_payload!(running::RunningSession, payload::Dict{String,Any})
     payload["version"] = running.version
     payload["last_saved"] = running.last_saved
     payload["opened_at"] = running.opened_at
@@ -189,20 +193,22 @@ function install_payload!(running::RunningSession, payload::Dict{String,Any})
         payload["runner_status"] = "ready"
         payload["stale"] = false
         for cell in values(payload["cells"])
-            delete!(cell, "stale")
+            cell["stale"] = false
         end
     else
         payload["runner_status"] = string(running.runner_status)
         payload["stale"] = !isempty(running.stale_cells)
         for (id, cell) in payload["cells"]
-            if UUID(id) in running.stale_cells
-                cell["stale"] = true
-            else
-                delete!(cell, "stale")
-            end
+            cell["stale"] = UUID(id) in running.stale_cells
         end
     end
+    return payload
+end
+
+function install_payload!(running::RunningSession, payload::Dict{String,Any})
+    stamp_payload!(running, payload)
     running.payload = payload
+    return payload
 end
 
 """
