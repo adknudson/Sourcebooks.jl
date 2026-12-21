@@ -17,6 +17,7 @@ const TEST_FILES = [
     "package_parity.jl",
     "reactivity.jl",
     "restart.jl",
+    "runner.jl",
     "session_open.jl",
     "server.jl",
     "topology.jl",

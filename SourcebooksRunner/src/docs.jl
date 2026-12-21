@@ -143,6 +143,16 @@ function doc_macro_target(expr)
     return doc_target_reference(def)
 end
 
+function is_function_signature(expr)
+    while expr isa Expr && expr.head === :where && !isempty(expr.args)
+        expr = expr.args[1]
+    end
+    if expr isa Expr && expr.head === :(::) && length(expr.args) == 2
+        expr = expr.args[1]
+    end
+    return expr isa Expr && expr.head === :call
+end
+
 function doc_definition_is_function(def)
     def isa Expr || return false
     if def.head === :function || def.head === :macro
@@ -248,19 +258,6 @@ function clear_cell_docstring!(workspace::Module, code::AbstractString)
         filter!(item -> item != signature, multidoc.order)
     end
     isempty(multidoc.docs) && delete!(meta, binding)
-    return nothing
-end
-
-function clear_cell_docstrings!(workspace::Module,
-    cells::AbstractDict{UUID,Cell}, affected::AbstractSet{UUID},
-)
-    Base.invokelatest() do
-        for id in affected
-            cell = get(cells, id, nothing)
-            cell === nothing && continue
-            clear_cell_docstring!(workspace, cell.code)
-        end
-    end
     return nothing
 end
 

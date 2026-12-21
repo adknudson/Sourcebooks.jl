@@ -18,6 +18,7 @@ deprecation paths, compatibility shims, or migrations unless the task asks.
 | `Sourcebooks/src/` | Public package and server code. Entry point: `Sourcebooks/src/Sourcebooks.jl`. |
 | `Sourcebooks/src/server/` | Local HTTP and WebSocket launcher. |
 | `SourcebooksEngine/src/` | Workbook engine and worker-facing code. Entry point: `SourcebooksEngine/src/SourcebooksEngine.jl`. |
+| `SourcebooksRunner/src/` | Worker execution, output formatting, and workspace queries. Entry point: `SourcebooksRunner/src/SourcebooksRunner.jl`. |
 | `Sourcebooks/frontend/` | Buildless browser assets. |
 | `Sourcebooks/test/` | Test items and `runtests.jl`. |
 | `examples/reactive_project/` | Reference multi-sheet package. |
@@ -62,8 +63,9 @@ julia --startup-file=no --project=Sourcebooks -e 'using Pkg; Pkg.test()'
 ```
 
 `SOURCEBOOKS_TEST_TAGS` selects test items by area tag (`format`, `topology`,
-`reactivity`, `session_open`, `catalog`, `logs`, `restart`, `package_parity`,
-`diagnostics`, `formatting`, `server`) or speed tag (`fast`, `slow`). An item
+`reactivity`, `session_open`, `catalog`, `logs`, `restart`, `runner`,
+`package_parity`, `diagnostics`, `formatting`, `server`) or speed tag (`fast`,
+`slow`). An item
 runs when it matches any one tag. While working, run the affected area or the
 fast suite:
 

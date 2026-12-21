@@ -5,11 +5,9 @@ using TOML
 using ExpressionExplorer
 using PlutoDependencyExplorer
 using PrecompileTools: @compile_workload
-using HypertextLiteral: @htl
 using SourcebooksVisualEditorInterface
-import Base64
+using SourcebooksRunner
 import JuliaSyntax
-import Logging
 import Markdown
 import REPL
 import Runic
@@ -22,15 +20,10 @@ include("cells.jl")
 include("format.jl")
 include("diagnostics.jl")
 include("topology.jl")
-include("logs.jl")
 include("session.jl")
 include("formatting.jl")
-include("completions.jl")
-include("math.jl")
 include("catalog.jl")
 include("visual_editors.jl")
-include("docs.jl")
-include("output.jl")
 include("payload.jl")
 include("actions.jl")
 include("worker_host.jl")

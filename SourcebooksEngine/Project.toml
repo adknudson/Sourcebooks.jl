@@ -4,16 +4,14 @@ version = "0.1.0"
 authors = ["Alex Knudson <alexk.706@gmail.com>"]
 
 [deps]
-Base64 = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 ExpressionExplorer = "21656369-7473-754a-2065-74616d696c43"
-HypertextLiteral = "ac1192a8-f4b3-4bfe-ba22-af5b92cd3ab2"
 JuliaSyntax = "70703baa-626e-46a2-a12c-08ffd08c73b4"
-Logging = "56ddb016-857b-54e1-b83d-db4d58db5568"
 Markdown = "d6f4376e-aef5-505a-96c1-9c027394607a"
 PlutoDependencyExplorer = "72656b73-756c-7461-726b-72656b6b696b"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 REPL = "3fa0cd96-eef1-5676-8a61-b3b8758bbffb"
 Runic = "62bfec6d-59d7-401d-8490-b29ee721c001"
+SourcebooksRunner = "dc3b34b5-0279-435b-b346-921790a78e1e"
 SourcebooksVisualEditorInterface = "ae15d604-d33b-4934-8a5a-9758843f1d41"
 Tables = "bd369af6-aec1-5ad0-b16a-f7cc5008161c"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
@@ -21,17 +19,20 @@ UUIDs = "cf7118a7-6976-5b1a-9a39-7adc72f591a4"
 
 [compat]
 ExpressionExplorer = "1"
-HypertextLiteral = "1"
 JuliaSyntax = "1"
 Markdown = "1"
 PlutoDependencyExplorer = "1.2"
 PrecompileTools = "1"
 REPL = "1"
 Runic = "1"
+SourcebooksRunner = "0.1"
 SourcebooksVisualEditorInterface = "0.1"
 Tables = "1"
 TOML = "1"
 julia = "1.13"
+
+[sources.SourcebooksRunner]
+path = "../SourcebooksRunner"
 
 [sources.SourcebooksVisualEditorInterface]
 path = "../SourcebooksVisualEditorInterface"

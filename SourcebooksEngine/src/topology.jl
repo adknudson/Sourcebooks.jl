@@ -253,16 +253,6 @@ function collect_arg_type!(found::Set{Symbol}, arg, bound::Set{Symbol})
     return found
 end
 
-function is_function_signature(expr)
-    while expr isa Expr && expr.head === :where && !isempty(expr.args)
-        expr = expr.args[1]
-    end
-    if expr isa Expr && expr.head === :(::) && length(expr.args) == 2
-        expr = expr.args[1]
-    end
-    return expr isa Expr && expr.head === :call
-end
-
 function collect_signature_refs!(found::Set{Symbol}, sig, bound::Set{Symbol})
     local_bound = copy(bound)
     while sig isa Expr && sig.head === :where && !isempty(sig.args)
