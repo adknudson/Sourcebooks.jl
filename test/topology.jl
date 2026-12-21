@@ -234,6 +234,19 @@ end
     @test topo_body_ref.include_order == ["a.jl", "b.jl"]
 end
 
+@testitem "topology: Markdown interpolation references order sheets" tags=[:topology, :fast] setup=[TopologySetup] begin
+    note_id = UUID("63400000-0000-4000-8000-000000000001")
+    value_id = UUID("63400000-0000-4000-8000-000000000002")
+    note = Cell("note = md\"\"\"Value: \$(value)\"\"\""; id=note_id, sheet="a.jl")
+    value = Cell("value = 1"; id=value_id, sheet="b.jl")
+
+    topo = analyze([note, value])
+
+    @test topo.include_order == ["b.jl", "a.jl"]
+    @test topo.statuses[note.id] == :ok
+    @test :value in topo.topology.nodes[note].references
+end
+
 @testitem "topology: mutual function calls across sheets stay valid" tags=[:topology, :fast] setup=[TopologySetup] begin
     left_cell = Cell("mutual_left(x) = mutual_right(x) + 1"; id=UUID("64000000-0000-4000-8000-000000000001"), sheet="left.jl")
     right_cell = Cell("mutual_right(x) = mutual_left(x)"; id=UUID("64000000-0000-4000-8000-000000000002"), sheet="right.jl")

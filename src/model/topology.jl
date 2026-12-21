@@ -158,6 +158,46 @@ end
 
 cell_filename(cell::Cell) = something(cell.sheet, "<cell>")
 
+const MARKDOWN_MACRO_NAME = Symbol("@md_str")
+
+function is_markdown_macro_name(name)
+    name === MARKDOWN_MACRO_NAME && return true
+    return name isa Expr && name.head === :. && length(name.args) == 2 &&
+        name.args[1] === :Markdown && name.args[2] isa QuoteNode &&
+        name.args[2].value === MARKDOWN_MACRO_NAME
+end
+
+"""
+    expand_markdown_macros(expr)
+
+Expand `@md_str` macros in one parsed expression for dependency analysis.
+ExpressionExplorer ignores macro arguments, so the interpolated bindings in a
+Markdown literal would be invisible without this step. Keep the original macro
+call beside the expansion so macro references stay in the symbol state.
+"""
+function expand_markdown_macros(expr)
+    expr isa Expr || return expr
+    expr.head === :module && return expr
+    if Meta.isexpr(expr, :macrocall) && is_markdown_macro_name(expr.args[1])
+        expanded = try
+            macroexpand(Markdown, expr; recursive=false)
+        catch err
+            err isa InterruptException && rethrow()
+            return expr
+        end
+        expanded === expr && return expr
+        return Expr(:block, expand_markdown_macros(expanded), expr)
+    end
+    changed = false
+    args = Any[]
+    for arg in expr.args
+        next = arg isa Expr ? expand_markdown_macros(arg) : arg
+        next === arg || (changed = true)
+        push!(args, next)
+    end
+    return changed ? Expr(expr.head, args...) : expr
+end
+
 """
     top_level_definitions(symstate)
 
@@ -662,8 +702,9 @@ function analyze(cells::AbstractVector{<:Cell}; include_hint::Union{Nothing,Vect
         # in the graph but out of the run.
         multiple && (parse_errors[cell] = MultipleExpressionsError(cell))
         analysis_expr = doc_macro_definition(expr)
+        analysis_expr = analysis_expr === nothing ? expr : analysis_expr
         symstate = ExpressionExplorer.compute_symbols_state(
-            analysis_expr === nothing ? expr : analysis_expr,
+            expand_markdown_macros(analysis_expr),
         )
         symstates[cell] = symstate
         node = ExpressionExplorer.ReactiveNode(symstate)

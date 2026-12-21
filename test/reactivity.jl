@@ -335,6 +335,36 @@ end
     @test_throws ArgumentError move_cell!(s, REACTIVE_TOTAL_ID, 1; sheet="missing.jl")
 end
 
+@testitem "reactivity: Markdown string interpolation tracks bindings" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
+    value_id = UUID("87000000-0000-4000-8000-000000000001")
+    note_id = UUID("87000000-0000-4000-8000-000000000002")
+    qualified_id = UUID("87000000-0000-4000-8000-000000000003")
+    root = write_reactivity_project([
+        Sourcebooks.SheetFile("main.jl"; cells=[
+            Cell("value = 1"; id=value_id, sheet="main.jl"),
+            Cell("note = md\"\"\"Value: \$(value)\"\"\""; id=note_id, sheet="main.jl"),
+            Cell("qualified = Markdown.md\"\"\"Value: \$(value)\"\"\""; id=qualified_id,
+                sheet="main.jl"),
+        ]),
+    ])
+
+    s = open_project(root)
+    @test :value in inspect(s, note_id).references
+    @test :value in inspect(s, qualified_id).references
+    @test occursin("Value: 1",
+        Sourcebooks.cell_state_payload(s, Sourcebooks.get_cell(s, note_id))["output"]["body"])
+    @test occursin("Value: 1",
+        Sourcebooks.cell_state_payload(s, Sourcebooks.get_cell(s, qualified_id))["output"]["body"])
+
+    update_cell!(s, value_id, "value = 2")
+
+    @test inspect(s).stats.cells_evaluated == 3
+    @test occursin("Value: 2",
+        Sourcebooks.cell_state_payload(s, Sourcebooks.get_cell(s, note_id))["output"]["body"])
+    @test occursin("Value: 2",
+        Sourcebooks.cell_state_payload(s, Sourcebooks.get_cell(s, qualified_id))["output"]["body"])
+end
+
 @testitem "reactivity: dedicated calculation and summary sheets enforce allowed cell layers" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
     s = open_project(REACTIVITY_EXAMPLE_ROOT)
     @test inspect(s).sheet_kinds == Dict(
