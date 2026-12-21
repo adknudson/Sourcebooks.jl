@@ -20,6 +20,8 @@ mutable struct RunningSession
     worker::Union{Nothing,Malt.Worker}
     starting::Union{Nothing,Malt.Worker}
     closed::Bool
+    runner_status::Symbol
+    stale_cells::Set{UUID}
     save_error::Union{Nothing,String}
     const lock::ReentrantLock
     const worker_lock::ReentrantLock
@@ -34,9 +36,69 @@ end
 function RunningSession(root::String, layout::Union{Nothing,String})
     opened = timestamp()
     return RunningSession(root, opened, opened, 0, 0, layout, 0, Dict{String,Any}(),
-        nothing, PayloadCache(), nothing, nothing, false, nothing,
+        nothing, PayloadCache(), nothing, nothing, false, :starting, Set{UUID}(), nothing,
         ReentrantLock(), ReentrantLock(),
         String[], :idle, "", nothing, 0, nothing)
+end
+
+function mark_worker_lost!(running::RunningSession, worker)
+    lock(running.lock) do
+        if running.worker === worker || running.worker === nothing
+            running.worker = nothing
+            running.runner_status = :lost
+            if !isempty(running.payload)
+                running.stale_cells = Set(
+                    UUID(id) for id in keys(running.payload["cells"])
+                )
+                running.payload = stale_session_payload(running.payload, "lost",
+                    running.stale_cells)
+            end
+        end
+    end
+    return nothing
+end
+
+function stale_session_payload(payload::Dict{String,Any},
+    status::AbstractString="lost",
+    stale_cells::Union{Nothing,AbstractSet{UUID}}=nothing,
+)
+    stale = copy(payload)
+    cells = Dict{String,Any}()
+    for (id, cell) in payload["cells"]
+        copy_cell = Dict{String,Any}(cell)
+        if stale_cells === nothing || UUID(id) in stale_cells
+            copy_cell["stale"] = true
+        else
+            delete!(copy_cell, "stale")
+        end
+        cells[id] = copy_cell
+    end
+    stale["cells"] = cells
+    stale["stale"] = stale_cells === nothing ? true : !isempty(stale_cells)
+    stale["runner_status"] = String(status)
+    return stale
+end
+
+function update_runner_status!(running::RunningSession, status::Symbol)
+    lock(running.lock) do
+        running.runner_status = status
+        if !isempty(running.payload) && status !== :ready
+            running.payload = stale_session_payload(running.payload, string(status),
+                running.stale_cells)
+        end
+    end
+    return nothing
+end
+
+function wait_for_session_ready(running::RunningSession)
+    while true
+        status = lock(running.lock) do
+            running.closed && throw(ArgumentError("The project is closed."))
+            return running.runner_status
+        end
+        (status === :ready || status === :lost) && return status
+        sleep(0.01)
+    end
 end
 
 """
@@ -329,6 +391,7 @@ function session_payload(id::UUID, running::RunningSession)
             "name" => payload["name"],
             "root" => payload["root"],
             "status" => payload["status"],
+            "runner_status" => string(running.runner_status),
             "opened_at" => running.opened_at,
             "last_saved" => running.last_saved,
             "cells" => length(payload["cells"]),
@@ -390,7 +453,17 @@ function open_session!(state::ServerState, root::AbstractString)
         return uuid4(), running, true
     end
     try
-        is_new && restart_worker!(running, id)
+        if is_new
+            session = prepare_remote_session(path)
+            payload = session_state_payload(id, session;
+                cache=running.payload_cache)
+            lock(running.lock) do
+                running.session = session
+                running.runner_status = :starting
+                running.stale_cells = Set(keys(session.cells))
+                install_payload!(running, payload)
+            end
+        end
         name = session_payload(id, running)["name"]
         lock(state.load_lock) do
             record_recent!(running.root; name, config_path=state.config_path, limit=state.options.recent_limit)
@@ -411,6 +484,9 @@ function open_session!(state::ServerState, root::AbstractString)
                 notify(state.opened)
             end
         end
+    end
+    if is_new
+        @async hydrate_session!(state, id, running)
     end
     broadcast_home!(state)
     return id, running

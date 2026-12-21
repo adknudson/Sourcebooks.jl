@@ -653,6 +653,7 @@ end
     try
         root = copy_server_example()
         id, running = Sourcebooks.open_session!(state, root)
+        @test Sourcebooks.wait_for_session_ready(running) === :ready
         @test Sourcebooks.worker_alive(running.worker)
         worker = running.worker
         @test Sourcebooks.close_session!(state, id)
@@ -660,6 +661,7 @@ end
 
         root2 = copy_server_example()
         _, running2 = Sourcebooks.open_session!(state, root2)
+        @test Sourcebooks.wait_for_session_ready(running2) === :ready
         worker2 = running2.worker
         @test Sourcebooks.worker_alive(worker2)
         Sourcebooks.stop_server!(state)
@@ -781,6 +783,7 @@ end
     try
         root = copy_server_example()
         id, running = Sourcebooks.open_session!(state, root)
+        @test Sourcebooks.wait_for_session_ready(running) === :ready
         project_path = joinpath(root, "Project.toml")
         manifest_path = joinpath(root, "Manifest-v$(VERSION.major).$(VERSION.minor).toml")
         cp(joinpath(root, "Manifest.toml"), manifest_path)
@@ -905,6 +908,107 @@ end
         )
     finally
         Sourcebooks.stop_project_worker(worker)
+        Sourcebooks.stop_server!(state)
+    end
+end
+
+@testitem "server: worker loss keeps the model and hydrates a new worker" tags=[:server, :slow] setup=[ServerSetup] begin
+    using SourcebooksRunner
+
+    state, _ = start_test_server()
+    try
+        root = copy_server_example()
+        id, running = Sourcebooks.open_session!(state, root)
+        @test Sourcebooks.wait_for_session_ready(running) === :ready
+        weight_id = "10000000-0000-4000-8000-000000000003"
+        total_id = "20000000-0000-4000-8000-000000000004"
+        @test running.runner_status === :ready
+        @test running.payload["runner_status"] == "ready"
+        @test !running.payload["stale"]
+
+        worker = running.worker
+        Sourcebooks.stop_project_worker(worker)
+        @test_throws Sourcebooks.WorkerLostError Sourcebooks.runner_request!(
+            running, SourcebooksRunner.CompleteRequest("wei", 3),
+        )
+        @test running.runner_status === :lost
+        @test running.worker === nothing
+        @test running.payload["runner_status"] == "lost"
+        @test running.payload["stale"]
+        @test all(cell -> cell["stale"], values(running.payload["cells"]))
+        @test running.session !== nothing
+        @test length(running.session.cells) == 9
+        @test running.session.statuses[UUID(weight_id)] === :ok
+
+        frame = Sourcebooks.restart_worker!(running, id)
+        @test frame.kind == "structural"
+        @test running.runner_status === :ready
+        @test Sourcebooks.worker_alive(running.worker)
+        @test running.payload["runner_status"] == "ready"
+        @test !running.payload["stale"]
+        @test all(cell -> !get(cell, "stale", false), values(running.payload["cells"]))
+        @test running.payload["cells"][total_id]["output"]["body"] == "17"
+
+        frame, _ = Sourcebooks.worker_mutate!(state, id, running, "update_cell", Dict(
+            "cell_id" => weight_id,
+            "code" => "weight = 2",
+            "force_run" => true,
+        ))
+        @test frame.kind == "value"
+        @test frame.session["cells"][total_id]["output"]["body"] == "22"
+        @test running.session.statuses[UUID(total_id)] === :ok
+    finally
+        Sourcebooks.stop_server!(state)
+    end
+end
+
+@testitem "server: open returns a server frame before hydration completes" tags=[:server, :slow] setup=[ServerSetup] begin
+    state, _ = start_test_server()
+    try
+        root = copy_server_example()
+        id, running = Sourcebooks.open_session!(state, root)
+        @test running.session !== nothing
+        @test running.worker === nothing
+        @test running.payload["runner_status"] == "starting"
+        @test running.payload["stale"]
+        @test all(cell -> cell["stale"], values(running.payload["cells"]))
+        @test !isempty(running.payload["cells"])
+        @test Sourcebooks.wait_for_session_ready(running) === :ready
+        @test running.payload["runner_status"] == "ready"
+        @test !running.payload["stale"]
+        @test all(cell -> !get(cell, "stale", false), values(running.payload["cells"]))
+        @test running.payload["cells"]["20000000-0000-4000-8000-000000000004"]["output"]["body"] == "17"
+        @test Sourcebooks.worker_alive(running.worker)
+
+        statuses = Symbol[]
+        progress = Set{UUID}[]
+        frame = Sourcebooks.restart_worker!(running, id;
+            on_status=status -> push!(statuses, status),
+            on_progress=ids -> push!(progress, Set{UUID}(ids)),
+        )
+        @test :hydrating in statuses
+        @test length(progress) >= 2
+        @test union(progress...) == Set(keys(running.session.cells))
+        @test frame.session["runner_status"] == "ready"
+        @test !frame.session["stale"]
+
+        root2 = copy_server_example()
+        id2, _ = Sourcebooks.open_session!(state, root2)
+        ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$id2"
+        headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
+        HTTP.WebSockets.open(ws_url; headers=headers) do ws
+            ws_receive_until(ws, message -> message["type"] == "hello")
+            session_message = ws_receive_until(ws, message -> message["type"] == "session")
+            if get(session_message["session"], "runner_status", nothing) != "ready"
+                session_message = ws_receive_until(ws,
+                    message -> message["type"] == "session" &&
+                        get(message["session"], "runner_status", nothing) == "ready";
+                    limit=100)
+            end
+            @test session_message["session"]["runner_status"] == "ready"
+            @test session_message["session"]["cells"]["20000000-0000-4000-8000-000000000004"]["output"]["body"] == "17"
+        end
+    finally
         Sourcebooks.stop_server!(state)
     end
 end

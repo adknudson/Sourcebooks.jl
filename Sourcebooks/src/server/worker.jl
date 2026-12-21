@@ -117,9 +117,7 @@ function project_worker_call(f::Function, running::RunningSession)
     catch err
         error = worker_call_error(err)
         if error isa WorkerLostError
-            lock(running.lock) do
-                running.worker === worker && (running.worker = nothing)
-            end
+            mark_worker_lost!(running, worker)
             stop_project_worker(worker)
         end
         throw(error)
@@ -127,6 +125,7 @@ function project_worker_call(f::Function, running::RunningSession)
 end
 
 function worker_read(running::RunningSession, kind::AbstractString, data::AbstractDict)
+    wait_for_session_ready(running)
     return lock(running.worker_lock) do
         session = running.session
         session === nothing &&
@@ -142,7 +141,13 @@ Open a new worker workspace and hydrate it from the server session model. A
 new project creates the server session first. An existing session keeps its
 model and reruns it on the new worker.
 """
-function restart_worker!(running::RunningSession, session_id::UUID)
+const HYDRATION_CHUNK_CELLS = 4
+
+function restart_worker!(running::RunningSession, session_id::UUID;
+    on_status::Union{Nothing,Function}=nothing,
+    on_progress::Union{Nothing,Function}=nothing,
+    chunk_size::Int=HYDRATION_CHUNK_CELLS,
+)
     return lock(running.worker_lock) do
         old = current_worker(running)
         if worker_alive(old) && running.save_error !== nothing
@@ -155,6 +160,7 @@ function restart_worker!(running::RunningSession, session_id::UUID)
             lock(running.lock) do
                 running.closed && throw(ArgumentError("The project is closed."))
                 running.starting = worker
+                running.runner_status = :starting
             end
             backend = request -> runner_call(worker, request)
             if session === nothing
@@ -163,6 +169,7 @@ function restart_worker!(running::RunningSession, session_id::UUID)
                     cache=running.payload_cache)
                 frame = lock(running.lock) do
                     running.closed && throw(ArgumentError("The project is closed."))
+                    running.runner_status = :ready
                     install_payload!(running, payload)
                     running.session = session
                     running.worker = worker
@@ -173,8 +180,10 @@ function restart_worker!(running::RunningSession, session_id::UUID)
             else
                 old_backend = session.backend
                 set_backend!(session, backend)
+                update_runner_status!(running, :hydrating)
+                on_status === nothing || on_status(:hydrating)
                 try
-                    restart!(session)
+                    restart!(session; on_progress=on_progress, chunk_size=chunk_size)
                 catch
                     set_backend!(session, old_backend)
                     rethrow()
@@ -187,6 +196,7 @@ function restart_worker!(running::RunningSession, session_id::UUID)
                         running.version += 1
                         running.seq += 1
                     end
+                    running.runner_status = :ready
                     install_payload!(running, payload)
                     running.worker = worker
                     running.starting = nothing
@@ -197,6 +207,11 @@ function restart_worker!(running::RunningSession, session_id::UUID)
         catch
             closed = lock(running.lock) do
                 running.starting = nothing
+                if running.worker === nothing
+                    mark_worker_lost!(running, nothing)
+                else
+                    running.runner_status = :ready
+                end
                 return running.closed
             end
             stop_project_worker(worker)
@@ -207,4 +222,66 @@ function restart_worker!(running::RunningSession, session_id::UUID)
         stop_project_worker(old)
         return frame
     end
+end
+
+
+"""
+    hydrate_session!(state, session_id, running)
+
+Start a project worker in the background and replace the initial server frame
+with hydrated results when it is ready.
+"""
+function hydrate_session!(state::ServerState, session_id::UUID,
+    running::RunningSession,
+)
+    try
+        frame = restart_worker!(running, session_id;
+            on_status=status -> begin
+                lock(running.lock) do
+                    running.closed && return
+                    running.payload = stale_session_payload(running.payload, "hydrating",
+                        running.stale_cells)
+                end
+                current = current_session_frame(session_id, running)
+                broadcast_session!(state, session_id, current)
+                broadcast_home!(state)
+            end,
+            on_progress=ids -> begin
+                session = running.session
+                session === nothing && return
+                payload = session_state_payload(session_id, session;
+                    cache=running.payload_cache)
+                frame = lock(running.lock) do
+                    running.closed && return nothing
+                    for id in ids
+                        delete!(running.stale_cells, id)
+                    end
+                    return begin_revision!(session_id, running, running.payload, payload)
+                end
+                frame === nothing && return
+                broadcast_session!(state, session_id, frame)
+                broadcast_home!(state)
+            end)
+        lock(running.lock) do
+            running.closed && return
+        end
+        broadcast_session!(state, session_id, frame)
+        broadcast_home!(state)
+    catch err
+        err isa InterruptException && rethrow()
+        closed = lock(running.lock) do
+            running.closed && return true
+            running.runner_status = :lost
+            if !isempty(running.payload)
+                running.payload = stale_session_payload(running.payload, "lost")
+            end
+            return false
+        end
+        closed && return nothing
+        current = current_session_frame(session_id, running)
+        broadcast_session!(state, session_id, current)
+        broadcast_home!(state)
+        @warn "Project hydration failed." session_id=running.root exception=(err, catch_backtrace())
+    end
+    return nothing
 end

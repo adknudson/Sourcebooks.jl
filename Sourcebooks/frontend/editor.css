@@ -825,6 +825,11 @@ button.sb-explorer-target > .sb-trace-tag {
   background: var(--muted);
 }
 
+.sb-cell.status-stale .sb-trafficlight {
+  background: var(--muted);
+  opacity: 0.55;
+}
+
 .sb-cell.code-differs .sb-trafficlight {
   background: var(--sb-dirty-accent);
 }
@@ -1484,6 +1489,7 @@ button.sb-explorer-target > .sb-trace-tag {
 }
 
 .sb-pill-disabled,
+.sb-pill-stale,
 .sb-pill-dirty {
   font-size: 0.7rem;
   font-weight: 700;
@@ -1493,6 +1499,11 @@ button.sb-explorer-target > .sb-trace-tag {
 
 .sb-pill-disabled {
   background: var(--code-bg);
+  color: var(--muted);
+}
+
+.sb-pill-stale {
+  background: color-mix(in srgb, var(--muted) 18%, transparent);
   color: var(--muted);
 }
 

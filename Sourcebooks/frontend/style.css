@@ -299,6 +299,16 @@ h1 {
   background: #f04438;
 }
 
+.status-dot.starting,
+.status-dot.hydrating {
+  background: #2e90fa;
+}
+
+.status-dot.lost,
+.status-dot.stale {
+  background: #667085;
+}
+
 .row-actions {
   display: flex;
   align-items: center;

@@ -152,6 +152,8 @@ function session_patch_payload(id::UUID, running, after_payload::AbstractDict,
         "cells" => cells,
         "catalog" => after_payload["catalog"],
         "stats" => after_payload["stats"],
+        "runner_status" => after_payload["runner_status"],
+        "stale" => after_payload["stale"],
     )
 end
 
@@ -182,6 +184,24 @@ function install_payload!(running::RunningSession, payload::Dict{String,Any})
     payload["opened_at"] = running.opened_at
     payload["layout"] = running.layout
     payload["layout_version"] = running.layout_version
+    if running.runner_status === :ready
+        empty!(running.stale_cells)
+        payload["runner_status"] = "ready"
+        payload["stale"] = false
+        for cell in values(payload["cells"])
+            delete!(cell, "stale")
+        end
+    else
+        payload["runner_status"] = string(running.runner_status)
+        payload["stale"] = !isempty(running.stale_cells)
+        for (id, cell) in payload["cells"]
+            if UUID(id) in running.stale_cells
+                cell["stale"] = true
+            else
+                delete!(cell, "stale")
+            end
+        end
+    end
     running.payload = payload
 end
 

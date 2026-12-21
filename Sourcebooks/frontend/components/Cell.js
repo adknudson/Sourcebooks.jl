@@ -147,6 +147,7 @@ export function Cell({
   const cardClasses = [
     "sb-cell",
     `status-${cell.status}`,
+    cell.stale ? "status-stale" : "",
     cell.folded ? "folded" : "unfolded",
     cell.disabled ? "disabled" : "",
     codeDiffers ? "code-differs" : "",
@@ -165,6 +166,7 @@ export function Cell({
             </span>`
           : null}
         ${cell.disabled ? html`<span class="sb-pill-disabled">Disabled</span>` : null}
+        ${cell.stale ? html`<span class="sb-pill-stale">Stale</span>` : null}
         ${codeDiffers ? html`<span class="sb-pill-dirty">Unsaved edit</span>` : null}
       </div>
 
