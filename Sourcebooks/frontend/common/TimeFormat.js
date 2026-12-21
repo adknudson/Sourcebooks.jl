@@ -1,5 +1,5 @@
 /**
- * Format a duration in nanoseconds using Pluto.jl's compact unit scaling.
+ * Format a duration in nanoseconds using compact unit scaling.
  * @param {number | null | undefined} timeNs
  * @returns {string}
  */

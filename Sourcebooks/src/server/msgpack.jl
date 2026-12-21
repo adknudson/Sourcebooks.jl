@@ -1,6 +1,6 @@
 const MSGPACK_CONTENT_TYPE = "application/msgpack"
 
-# Match Pluto.jl's MessagePack extension codes for typed arrays and dates.
+# MessagePack extension codes for typed arrays and dates.
 const MSGPACK_TYPED_ARRAYS = (Int8, UInt8, Int16, UInt16, Int32, UInt32, Float32, Float64)
 const MsgPackTypedElement = Union{Int8,UInt8,Int16,UInt16,Int32,UInt32,Float32,Float64}
 const MSGPACK_DATE_EXT = Int8(0x0d)

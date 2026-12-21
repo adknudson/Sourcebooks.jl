@@ -1,4 +1,4 @@
-/* Pluto-inspired editor theme tokens (light and dark) */
+/* Editor theme tokens (light and dark) */
 :root {
   --sb-editor-bg: #ffffff;
   --sb-cell-bg: #ffffff;
@@ -17,7 +17,7 @@
   --sb-err: #f04438;
   --sb-disabled-bg: rgb(139 139 139 / 12%);
 
-  /* Pluto.jl light CodeMirror syntax palette */
+  /* Light CodeMirror syntax palette */
   --cm-color-editor-text: oklch(30% 0% 0deg);
   --cm-color-comment: oklch(45% 60% 0deg);
   --cm-color-keyword: oklch(45% 80% 30deg);
@@ -54,7 +54,7 @@
     --sb-summary-ink: #c6b0ff;
     --sb-disabled-bg: rgb(139 139 139 / 18%);
 
-    /* Pluto.jl dark CodeMirror syntax palette */
+    /* Dark CodeMirror syntax palette */
     --cm-color-editor-text: oklch(90% 3% 0deg);
     --cm-color-comment: oklch(80% 30% 0deg);
     --cm-color-keyword: oklch(70% 40% 30deg);
@@ -732,7 +732,7 @@ button.sb-explorer-target > .sb-trace-tag {
   box-shadow: 0 0 8px var(--accent);
 }
 
-/* Pluto-style cell grid: shoulder | traffic light | cell body */
+/* Cell grid: shoulder | traffic light | cell body */
 .sb-cell {
   position: relative;
   display: grid;
@@ -886,7 +886,7 @@ button.sb-explorer-target > .sb-trace-tag {
   flex: 1 1 auto;
 }
 
-/* Tree output viewer (Pluto-style nested collections) */
+/* Tree output viewer for nested collections */
 .sb-tree,
 .sb-tree-items {
   display: inline-flex;
@@ -1658,7 +1658,7 @@ button.sb-explorer-target > .sb-trace-tag {
   }
 }
 
-/* Add cell hover controls (Pluto style) */
+/* Add cell hover controls */
 .sb-add-cell {
   position: absolute;
   left: 1px;

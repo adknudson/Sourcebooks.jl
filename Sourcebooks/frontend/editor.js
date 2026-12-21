@@ -845,7 +845,7 @@ function EditorApp() {
     }
   }, [request, restarting]);
 
-  // Ctrl+S / Cmd+S runs all modified cells and saves, matching Pluto.jl.
+  // Ctrl+S / Cmd+S runs all modified cells and saves.
   useEffect(() => {
     const onKeyDown = (/** @type {KeyboardEvent} */ event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {

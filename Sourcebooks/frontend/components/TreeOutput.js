@@ -48,7 +48,7 @@ function treeElement(node, entry, index) {
 }
 
 /**
- * One collapsible node in a Pluto-style tree viewer. Clicking a collapsed node
+ * One collapsible node in the tree viewer. Clicking a collapsed node
  * expands it; clicking a nested node toggles that child instead of its parent.
  *
  * @param {{ node: any }} props

@@ -5,7 +5,7 @@
  */
 
 // Superscript and subscript characters. The editor converts any run after
-// `\^` or `\_` through these maps, matching Pluto.jl.
+// `\^` or `\_` through these maps.
 export const SUP_CHARMAP = {
   "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶",
   "7": "⁷", "8": "⁸", "9": "⁹", "l": "ˡ", "J": "ᴶ", "D": "ᴰ", ")": "⁾",

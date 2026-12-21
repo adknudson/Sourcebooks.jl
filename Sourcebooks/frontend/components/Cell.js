@@ -35,7 +35,7 @@ function FoldIcon({ folded }) {
 }
 
 /**
- * One Pluto-style reactive cell card on the active sheet.
+ * One reactive cell card on the active sheet.
  *
  * @param {{
  *   group?: string,

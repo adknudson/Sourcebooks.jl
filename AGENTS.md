@@ -15,7 +15,6 @@ deprecation paths, compatibility shims, or migrations unless the task asks.
 | Path | Holds |
 | --- | --- |
 | `README.md` | Project design and basic usage. |
-| `PLUTO_MODEL.md` | Pluto.jl internals and parity notes. |
 | `Sourcebooks/src/` | Public package and server code. Entry point: `Sourcebooks/src/Sourcebooks.jl`. |
 | `Sourcebooks/src/server/` | Local HTTP and WebSocket launcher. |
 | `SourcebooksEngine/src/` | Workbook engine and worker-facing code. Entry point: `SourcebooksEngine/src/SourcebooksEngine.jl`. |
@@ -26,8 +25,8 @@ deprecation paths, compatibility shims, or migrations unless the task asks.
 
 ## Implementing features
 
-- Read `PLUTO_MODEL.md` before changing the server, frontend, WebSocket
-  protocol, or saved file format.
+- Keep server, frontend, WebSocket protocol, and saved file format changes
+  aligned with the package layout and invariants below.
 - Always implement features or fixes in a new branch, and open a pull request
   when the work is finished.
 - Work on one issue or feature at a time. Keep changes focused and do not

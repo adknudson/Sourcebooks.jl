@@ -224,7 +224,7 @@ end
 
 Remove the docstring entry that a cell's code registered. Julia warns when a
 docstring replaces an existing entry; callers clear the old entry before they
-rerun the cell, as Pluto does when it deletes a cell's method docs.
+rerun the cell.
 """
 function clear_cell_docstring!(workspace::Module, code::AbstractString)
     expr = try

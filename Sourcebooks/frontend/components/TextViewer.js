@@ -19,7 +19,7 @@ import {
   sql,
   syntaxHighlighting,
   toml,
-} from "../imports/CodemirrorPlutoSetup.js";
+} from "../imports/CodemirrorSetup.js";
 import { buildThemeHighlightStyle } from "../theme-highlight.js";
 import { languageIdForPath } from "../theme-scopes.js";
 import { getActiveTheme, isDarkTheme, subscribeTheme } from "../theme.js";

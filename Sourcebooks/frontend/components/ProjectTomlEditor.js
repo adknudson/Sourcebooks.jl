@@ -15,7 +15,7 @@ import {
   keymap,
   lineNumbers,
   placeholder,
-} from "../imports/CodemirrorPlutoSetup.js";
+} from "../imports/CodemirrorSetup.js";
 import { isDarkTheme, subscribeTheme } from "../theme.js";
 
 const html = htm.bind(h);

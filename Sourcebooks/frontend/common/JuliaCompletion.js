@@ -7,7 +7,7 @@ const OPERATOR_QUERY = /\.:[^\s"'`()[\]{},.=]*$/u;
 /**
  * Convert a `\^` or `\_` run to superscript or subscript characters. Return
  * `null` when the text is not a script run or no character maps. Unknown
- * characters are dropped, matching Pluto.jl.
+ * characters are dropped.
  *
  * @param {string} text
  */
@@ -85,7 +85,7 @@ async function symbolOptions(ctx, requestSymbols) {
   if (!match) return null;
   const text = match.text;
 
-  // Pluto.jl turns any run after `\^` or `\_` into superscript or subscript
+  // Any run after `\^` or `\_` becomes superscript or subscript
   // characters. That covers sequences the LaTeX table does not list, such as
   // `\^23` or `\_12`.
   const converted = unicodeScript(text);
