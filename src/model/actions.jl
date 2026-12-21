@@ -281,14 +281,7 @@ function session_read(session::Session, kind::AbstractString, data::AbstractDict
         isempty(names) || filter!(sheet -> sheet.name in names, selected)
         return Dict{String,Any}(
             "type" => "print_report",
-            "report" => Dict{String,Any}(
-                "name" => session.project.name,
-                "sheets" => [Dict{String,Any}(
-                    "name" => sheet.name,
-                    "cells" => [print_cell_payload(session, cell_id)
-                        for cell_id in sheet.display_order],
-                ) for sheet in selected],
-            ),
+            "report" => build_report_payload(session, selected),
         )
     end
     throw(ArgumentError("Unknown session read $(repr(kind))."))

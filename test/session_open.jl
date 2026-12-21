@@ -344,6 +344,170 @@ end
     @test only(table_cell["output"]["body"]["rows"])[end] == wide_column
 end
 
+@testitem "session_open: print report orders sheets and resolves report references" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+    figure_definition = """
+    begin
+        struct ReportFigure end
+        Base.show(io::IO, ::MIME"image/svg+xml", ::ReportFigure) = print(io, "<svg/>")
+        ReportFigure()
+    end
+    """
+    cover_cells = [
+        Cell("md\"\"\"# Overview\n\"\"\""; id=UUID("75000000-0000-4000-8000-000000000001"),
+            sheet="cover.jl", layer=:summary, metadata=Dict("label" => "sec-overview")),
+        Cell("md\"\"\"See @fig-plot, @tbl-numbers, @eq-energy, and @sec-details.\"\"\"";
+            id=UUID("75000000-0000-4000-8000-000000000002"),
+            sheet="cover.jl", layer=:summary),
+        Cell("md\"\"\"## Details\n\"\"\""; id=UUID("75000000-0000-4000-8000-000000000003"),
+            sheet="cover.jl", layer=:summary, metadata=Dict("label" => "sec-details")),
+        Cell("Markdown.parse(" * repr(raw"$$E = mc^2$$") * ")";
+            id=UUID("75000000-0000-4000-8000-000000000004"),
+            sheet="cover.jl", layer=:summary, metadata=Dict("label" => "eq-energy")),
+        Cell("Markdown.parse(" * repr(raw"$$a^2 + b^2 = c^2$$") * ")";
+            id=UUID("75000000-0000-4000-8000-000000000005"),
+            sheet="cover.jl", layer=:summary),
+        Cell(figure_definition; id=UUID("75000000-0000-4000-8000-000000000006"),
+            sheet="cover.jl", layer=:summary),
+        Cell("ReportFigure()"; id=UUID("75000000-0000-4000-8000-000000000007"),
+            sheet="cover.jl", layer=:summary,
+            metadata=Dict("label" => "fig-plot", "caption" => "Plot caption",
+                "alt" => "Plot alt text")),
+        Cell("numbers = (branch = [\"left\", \"right\"], value = [5, 12])";
+            id=UUID("75000000-0000-4000-8000-000000000008"),
+            sheet="cover.jl", layer=:summary,
+            metadata=Dict("label" => "tbl-numbers", "caption" => "Number table")),
+    ]
+    report_sheet = Sourcebooks.SheetFile("report.jl"; kind=:summary,
+        metadata=Dict("title" => "Ignored title", "report_order" => 2),
+        cells=[
+            Cell("md\"\"\"# Appendix\n\"\"\""; id=UUID("75000000-0000-4000-8000-000000000009"),
+                sheet="report.jl", layer=:summary),
+            Cell("md\"\"\"Last appendix.\"\"\""; id=UUID("75000000-0000-4000-8000-00000000000a"),
+                sheet="report.jl", layer=:summary),
+        ])
+    cover = Sourcebooks.SheetFile("cover.jl"; kind=:summary,
+        metadata=Dict("title" => "Combined report", "authors" => ["Alex", "Ada"],
+            "date" => "2026-12-21", "contents" => true, "report_order" => 1),
+        cells=cover_cells)
+    s = open_project(write_temp_project([report_sheet, cover]))
+    report = Sourcebooks.session_read(s, "print_report", Dict{String,Any}())["report"]
+
+    @test [sheet["name"] for sheet in report["sheets"]] == ["cover.jl", "report.jl"]
+    @test report["title"] == "Combined report"
+    @test report["authors"] == ["Alex", "Ada"]
+    @test report["date"] == "2026-12-21"
+    @test report["contents"]
+    @test isempty(report["errors"])
+    @test [(entry["number"], entry["title"]) for entry in report["toc"]] ==
+          [("1", "Overview"), ("1.1", "Details"), ("2", "Appendix")]
+
+    cover_payload = report["sheets"][1]["cells"]
+    @test occursin("id=\"sec-overview\"", cover_payload[1]["output"]["body"])
+    @test occursin("section-number", cover_payload[1]["output"]["body"])
+    prose = cover_payload[2]["output"]["body"]
+    @test occursin("Figure 1", prose)
+    @test occursin("Table 1", prose)
+    @test occursin("(1)", prose)
+    @test occursin("Section 1.1", prose)
+    @test !occursin("@fig-plot", prose)
+    @test occursin("equation-number", cover_payload[4]["output"]["body"])
+    @test occursin("(2)", cover_payload[5]["output"]["body"])
+    figure_cell = cover_payload[7]
+    @test figure_cell["report"]["kind"] == "figure"
+    @test figure_cell["report"]["number"] == "Figure 1"
+    @test figure_cell["report"]["caption"] == "Plot caption"
+    @test figure_cell["report"]["alt"] == "Plot alt text"
+    @test figure_cell["report"]["id"] == "fig-plot"
+    table_cell = cover_payload[8]
+    @test table_cell["report"]["kind"] == "table"
+    @test table_cell["report"]["number"] == "Table 1"
+    @test table_cell["report"]["caption"] == "Number table"
+    @test table_cell["report"]["id"] == "tbl-numbers"
+    @test occursin(">2<", report["sheets"][2]["cells"][1]["output"]["body"])
+    @test all(==(:ok), values(s.statuses))
+end
+
+@testitem "session_open: print report order uses explicit values then include order" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+    sheets = [
+        Sourcebooks.SheetFile("a.jl"; kind=:summary, metadata=Dict("report_order" => 2)),
+        Sourcebooks.SheetFile("b.jl"; kind=:summary),
+        Sourcebooks.SheetFile("c.jl"; kind=:summary, metadata=Dict("report_order" => 1)),
+        Sourcebooks.SheetFile("d.jl"; kind=:summary),
+        Sourcebooks.SheetFile("e.jl"; kind=:summary, metadata=Dict("report_order" => 2)),
+    ]
+    ordered = Sourcebooks.sort_report_sheets(sheets)
+    @test [sheet.name for sheet in ordered] == ["c.jl", "a.jl", "e.jl", "b.jl", "d.jl"]
+end
+
+@testitem "session_open: sheet report metadata survives edits, rename, and save" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+    metadata = Dict(
+        "title" => "Report title",
+        "authors" => ["Alex"],
+        "date" => "2026-12-21",
+        "contents" => true,
+        "report_order" => 3,
+    )
+    id = UUID("76000000-0000-4000-8000-000000000001")
+    sheet = Sourcebooks.SheetFile("report.jl"; kind=:summary, metadata=metadata,
+        cells=[Cell("value = 1"; id=id, sheet="report.jl", layer=:summary)])
+    root = write_temp_project([sheet])
+    s = open_project(root)
+    update_cell!(s, id, "value = 2")
+    @test s.sheets[1].metadata == metadata
+    rename_sheet!(s, "report.jl", "renamed.jl")
+    @test s.sheets[1].metadata == metadata
+    save_project(s)
+    reopened = open_project(root)
+    @test reopened.sheets[1].metadata == metadata
+    @test value(reopened, :value) == 2
+end
+
+@testitem "session_open: print report reports duplicate labels and bad references" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
+    figure_definition = """
+    begin
+        struct ReportErrorFigure end
+        Base.show(io::IO, ::MIME"image/svg+xml", ::ReportErrorFigure) = print(io, "<svg/>")
+        ReportErrorFigure()
+    end
+    """
+    cells = [
+        Cell(figure_definition; layer=:summary, sheet="errors.jl"),
+        Cell("ReportErrorFigure()"; layer=:summary, sheet="errors.jl",
+            metadata=Dict("label" => "fig-dup", "caption" => "First")),
+        Cell("ReportErrorFigure()"; layer=:summary, sheet="errors.jl",
+            metadata=Dict("label" => "fig-dup", "caption" => "Second")),
+        Cell("md\"\"\"See @fig-dup and @fig-nowhere.\"\"\"";
+            layer=:summary, sheet="errors.jl"),
+        Cell("md\"\"\"## No equation here.\"\"\"";
+            layer=:summary, sheet="errors.jl", metadata=Dict("label" => "eq-empty")),
+        Cell("bad_label_value = 1"; layer=:summary, sheet="errors.jl",
+            metadata=Dict("label" => "bad-label")),
+        Cell("wrong_kind = (a = [1],)"; layer=:summary, sheet="errors.jl",
+            metadata=Dict("label" => "fig-wrong")),
+    ]
+    sheet = Sourcebooks.SheetFile("errors.jl"; kind=:summary, cells=cells)
+    s = open_project(write_temp_project([sheet]))
+    report = Sourcebooks.session_read(s, "print_report", Dict{String,Any}())["report"]
+
+    error_types = Set(error["type"] for error in report["errors"])
+    @test "duplicate_label" in error_types
+    @test "invalid_label" in error_types
+    @test "missing_target" in error_types
+    @test "label_type_mismatch" in error_types
+    @test "ambiguous_reference" in error_types
+    @test "missing_reference" in error_types
+    @test any(error -> occursin("fig-dup", error["message"]), report["errors"])
+    @test any(error -> occursin("@fig-nowhere", error["message"]), report["errors"])
+    prose = report["sheets"][1]["cells"][4]["output"]["body"]
+    @test occursin("report-reference-error", prose)
+    @test occursin("@fig-nowhere", prose)
+    @test report["sheets"][1]["cells"][2]["report"]["number"] == "Figure 1"
+    @test report["sheets"][1]["cells"][3]["report"]["number"] == "Figure 2"
+    @test report["sheets"][1]["cells"][2]["report"]["id"] == "fig-dup"
+    @test report["sheets"][1]["cells"][3]["report"]["id"] === nothing
+    @test all(==(:ok), values(s.statuses))
+end
+
 @testitem "session_open: a project with no successful cell is invalid" tags=[:session_open, :fast] setup=[SessionOpenSetup] begin
     sheet = Sourcebooks.SheetFile("main.jl"; cells=[
         Cell("only_value = error(\"nope\")"; id=UUID("73000000-0000-4000-8000-000000000001"), sheet="main.jl"),

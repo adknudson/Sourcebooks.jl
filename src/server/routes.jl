@@ -234,7 +234,9 @@ function serve_print_page(
     report isa HTTP.Response && return report
 
     names = [sheet["name"] for sheet in report["sheets"]]
-    title = "$(report["name"]) — $(join(names, ", "))"
+    report_title = get(report, "title", nothing)
+    title = report_title isa AbstractString && !isempty(report_title) ?
+            report_title : "$(report["name"]) — $(join(names, ", "))"
     # Base64 prevents report data from closing the HTML script element.
     html = replace(read(path, String),
         "{{SOURCEBOOKS_PRINT_TITLE}}" => html_escape(title),

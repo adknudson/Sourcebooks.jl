@@ -15,13 +15,13 @@ const html = htm.bind(h);
  * @typedef {{ mime: "text/html" | "image/svg+xml" | "image/png" | "text/plain", body: string, truncated?: boolean }} MIMEPreview
  */
 
-/** @param {{ body: string }} props */
-function RichHTML({ body }) {
+/** @param {{ body: string, preserveIds?: boolean }} props */
+function RichHTML({ body, preserveIds = false }) {
   const containerRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const markup = useMemo(() => DOMPurify.sanitize(body, {
     FORBID_TAGS: ["style"],
-    SANITIZE_NAMED_PROPS: true,
-  }), [body]);
+    SANITIZE_NAMED_PROPS: !preserveIds,
+  }), [body, preserveIds]);
   useEffect(() => {
     highlightCodeBlocks(containerRef.current);
     typesetMath(containerRef.current);
@@ -72,15 +72,15 @@ function TableOutput({ output, onPage }) {
   `;
 }
 
-/** @param {{ output: TablePreview | TreePreview | MIMEPreview, onPage?: (page: number) => Promise<TablePage> }} props */
-export function CellOutput({ output, onPage }) {
+/** @param {{ output: TablePreview | TreePreview | MIMEPreview, onPage?: (page: number) => Promise<TablePage>, alt?: string, preserveIds?: boolean }} props */
+export function CellOutput({ output, onPage, alt = "Cell output", preserveIds = false }) {
   const { mime, body } = output;
   switch (mime) {
     case "text/html":
-      return html`<${RichHTML} body=${body} />`;
+      return html`<${RichHTML} body=${body} preserveIds=${preserveIds} />`;
     case "image/svg+xml":
     case "image/png":
-      return html`<img class="sb-output-image" src=${body} alt="Cell output" />`;
+      return html`<img class="sb-output-image" src=${body} alt=${alt} />`;
     case "application/vnd.sourcebooks.table":
       return html`<${TableOutput} output=${output} onPage=${onPage} />`;
     case "application/vnd.sourcebooks.tree":

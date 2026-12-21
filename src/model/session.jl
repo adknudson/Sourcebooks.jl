@@ -536,8 +536,8 @@ function topological_project_source(source::ProjectSource, topology::ProjectTopo
     for name in project.includes
         sheet = sheets_by_name[name]
         cells = sort(sheet.cells; by=cell -> get(ranks, cell.id, typemax(Int)))
-        push!(sheets, SheetFile(name; version=sheet.version, kind=sheet.kind, cells,
-            display_order=sheet.display_order))
+        push!(sheets, SheetFile(name; version=sheet.version, kind=sheet.kind,
+            metadata=sheet.metadata, cells, display_order=sheet.display_order))
     end
     return ProjectSource(source.root, project, sheets)
 end
@@ -1005,7 +1005,8 @@ function add_cell!(s::Session, cell::Cell;
     ))
     insert!(display_order, position, new_cell.id)
     replacement = SheetFile(sheet_file.name; version=sheet_file.version,
-        kind=sheet_file.kind, cells=cells, display_order=display_order)
+        kind=sheet_file.kind, metadata=sheet_file.metadata, cells=cells,
+        display_order=display_order)
     return apply_change!(s; sheets=replace_sheet(s.sheets, replacement),
         seeds=Set{UUID}((new_cell.id,)))
 end
@@ -1082,6 +1083,7 @@ end
 function replace_session_cell(s::Session, cell::Cell)
     return SheetFile[
         SheetFile(file.name; version=file.version, kind=file.kind,
+            metadata=file.metadata,
             cells=Cell[other.id == cell.id ? cell : other for other in file.cells],
             display_order=copy(file.display_order))
         for file in s.sheets
@@ -1125,6 +1127,7 @@ function delete_cell!(s::Session, id::UUID)
     ensure_cell_enabled(s, id)
     sheets = SheetFile[
         SheetFile(file.name; version=file.version, kind=file.kind,
+            metadata=file.metadata,
             cells=Cell[cell for cell in file.cells if cell.id != id],
             display_order=UUID[other for other in file.display_order if other != id])
         for file in s.sheets
@@ -1162,7 +1165,8 @@ function move_cell!(s::Session, id::UUID, index::Integer;
         deleteat!(order, old_position)
         insert!(order, min(position, length(order) + 1), id)
         replacement = SheetFile(file.name; version=file.version,
-            kind=file.kind, cells=file.cells, display_order=order)
+            kind=file.kind, metadata=file.metadata, cells=file.cells,
+            display_order=order)
         s.sheets = replace_sheet(s.sheets, replacement)
         s.stats = SessionStats()
         return s
@@ -1186,13 +1190,13 @@ function moved_cell_sheets(s::Session, moved::Cell, target::SheetFile, position:
     id = moved.id
     old_file = containing_sheet(s, id)
     old_replacement = SheetFile(old_file.name; version=old_file.version,
-        kind=old_file.kind,
+        kind=old_file.kind, metadata=old_file.metadata,
         cells=Cell[other for other in old_file.cells if other.id != id],
         display_order=UUID[other for other in old_file.display_order if other != id])
     order = copy(target.display_order)
     insert!(order, position, id)
     replacement = SheetFile(target.name; version=target.version,
-        kind=target.kind,
+        kind=target.kind, metadata=target.metadata,
         cells=vcat(target.cells, Cell[moved]), display_order=order)
     return replace_sheet(replace_sheet(s.sheets, old_replacement), replacement)
 end
@@ -1286,7 +1290,7 @@ function add_sheet!(s::Session, sheet::SheetFile)
         cell.id in display_order || push!(display_order, cell.id)
     end
     new_sheet = SheetFile(name; version=sheet.version, kind=sheet.kind,
-        cells=cells, display_order=display_order)
+        metadata=sheet.metadata, cells=cells, display_order=display_order)
     for cell in cells
         validate_cell_layer_for_sheet(cell, new_sheet)
     end
@@ -1331,7 +1335,7 @@ function rename_sheet!(s::Session, old_name::AbstractString, new_name::AbstractS
     cells = Cell[copy_cell(cell; sheet=name) for cell in old_sheet.cells]
     sheets = copy(s.sheets)
     sheets[index] = SheetFile(name; version=old_sheet.version, kind=old_sheet.kind,
-        cells, display_order=old_sheet.display_order)
+        metadata=old_sheet.metadata, cells, display_order=old_sheet.display_order)
     disabled_sheets = Set{String}(
         existing == old_sheet.name ? name : existing
         for existing in s.project.disabled_sheets
@@ -1462,7 +1466,7 @@ function duplicated_sheet_file(sheet::SheetFile, new_name::String,
         cell.id in display_order || push!(display_order, cell.id)
     end
     new_sheet = SheetFile(new_name; version=sheet.version, kind=sheet.kind,
-        cells=new_cells, display_order=display_order)
+        metadata=sheet.metadata, cells=new_cells, display_order=display_order)
     for cell in new_cells
         validate_cell_layer_for_sheet(cell, new_sheet)
     end
@@ -1972,7 +1976,8 @@ function move_solution_items!(s::Session; sheets=String[], folders=String[],
         end
         cells = Cell[copy_cell(cell; sheet=new_name) for cell in sheet.cells]
         push!(new_sheets, SheetFile(new_name; version=sheet.version, kind=sheet.kind,
-            cells=cells, display_order=copy(sheet.display_order)))
+            metadata=sheet.metadata, cells=cells,
+            display_order=copy(sheet.display_order)))
     end
     new_includes = String[get(sheet_map, name, name) for name in s.project.includes]
     new_disabled = Set{String}(

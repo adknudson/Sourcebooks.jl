@@ -489,6 +489,7 @@ function update_multiple_cells!(session::Session, updates; format_codes::Bool=fa
 
     sheets = SheetFile[
         SheetFile(file.name; version=file.version, kind=file.kind,
+            metadata=file.metadata,
             cells=Cell[get(replacements, cell.id, cell) for cell in file.cells],
             display_order=copy(file.display_order))
         for file in session.sheets
@@ -536,13 +537,14 @@ function print_cell_payload(session::Session, id::UUID)
     cell = get_cell(session, id)
     status = get(session.statuses, id, :error)
     # Report outputs exist only in the print response, so large figures never enter snapshots.
-    output = if is_remote(session)
-        status === :ok || suppresses_output(cell.code) ? nothing :
+    output = if status === :ok && !suppresses_output(cell.code)
+        is_remote(session) ?
             runner_call_or_error(session,
-                SourcebooksRunner.FormatCellRequest(id, REPORT_TABLE_ROWS; mode=:report)).output
+                SourcebooksRunner.FormatCellRequest(id, REPORT_TABLE_ROWS; mode=:report)).output :
+            rendered_cell_output(session, cell;
+                table_rows=REPORT_TABLE_ROWS, mode=:report)
     else
-        rendered_cell_output(session, cell;
-            table_rows=REPORT_TABLE_ROWS, mode=:report)
+        nothing
     end
     return Dict(
         "id" => string(id),

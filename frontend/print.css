@@ -40,6 +40,82 @@
   color: #111111;
 }
 
+.print-report-header {
+  margin: 0 0 1.5rem;
+}
+
+.print-report-title {
+  margin: 0 0 0.4rem;
+  font-size: 2rem;
+  line-height: 1.15;
+}
+
+.print-report-authors,
+.print-report-date {
+  margin: 0.15rem 0 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.print-errors {
+  margin: 0 0 1.2rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid #d92d20;
+  border-radius: 7px;
+  background: #fef3f2;
+  color: #912018;
+}
+
+.print-errors h2 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+
+.print-errors ul {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.print-contents {
+  margin: 0 0 1.5rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+
+.print-contents h2 {
+  margin: 0 0 0.4rem;
+  font-size: 1.05rem;
+}
+
+.print-contents ol {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.print-toc-item {
+  margin: 0.15rem 0;
+}
+
+.print-toc-item[data-level="2"] { margin-left: 1rem; }
+.print-toc-item[data-level="3"] { margin-left: 2rem; }
+.print-toc-item[data-level="4"] { margin-left: 3rem; }
+.print-toc-item[data-level="5"] { margin-left: 4rem; }
+.print-toc-item[data-level="6"] { margin-left: 5rem; }
+
+.print-toc-item a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.print-toc-number {
+  display: inline-block;
+  min-width: 2.5rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .print-sheet {
   margin: 0 0 2rem;
 }
@@ -83,6 +159,58 @@
 .print-cell svg {
   max-width: 100%;
   height: auto;
+}
+
+.print-figure {
+  margin: 0;
+}
+
+.print-caption,
+.print-table-caption {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.print-caption {
+  margin-top: 0.4rem;
+}
+
+.print-table-caption {
+  margin-bottom: 0.35rem;
+}
+
+.print-table {
+  min-width: 0;
+}
+
+.print-cell .equation {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.print-cell .equation-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.print-cell .equation-body .tex {
+  margin: 0;
+}
+
+.print-cell .equation-number {
+  font-family: var(--mono);
+  font-size: 0.86rem;
+  white-space: nowrap;
+}
+
+.print-cell .section-number {
+  font-variant-numeric: tabular-nums;
+}
+
+.print-cell .report-reference-error {
+  color: #b42318;
+  text-decoration: underline wavy;
 }
 
 .print-flow .markdown > :first-child {
@@ -270,7 +398,9 @@
   .print-cell table,
   .print-cell tr,
   .print-cell pre,
-  .print-cell blockquote {
+  .print-cell blockquote,
+  .print-figure,
+  .print-table {
     break-inside: avoid;
     page-break-inside: avoid;
   }

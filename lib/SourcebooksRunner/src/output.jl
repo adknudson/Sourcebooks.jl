@@ -356,9 +356,9 @@ function render_mime(value, mime::MIME; max_bytes::Int=MAX_OUTPUT_BYTES)
     prefix = "data:$name;base64,"
     limit = is_image ? 3 * div(max_bytes - ncodeunits(prefix), 4) : max_bytes
     bytes, truncated = capture_preview(io -> show(io, mime, value), limit)
-    mime isa MIME"text/plain" && return Dict("mime" => name, "body" => preview_text(bytes), "truncated" => truncated)
+    mime isa MIME"text/plain" && return Dict{String,Any}("mime" => name, "body" => preview_text(bytes), "truncated" => truncated)
     truncated && return nothing
-    is_image && return Dict("mime" => name, "body" => prefix * Base64.base64encode(bytes))
+    is_image && return Dict{String,Any}("mime" => name, "body" => prefix * Base64.base64encode(bytes))
 
     text = preview_text(bytes)
     if mime isa MIME"text/markdown"
@@ -367,8 +367,9 @@ function render_mime(value, mime::MIME; max_bytes::Int=MAX_OUTPUT_BYTES)
         bytes, truncated = capture_preview(io -> show(io, MIME"text/html"(), markup), max_bytes)
         truncated && return nothing
         text = preview_text(bytes)
+        return Dict{String,Any}("mime" => "text/html", "body" => text, "markdown" => true)
     end
-    return Dict("mime" => "text/html", "body" => text)
+    return Dict{String,Any}("mime" => "text/html", "body" => text)
 end
 
 function render_cell_output(value::CellDocstring; table_rows::Union{Nothing,Int}=nothing,
@@ -432,6 +433,9 @@ function render_report_cell_output(value; table_rows::Int=REPORT_TABLE_ROWS)
                 if output === nothing
                     oversized === nothing && (oversized = mime)
                     continue
+                end
+                if value isa Markdown.MD && mime isa MIME"text/html"
+                    output["markdown"] = true
                 end
                 return output
             catch err

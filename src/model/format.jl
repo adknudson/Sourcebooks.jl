@@ -92,17 +92,51 @@ end
 
 default_cell_layer(kind::Symbol) = only(allowed_layers(kind))
 
+function validate_sheet_metadata(metadata::AbstractDict)
+    checked = Dict{String,Any}()
+    for (key, value) in metadata
+        name = string(key)
+        name == "kind" && throw(ArgumentError("Sheet metadata cannot set reserved key \"kind\"."))
+        if name in ("title", "date")
+            value isa AbstractString || throw(ArgumentError("Sheet $name must be text."))
+            checked[name] = String(value)
+        elseif name == "authors"
+            (value isa AbstractVector && all(item -> item isa AbstractString, value)) ||
+                throw(ArgumentError("Sheet authors must be a list of text values."))
+            checked[name] = String[String(item) for item in value]
+        elseif name == "contents"
+            value isa Bool || throw(ArgumentError("Sheet contents must be a boolean."))
+            checked[name] = value
+        elseif name == "report_order"
+            (value isa Integer && !(value isa Bool)) ||
+                throw(ArgumentError("Sheet report_order must be an integer."))
+            checked[name] = Int(value)
+        else
+            checked[name] = value
+        end
+    end
+    try
+        TOML.print(devnull, checked)
+    catch err
+        err isa ErrorException || rethrow()
+        throw(ArgumentError("Sheet metadata must contain only TOML values."))
+    end
+    return checked
+end
+
 """
     SheetFile
 
 One sheet `.jl` file. `kind` is `:calculation` or `:summary`. `cells` holds the
 cells in file order, and `display_order` holds cell UUIDs in UI display order.
-The `folded` flag on each cell controls the footer marker.
+`metadata` holds extra sheet header TOML keys such as report settings. The
+`folded` flag on each cell controls the footer marker.
 """
 struct SheetFile
     name::String
     version::String
     kind::Symbol
+    metadata::Dict{String,Any}
     cells::Vector{Cell}
     display_order::Vector{UUID}
 end
@@ -110,6 +144,7 @@ end
 function SheetFile(name::AbstractString;
     version::AbstractString=string(SOURCEBOOKS_VERSION),
     kind::Union{Symbol,AbstractString}=:calculation,
+    metadata::AbstractDict=Dict{String,Any}(),
     cells=Cell[],
     display_order=[cell.id for cell in cells],
 )
@@ -121,6 +156,7 @@ function SheetFile(name::AbstractString;
         String(name),
         String(version),
         sheet_kind,
+        validate_sheet_metadata(metadata),
         collect(Cell, cells),
         collect(UUID, display_order),
     )
@@ -153,6 +189,7 @@ function Base.:(==)(a::SheetFile, b::SheetFile)
     return a.name == b.name &&
            a.version == b.version &&
            a.kind == b.kind &&
+           a.metadata == b.metadata &&
            a.cells == b.cells &&
            a.display_order == b.display_order
 end
@@ -528,8 +565,8 @@ function parse_sheet(text::AbstractString; name::AbstractString="sheet.jl",
         for part in parts
     ]
 
-    return SheetFile(name; version=version, kind=sheet_kind, cells=cells,
-        display_order=display_order)
+    return SheetFile(name; version=version, kind=sheet_kind, metadata=sheet_metadata,
+        cells=cells, display_order=display_order)
 end
 
 function cell_metadata_lines(cell::Cell, default_layer::Symbol)
@@ -580,7 +617,18 @@ function format_sheet(sheet::SheetFile; commented=())
     end
 
     lines = String[SHEET_HEADER, "# v$(sheet.version)"]
-    sheet.kind === :calculation || push!(lines, "# ╠═╡ kind = \"$(sheet.kind)\"")
+    header_metadata = Dict{String,Any}()
+    sheet.kind === :calculation || (header_metadata["kind"] = String(sheet.kind))
+    for (key, value) in sheet.metadata
+        key == "kind" && continue
+        header_metadata[key] = value
+    end
+    if !isempty(header_metadata)
+        text = strip(sprint(io -> TOML.print(io, header_metadata; sorted=true)))
+        for line in split(text, '\n')
+            push!(lines, "# ╠═╡ $line")
+        end
+    end
     push!(lines, "")
 
     default_layer = default_cell_layer(sheet.kind)
