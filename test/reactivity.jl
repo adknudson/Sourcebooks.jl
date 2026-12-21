@@ -303,6 +303,47 @@ end
     @test_throws ArgumentError duplicate_sheet!(s, "missing.jl", "other.jl")
 end
 
+@testitem "reactivity: duplicate keeps terminal and isolated expression cells enabled" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
+    s = new_project(mktempdir(); name="DuplicateExpressions")
+    add_sheet!(s, "terminal.jl")
+    add_cell!(s, "terminal.jl", "a = 1")
+    add_cell!(s, "terminal.jl", "b = 2")
+    add_cell!(s, "terminal.jl", "a + b")
+    add_sheet!(s, "isolated.jl")
+    add_cell!(s, "isolated.jl", "1 + 1")
+    add_sheet!(s, "partial.jl")
+    add_cell!(s, "partial.jl", "c = 3")
+    add_cell!(s, "partial.jl", "d = 4")
+    add_cell!(s, "partial.jl", "c + 1")
+    add_cell!(s, "partial.jl", "total = c + d")
+
+    duplicate_sheet!(s, "terminal.jl", "terminal_copy.jl")
+    terminal = Sourcebooks.same_sheet_cells(s.sheets, "terminal_copy.jl")
+    terminal_disabled = Dict(cell.code => cell.disabled for cell in terminal.cells)
+    @test terminal_disabled["a = 1"]
+    @test terminal_disabled["b = 2"]
+    @test !terminal_disabled["a + b"]
+    @test inspect(s, only(filter(cell -> cell.code == "a + b", terminal.cells)).id).status === :ok
+    @test inspect(s, only(filter(cell -> cell.code == "a + b", terminal.cells)).id).output == 3
+    @test s.stats.cells_evaluated == 1
+
+    duplicate_sheet!(s, "isolated.jl", "isolated_copy.jl")
+    isolated = only(Sourcebooks.same_sheet_cells(s.sheets, "isolated_copy.jl").cells)
+    @test !isolated.disabled
+    @test inspect(s, isolated.id).status === :ok
+    @test inspect(s, isolated.id).output == 2
+    @test s.stats.cells_evaluated == 1
+
+    duplicate_sheet!(s, "partial.jl", "partial_copy.jl")
+    partial = Sourcebooks.same_sheet_cells(s.sheets, "partial_copy.jl")
+    partial_disabled = Dict(cell.code => cell.disabled for cell in partial.cells)
+    @test partial_disabled["c = 3"]
+    @test partial_disabled["d = 4"]
+    @test partial_disabled["c + 1"]
+    @test partial_disabled["total = c + d"]
+    @test s.stats.cells_evaluated == 0
+end
+
 @testitem "reactivity: duplicate selected solution items next to their sources" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
     s = new_project(mktempdir(); name="DuplicateItems")
     add_cell!(s, "sheet1.jl", "one = 1")

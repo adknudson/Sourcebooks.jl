@@ -1365,8 +1365,84 @@ function delete_sheet!(s::Session, name::AbstractString)
     return apply_change!(s; project=project, sheets=sheets, seeds=seeds)
 end
 
+function duplicate_cell_analysis(cell::Cell)
+    expr = Meta.parseall(cell.code; filename=cell_filename(cell))
+    find_parse_error(expr) === nothing || return nothing
+    top_level_expression_count(expr) > 1 && return nothing
+    analysis_expr = doc_macro_definition(expr)
+    analysis_expr = analysis_expr === nothing ? expr : analysis_expr
+    symstate = ExpressionExplorer.compute_symbols_state(
+        expand_markdown_macros(analysis_expr),
+    )
+    return ExpressionExplorer.ReactiveNode(symstate), top_level_definitions(symstate)
+end
+
+"""
+    duplicate_kept_enabled_cells(s, sheet_names)
+
+Return the source cell ids whose copies can stay enabled. A cell qualifies when
+it defines no globals and either has no dependency edges to any project cell or
+is strictly downstream of every other cell in its sheet.
+"""
+function duplicate_kept_enabled_cells(s::Session, sheet_names::Set{String})
+    nodes = Dict{UUID,ExpressionExplorer.ReactiveNode}()
+    definitions = Dict{UUID,Set{Symbol}}()
+    for sheet in s.sheets, cell in sheet.cells
+        analysis = duplicate_cell_analysis(cell)
+        analysis === nothing && continue
+        nodes[cell.id], definitions[cell.id] = analysis
+    end
+
+    definers = Dict{Symbol,Vector{UUID}}()
+    for (id, names) in definitions, name in names
+        push!(get!(definers, name, UUID[]), id)
+    end
+    upstream = Dict{UUID,Set{UUID}}(id => Set{UUID}() for id in keys(nodes))
+    downstream = Dict{UUID,Set{UUID}}(id => Set{UUID}() for id in keys(nodes))
+    for (id, node) in nodes
+        for reference in node.references
+            for source in get(definers, reference, UUID[])
+                source == id && continue
+                push!(upstream[id], source)
+                push!(downstream[source], id)
+            end
+        end
+    end
+
+    function upstream_closure(id::UUID)
+        seen = Set{UUID}()
+        pending = collect(upstream[id])
+        while !isempty(pending)
+            current = pop!(pending)
+            current in seen && continue
+            push!(seen, current)
+            append!(pending, upstream[current])
+        end
+        return seen
+    end
+
+    kept = Set{UUID}()
+    for sheet in s.sheets
+        sheet.name in sheet_names || continue
+        sheet_disabled(s, sheet) && continue
+        for cell in sheet.cells
+            cell.disabled && continue
+            haskey(nodes, cell.id) || continue
+            isempty(definitions[cell.id]) || continue
+            isolated = isempty(upstream[cell.id]) && isempty(downstream[cell.id])
+            other_cells = Cell[other for other in sheet.cells if other.id != cell.id]
+            ancestors = isempty(other_cells) ? Set{UUID}() : upstream_closure(cell.id)
+            strictly_downstream = !isempty(other_cells) &&
+                all(other -> !other.disabled && haskey(nodes, other.id) &&
+                    other.id in ancestors, other_cells)
+            (isolated || strictly_downstream) && push!(kept, cell.id)
+        end
+    end
+    return kept
+end
+
 function duplicated_sheet_file(sheet::SheetFile, new_name::String,
-    used_ids::Set{UUID},
+    used_ids::Set{UUID}, kept_enabled::Set{UUID},
 )
     new_cells = Cell[]
     id_map = Dict{UUID,UUID}()
@@ -1378,7 +1454,8 @@ function duplicated_sheet_file(sheet::SheetFile, new_name::String,
         push!(used_ids, new_id)
         id_map[cell.id] = new_id
         push!(new_cells, Cell(cell.code; id=new_id, sheet=new_name, layer=cell.layer,
-            folded=cell.folded, disabled=true, metadata=cell.metadata))
+            folded=cell.folded, disabled=!(cell.id in kept_enabled),
+            metadata=cell.metadata))
     end
     display_order = UUID[id_map[id] for id in sheet.display_order if haskey(id_map, id)]
     for cell in new_cells
@@ -1467,6 +1544,7 @@ function duplicate_sheets_and_folders!(s::Session;
         push!(new_folders, target)
     end
 
+    kept_enabled = duplicate_kept_enabled_cells(s, Set{String}(keys(sheet_map)))
     used_ids = Set{UUID}(keys(s.cells))
     new_sheets = SheetFile[]
     new_includes = String[]
@@ -1474,7 +1552,7 @@ function duplicate_sheets_and_folders!(s::Session;
     for sheet in s.sheets
         haskey(sheet_map, sheet.name) || continue
         target = String(sheet_map[sheet.name])
-        push!(new_sheets, duplicated_sheet_file(sheet, target, used_ids))
+        push!(new_sheets, duplicated_sheet_file(sheet, target, used_ids, kept_enabled))
         push!(new_includes, target)
         duplicated[sheet.name] = target
     end
@@ -1491,10 +1569,12 @@ end
 """
     duplicate_sheet!(s, name, new_name)
 
-Copy one sheet to a new path under `src/`. Every copied cell gets a new UUID
-and starts disabled, so the copy stays commented on save and does not run.
-Cell code, layer, metadata, folded state, and display order are copied. The
-original sheet stays unchanged.
+Copy one sheet to a new path under `src/`. Every copied cell gets a new UUID.
+Cells that define no globals stay enabled when they are isolated in the project
+dependency graph or strictly downstream of every other cell in their sheet.
+Other copied cells start disabled, so they stay commented on save and do not
+run. Cell code, layer, metadata, folded state, and display order are copied.
+The original sheet stays unchanged.
 """
 function duplicate_sheet!(s::Session, name::AbstractString, new_name::AbstractString)
     source = String(name)
@@ -1510,9 +1590,10 @@ end
 """
     duplicate_folder!(s, folder, new_folder)
 
-Copy a solution folder tree to a new path under `src/`. Every sheet in the
-tree becomes a disabled copy with new cell UUIDs, and child folders are copied
-with their relative paths. The original folder stays unchanged.
+Copy a solution folder tree to a new path under `src/`. Every sheet in the tree
+gets new cell UUIDs and follows the same enabled-cell rule as
+`duplicate_sheet!`, and child folders are copied with their relative paths. The
+original folder stays unchanged.
 """
 function duplicate_folder!(s::Session, folder::AbstractString, new_folder::AbstractString)
     source = validate_folder_path(String(strip(folder)))
@@ -1586,8 +1667,8 @@ end
 Copy selected sheets and folders next to their originals, using `_copy`,
 `_copy2`, and so on to avoid collisions. Selected sheets keep their own
 directory. Selected folders keep their parent directory and copy their complete
-tree. Every copied cell starts disabled. Return the map of old sheet path to new
-sheet path.
+tree. Copied cells follow the same enabled-cell rule as `duplicate_sheet!`.
+Return the map of old sheet path to new sheet path.
 """
 function duplicate_solution_items!(s::Session; sheets=String[], folders=String[])
     selected_sheets = String[]
