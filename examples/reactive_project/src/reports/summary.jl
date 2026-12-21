@@ -13,7 +13,7 @@ summary_table = (
 headline = "Total across branches: $(total)"
 
 # ╔═╡ 30000000-0000-4000-8000-000000000003
-report = Markdown.parse("""
+report = md"""
 # Branch report
 
 The combined total is **$(total)**.
@@ -23,9 +23,10 @@ The combined total is **$(total)**.
 | Left | $(left_sum) | $(round(100 * branch_share(left_sum, total); digits=1))% |
 | Right | $(right_sum) | $(round(100 * branch_share(right_sum, total); digits=1))% |
 
-The left branch uses `weight = $(weight)` and the total uses
-`branch_weights = $(branch_weights)`.
-""")
+The left branch uses `weight` = $(weight).
+
+The total uses `branch_weights` = [$(join(branch_weights, ", "))].
+"""
 
 # ╔═╡ Cell order:
 # ╠═30000000-0000-4000-8000-000000000003

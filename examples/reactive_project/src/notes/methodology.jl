@@ -3,20 +3,20 @@
 # ╠═╡ kind = "summary"
 
 # ╔═╡ 50000000-0000-4000-8000-000000000001
-Markdown.parse("""
+md"""
 # Methodology
 
 The calculation layer combines two branches. The left branch is scaled by
 `weight` and shifted by `branch_adjustments`, while the right branch is summed
 directly:
 
-\$\$left_sum = w \\sum_i x_i + a_{left}\$\$
+$$left_{sum} = w \sum_i x_i + a_{left}$$
 
 The branch subtotals are then combined with the row of weights stored in
 `branch_weights`:
 
-\$\$total = \\sum_j b_j \\cdot subtotal_j\$\$
-""")
+$$total = \sum_j b_j \cdot subtotal_j$$
+"""
 
 # ╔═╡ 50000000-0000-4000-8000-000000000002
 md"""
