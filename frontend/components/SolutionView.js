@@ -36,20 +36,25 @@ function suggestedDuplicatePath(name, sheets, folders, projectName, isSheet) {
   const leaf = name.split("/").pop() || name;
   const stem = isSheet ? leaf.replace(/\.jl$/, "") : leaf;
   const extension = isSheet ? ".jl" : "";
-  const existing = [
-    `${projectName}.jl`,
-    ...folders,
-    ...sheets.map((sheet) => sheet.name),
-  ];
+  const entry = `${projectName}.jl`;
+  const existingSheets = sheets.map((sheet) => sheet.name);
   for (let count = 1; ; count += 1) {
     const suffix = count === 1 ? "_copy" : `_copy${count}`;
     const candidate = directory
       ? `${directory}/${stem}${suffix}${extension}`
       : `${stem}${suffix}${extension}`;
-    if (!existing.some((path) =>
-      path === candidate || path.startsWith(`${candidate}/`) || candidate.startsWith(`${path}/`))) {
-      return candidate;
+    if (candidate === entry || candidate.startsWith(`${entry}/`) || entry.startsWith(`${candidate}/`)) {
+      continue;
     }
+    if (folders.some((path) =>
+      path === candidate || path.startsWith(`${candidate}/`))) {
+      continue;
+    }
+    if (existingSheets.some((path) =>
+      path === candidate || path.startsWith(`${candidate}/`) || candidate.startsWith(`${path}/`))) {
+      continue;
+    }
+    return candidate;
   }
 }
 
@@ -289,7 +294,7 @@ function SheetRow({
  *   onRenameSheet: (name: string, newName: string) => Promise<void>,
  *   onDuplicateSheet: (name: string, newName: string) => Promise<void>,
  *   onDuplicateFolder: (name: string, newName: string) => Promise<void>,
- *   onDuplicateItems: (items: { sheets: string[], folders: string[], folder: string }) => Promise<void>,
+ *   onDuplicateItems: (items: { sheets: string[], folders: string[] }) => Promise<void>,
  *   onToggleSheetDisabled: (name: string, disabled: boolean) => Promise<void>,
  *   onDeleteItems: (items: { sheets: string[], folders: string[] }) => Promise<void>,
  *   onMoveItems: (items: { sheets: string[], folders: string[], folder: string }) => Promise<void>,
@@ -535,14 +540,8 @@ export function SolutionView({
       await duplicateSingleFolder(folderPaths[0]);
       return;
     }
-    const answer = window.prompt(
-      `Duplicate ${count} selected items into which folder under src/? Leave empty for src root.`,
-      "",
-    );
-    if (answer === null) return;
-    const cleanFolder = answer.trim().replace(/^\/+|\/+$/g, "");
     try {
-      await onDuplicateItems({ sheets: sheetNames, folders: folderPaths, folder: cleanFolder });
+      await onDuplicateItems({ sheets: sheetNames, folders: folderPaths });
       clearSelection();
     } catch {
       // The editor banner shows validation errors.

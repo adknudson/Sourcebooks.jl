@@ -303,32 +303,40 @@ end
     @test_throws ArgumentError duplicate_sheet!(s, "missing.jl", "other.jl")
 end
 
-@testitem "reactivity: duplicate selected solution items into a folder" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
+@testitem "reactivity: duplicate selected solution items next to their sources" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
     s = new_project(mktempdir(); name="DuplicateItems")
     add_cell!(s, "sheet1.jl", "one = 1")
     add_sheet!(s, "models/a.jl")
     add_cell!(s, "models/a.jl", "two = 2")
+    add_sheet!(s, "models/b.jl")
+    add_cell!(s, "models/b.jl", "three = 3")
 
     reply = Sourcebooks.session_action!(s, "duplicate_solution_items", Dict(
-        "sheets" => ["sheet1.jl", "models/a.jl"],
+        "sheets" => ["sheet1.jl", "models/b.jl"],
         "folders" => ["models"],
-        "folder" => "copies",
     ))
     @test reply["duplicated"] == Dict(
-        "sheet1.jl" => "copies/sheet1.jl",
-        "models/a.jl" => "copies/models/a.jl",
+        "sheet1.jl" => "sheet1_copy.jl",
+        "models/a.jl" => "models_copy/a.jl",
+        "models/b.jl" => "models_copy/b.jl",
     )
-    @test "copies/sheet1.jl" in s.project.includes
-    @test "copies/models/a.jl" in s.project.includes
-    @test "copies/models" in s.project.folders
+    @test "sheet1_copy.jl" in s.project.includes
+    @test "models_copy/a.jl" in s.project.includes
+    @test "models_copy/b.jl" in s.project.includes
+    @test "models_copy" in s.project.folders
     @test inspect(s).stats.cells_evaluated == 0
-    for name in ("copies/sheet1.jl", "copies/models/a.jl")
+    for name in ("sheet1_copy.jl", "models_copy/a.jl", "models_copy/b.jl")
         copied = Sourcebooks.same_sheet_cells(s.sheets, name)
         @test all(cell -> cell.disabled, copied.cells)
         @test all(cell -> cell.sheet == name, copied.cells)
     end
-    @test_throws ArgumentError Sourcebooks.duplicate_solution_items!(s;
-        folders=["models"], folder="models")
+
+    again = Sourcebooks.session_action!(s, "duplicate_solution_items", Dict(
+        "sheets" => ["models_copy/b.jl"],
+    ))
+    @test again["duplicated"] == Dict("models_copy/b.jl" => "models_copy/b_copy.jl")
+    @test_throws ArgumentError Sourcebooks.session_action!(s, "duplicate_solution_items",
+        Dict("folders" => ["missing"]))
 end
 
 @testitem "reactivity: add and delete sheets" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin

@@ -166,8 +166,7 @@ function session_action!(session::Session, kind::AbstractString, data::AbstractD
     elseif kind == "duplicate_solution_items"
         sheets = string_list_field(data, "sheets")
         folders = string_list_field(data, "folders")
-        folder = String(strip(something(optional_string_field(data, "folder"), "")))
-        duplicated = duplicate_solution_items!(session; sheets, folders, folder)
+        duplicated = duplicate_solution_items!(session; sheets, folders)
         return Dict{String,Any}("duplicated" => duplicated)
     elseif kind == "add_folder"
         name = validate_folder_path(String(strip(required_string(data, "name"))))

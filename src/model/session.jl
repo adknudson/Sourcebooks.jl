@@ -1544,21 +1544,52 @@ function duplicate_folder!(s::Session, folder::AbstractString, new_folder::Abstr
     return s
 end
 
-"""
-    duplicate_solution_items!(s; sheets=String[], folders=String[], folder="")
-
-Copy selected sheets and folders into `folder` under `src/`, or into the
-`src/` root when `folder` is empty. Each selected sheet keeps its base name.
-Each selected folder keeps its base name and copies its complete tree. Every
-copied cell starts disabled, and the map of old sheet path to new sheet path is
-returned.
-"""
-function duplicate_solution_items!(s::Session; sheets=String[], folders=String[],
-    folder::AbstractString="",
+function duplicate_path_blocked(candidate::String, sheet_names::Set{String},
+    folder_names::Set{String}, entry::String,
 )
-    target_root = String(strip(folder))
-    isempty(target_root) || validate_folder_path(target_root)
+    candidate == entry && return true
+    candidate in sheet_names && return true
+    candidate in folder_names && return true
+    startswith(candidate, entry * "/") && return true
+    startswith(entry, candidate * "/") && return true
+    for sheet in sheet_names
+        startswith(candidate, sheet * "/") && return true
+        startswith(sheet, candidate * "/") && return true
+    end
+    for folder in folder_names
+        startswith(folder, candidate * "/") && return true
+    end
+    return false
+end
 
+function sibling_duplicate_path(source::String, is_sheet::Bool,
+    sheet_names::Set{String}, folder_names::Set{String}, entry::String,
+)
+    parts = split(source, '/')
+    parent = length(parts) > 1 ? join(parts[1:end-1], "/") : ""
+    leaf = parts[end]
+    stem = is_sheet ? replace(leaf, r"\.jl$" => "") : leaf
+    extension = is_sheet ? ".jl" : ""
+    count = 1
+    while true
+        suffix = count == 1 ? "_copy" : "_copy$(count)"
+        file_name = stem * suffix * extension
+        candidate = isempty(parent) ? file_name : parent * "/" * file_name
+        duplicate_path_blocked(candidate, sheet_names, folder_names, entry) || return candidate
+        count += 1
+    end
+end
+
+"""
+    duplicate_solution_items!(s; sheets=String[], folders=String[])
+
+Copy selected sheets and folders next to their originals, using `_copy`,
+`_copy2`, and so on to avoid collisions. Selected sheets keep their own
+directory. Selected folders keep their parent directory and copy their complete
+tree. Every copied cell starts disabled. Return the map of old sheet path to new
+sheet path.
+"""
+function duplicate_solution_items!(s::Session; sheets=String[], folders=String[])
     selected_sheets = String[]
     for raw in sheets
         name = String(raw)
@@ -1576,43 +1607,43 @@ function duplicate_solution_items!(s::Session; sheets=String[], folders=String[]
     isempty(selected_sheets) && isempty(selected_folders) &&
         return Dict{String,String}()
 
+    entry = s.project.name * ".jl"
+    sheet_names = Set{String}(sheet.name for sheet in s.sheets)
+    folder_names = Set{String}(s.project.folders)
     active_folders = outermost_solution_folders(selected_folders)
-    folder_destinations = Dict{String,String}()
-    for selected in active_folders
-        base = split(selected, '/')[end]
-        destination = isempty(target_root) ? base : target_root * "/" * base
-        if destination == selected || startswith(destination, selected * "/")
-            throw(ArgumentError(
-                "Cannot duplicate folder $(repr(selected)) into itself or one of its subfolders.",
-            ))
-        end
-        folder_destinations[selected] = destination
-    end
-
     folder_map = Dict{String,String}()
     for selected in active_folders
-        destination = folder_destinations[selected]
+        destination = sibling_duplicate_path(selected, false, sheet_names, folder_names, entry)
+        push!(folder_names, destination)
         folder_map[selected] = destination
         prefix = selected * "/"
         for existing in s.project.folders
             startswith(existing, prefix) || continue
-            folder_map[existing] = destination * existing[ncodeunits(selected)+1:end]
+            mapped = destination * existing[ncodeunits(selected)+1:end]
+            push!(folder_names, mapped)
+            folder_map[existing] = mapped
+        end
+        for sheet in s.sheets
+            startswith(sheet.name, prefix) || continue
+            mapped = destination * sheet.name[ncodeunits(selected)+1:end]
+            push!(sheet_names, mapped)
         end
     end
 
     sheet_map = Dict{String,String}()
+    for name in selected_sheets
+        any(selected -> startswith(name, selected * "/"), active_folders) && continue
+        destination = sibling_duplicate_path(name, true, sheet_names, folder_names, entry)
+        push!(sheet_names, destination)
+        sheet_map[name] = destination
+    end
     for sheet in s.sheets
         for selected in active_folders
             startswith(sheet.name, selected * "/") || continue
-            destination = folder_destinations[selected]
+            destination = folder_map[selected]
             sheet_map[sheet.name] = destination * sheet.name[ncodeunits(selected)+1:end]
             break
         end
-    end
-    for name in selected_sheets
-        any(selected -> startswith(name, selected * "/"), active_folders) && continue
-        base = split(name, '/')[end]
-        sheet_map[name] = isempty(target_root) ? base : target_root * "/" * base
     end
     return duplicate_sheets_and_folders!(s; sheet_map, folder_map)
 end

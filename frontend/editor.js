@@ -1140,8 +1140,8 @@ function EditorApp() {
   );
 
   const handleDuplicateItems = useCallback(
-    async ({ sheets = [], folders = [], folder = "" }) => {
-      return await sendAction("duplicate_solution_items", { sheets, folders, folder });
+    async ({ sheets = [], folders = [] }) => {
+      return await sendAction("duplicate_solution_items", { sheets, folders });
     },
     [sendAction],
   );
