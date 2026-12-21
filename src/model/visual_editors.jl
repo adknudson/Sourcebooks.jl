@@ -212,6 +212,7 @@ equal to the current value leaves the cell source untouched.
 """
 function set_visual_value!(s::Session, name::Symbol, raw_value)
     entry = find_catalog_entry(s, name)
+    ensure_sheet_enabled(s, containing_sheet(s, entry.cell).name)
     check = visual_edit_check(s, entry)
     check.editable || throw(ArgumentError(
         something(check.reason, "The value cannot be edited visually."),

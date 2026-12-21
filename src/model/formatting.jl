@@ -103,7 +103,7 @@ editor send its current draft; without it, the saved cell source is formatted.
 The result is `(code=formatted, changed=saved_source_changed)`.
 """
 function format_cell!(s::Session, id::UUID; code::Union{Nothing,AbstractString}=nothing)
-    cell = get_cell(s, id)
+    cell = ensure_cell_enabled(s, id)
     source = code === nothing ? cell.code : String(code)
     formatted = format_cell_code(source)
     changed = formatted != cell.code

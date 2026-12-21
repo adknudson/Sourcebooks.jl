@@ -105,10 +105,12 @@ function SheetRow({
   onRenameCancel,
   onMoveToFolder,
   onDeleteSheet,
+  onToggleDisabled,
   onDragStart,
   onDragEnd,
 }) {
   const isSummary = sheet.kind === "summary";
+  const isDisabled = Boolean(sheet.disabled);
   const hasProblem = sheet.status === "error" || sheet.status === "blocked";
   const relations = new Set((sheet.display_order || []).map((id) => marks.get(id)));
   const upstream = relations.has("upstream") || relations.has("both");
@@ -117,7 +119,7 @@ function SheetRow({
   return html`
     <li class="sb-solution-node">
       <div
-        class=${`sb-solution-row sb-solution-sheet ${active ? "active" : ""} ${selected ? "selected" : ""} ${dragging ? "dragging" : ""} ${menuOpen ? "menu-open" : ""}`}
+        class=${`sb-solution-row sb-solution-sheet ${active ? "active" : ""} ${selected ? "selected" : ""} ${dragging ? "dragging" : ""} ${menuOpen ? "menu-open" : ""} ${isDisabled ? "disabled" : ""}`}
         draggable=${!renaming}
         onDragStart=${(event) => onDragStart(sheet.name, event)}
         onDragEnd=${onDragEnd}
@@ -126,7 +128,7 @@ function SheetRow({
           type="button"
           class="sb-solution-sheet-button"
           aria-current=${active ? "page" : undefined}
-          title=${isSummary ? `${sheet.name} (Summary Sheet)` : `${sheet.name} (Calculation Sheet)`}
+          title=${`${sheet.name} (${isSummary ? "Summary" : "Calculation"} Sheet${isDisabled ? ", Disabled" : ""})`}
           onClick=${(event) => onSelectSheet(sheet.name, event)}
           onDblClick=${() => onPinSheet(sheet.name)}
         >
@@ -134,6 +136,9 @@ function SheetRow({
             ? html`<span class="sb-tab-kind-icon" aria-label="Summary sheet">¶</span>`
             : html`<span class="sb-tab-kind-icon calc" aria-label="Calculation sheet">ƒ</span>`}
           <span class="sb-solution-sheet-name">${label}</span>
+          ${isDisabled
+            ? html`<span class="sb-sheet-disabled-tag" title="Sheet is disabled">disabled</span>`
+            : null}
           ${upstream ? html`<span class="sb-trace-tag" data-dependency="upstream" title="Has upstream cells">↑</span>` : null}
           ${downstream ? html`<span class="sb-trace-tag" data-dependency="downstream" title="Has downstream cells">↓</span>` : null}
           ${hasProblem
@@ -164,6 +169,16 @@ function SheetRow({
                   }}
                 >
                   Rename sheet
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick=${() => {
+                    onToggleMenu(null);
+                    Promise.resolve(onToggleDisabled(sheet.name, !isDisabled)).catch(() => {});
+                  }}
+                >
+                  ${isDisabled ? "Enable sheet" : "Disable sheet"}
                 </button>
                 <button
                   type="button"
@@ -231,7 +246,7 @@ function SheetRow({
  *
  * @param {{
  *   projectName: string,
- *   sheets: Array<{ name: string, kind: "calculation" | "summary", status: string, display_order: string[] }>,
+ *   sheets: Array<{ name: string, kind: "calculation" | "summary", disabled?: boolean, status: string, display_order: string[] }>,
  *   folders: string[],
  *   activeSheet: string | null,
  *   marks: Map<string, import("../common/Dependencies.js").DependencyRole>,
@@ -239,6 +254,7 @@ function SheetRow({
  *   onPinSheet: (name: string) => void,
  *   onAddSheet: (name: string, kind: "calculation" | "summary") => Promise<void>,
  *   onRenameSheet: (name: string, newName: string) => Promise<void>,
+ *   onToggleSheetDisabled: (name: string, disabled: boolean) => Promise<void>,
  *   onDeleteItems: (items: { sheets: string[], folders: string[] }) => Promise<void>,
  *   onMoveItems: (items: { sheets: string[], folders: string[], folder: string }) => Promise<void>,
  *   onAddFolder: (name: string) => Promise<void>,
@@ -254,6 +270,7 @@ export function SolutionView({
   onPinSheet,
   onAddSheet,
   onRenameSheet,
+  onToggleSheetDisabled,
   onDeleteItems,
   onMoveItems,
   onAddFolder,
@@ -626,6 +643,7 @@ export function SolutionView({
         onRenameCancel=${() => setRenamingSheet(null)}
         onMoveToFolder=${promptMoveToFolder}
         onDeleteSheet=${removeSheet}
+        onToggleDisabled=${onToggleSheetDisabled}
         onDragStart=${handleDragStart}
         onDragEnd=${handleDragEnd}
       />

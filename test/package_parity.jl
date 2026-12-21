@@ -367,6 +367,55 @@ end
     @test inspect(reopened, blocked.id).status === :blocked
 end
 
+@testitem "package_parity: disabled sheets save as commented includes" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
+    mktempdir() do root
+        s = new_project(root; name="ParityDisabledSheet")
+        visible_id = UUID("91000000-0000-4000-8000-000000000001")
+        hidden_id = UUID("91000000-0000-4000-8000-000000000002")
+        add_sheet!(s, "scratch.jl")
+        add_cell!(s, "sheet1.jl", Cell("visible_value = 7"; id=visible_id))
+        add_cell!(s, "scratch.jl", Cell("hidden_value = 3"; id=hidden_id))
+        set_sheet_disabled!(s, "scratch.jl")
+        @test inspect(s, hidden_id).status === :disabled
+        save_project(s)
+
+        entry = joinpath(root, "src", "ParityDisabledSheet.jl")
+        @test occursin("#= disabled include(\"scratch.jl\") =#", read(entry, String))
+        @test isfile(joinpath(root, "src", "scratch.jl"))
+
+        plain = Base.include(Module(:PlainDisabledSheet), entry)
+        @test plain_value(plain, :visible_value) == 7
+        @test !isdefined(plain, :hidden_value)
+
+        reopened = open_project(root)
+        @test reopened.project.disabled_sheets == Set(["scratch.jl"])
+        @test inspect(reopened, visible_id).status === :ok
+        @test inspect(reopened, hidden_id).status === :disabled
+        @test value(reopened, :visible_value) == 7
+
+        rename_sheet!(reopened, "scratch.jl", "archive/scratch.jl")
+        @test reopened.project.disabled_sheets == Set(["archive/scratch.jl"])
+        save_project(reopened)
+        @test isfile(joinpath(root, "src", "archive", "scratch.jl"))
+        @test !isfile(joinpath(root, "src", "scratch.jl"))
+        @test occursin("#= disabled include(\"archive/scratch.jl\") =#", read(entry, String))
+
+        moved = Sourcebooks.move_solution_items!(reopened;
+            sheets=["archive/scratch.jl"], folder="moved")
+        @test moved == Dict("archive/scratch.jl" => "moved/scratch.jl")
+        @test reopened.project.disabled_sheets == Set(["moved/scratch.jl"])
+        save_project(reopened)
+        @test isfile(joinpath(root, "src", "moved", "scratch.jl"))
+        @test !isfile(joinpath(root, "src", "archive", "scratch.jl"))
+
+        delete_sheet!(reopened, "moved/scratch.jl")
+        save_project(reopened)
+        @test !isfile(joinpath(root, "src", "moved", "scratch.jl"))
+        @test isempty(Sourcebooks.read_project_file(entry).disabled_sheets)
+        @test Sourcebooks.read_project_file(entry).includes == ["sheet1.jl"]
+    end
+end
+
 @testitem "package_parity: a blocked destination preserves the previously saved project" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
     mktempdir() do root
         s = new_project(root; name="ParityRetry")

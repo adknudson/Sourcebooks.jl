@@ -189,6 +189,64 @@ end
     @test inspect(s).stats.cells_evaluated == 6
 end
 
+@testitem "reactivity: disabled sheets lock cells and restore flags on enable" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
+    s = open_project(REACTIVITY_EXAMPLE_ROOT)
+    set_disabled!(s, REACTIVE_INPUT_WEIGHT_ID)
+    @test inspect(s, REACTIVE_INPUT_WEIGHT_ID).status === :disabled
+
+    set_sheet_disabled!(s, "inputs.jl")
+    @test "inputs.jl" in s.project.disabled_sheets
+    @test Sourcebooks.sheet_disabled(s, "inputs.jl")
+    for id in (REACTIVE_INPUT_LEFT_ID, REACTIVE_INPUT_RIGHT_ID, REACTIVE_INPUT_WEIGHT_ID)
+        @test inspect(s, id).status === :disabled
+    end
+    @test !isdefined(s.workspace, :left)
+    @test !isdefined(s.workspace, :right)
+    @test !isdefined(s.workspace, :weight)
+    @test inspect(s, REACTIVE_LEFT_SUM_ID).status === :error
+    @test inspect(s, REACTIVE_TOTAL_ID).status === :blocked
+    @test Sourcebooks.sheet_status(s, Sourcebooks.same_sheet_cells(s.sheets, "inputs.jl")) == "disabled"
+    runs_before_guards = s.stats.cells_evaluated
+
+    @test_throws ArgumentError update_cell!(s, REACTIVE_INPUT_WEIGHT_ID, "weight = 2")
+    @test_throws ArgumentError update_cell!(s, REACTIVE_INPUT_WEIGHT_ID, "weight = 1"; force_run=true)
+    @test_throws ArgumentError format_cell!(s, REACTIVE_INPUT_WEIGHT_ID)
+    @test_throws ArgumentError add_cell!(s, "inputs.jl", "extra = 1")
+    @test_throws ArgumentError delete_cell!(s, REACTIVE_INPUT_WEIGHT_ID)
+    @test_throws ArgumentError move_cell!(s, REACTIVE_INPUT_WEIGHT_ID, 1)
+    @test_throws ArgumentError move_cell!(s, REACTIVE_HELPER_ID, 1; sheet="inputs.jl")
+    @test_throws ArgumentError set_folded!(s, REACTIVE_INPUT_WEIGHT_ID)
+    @test_throws ArgumentError set_disabled!(s, REACTIVE_INPUT_WEIGHT_ID, false)
+    @test_throws ArgumentError Sourcebooks.update_multiple_cells!(s,
+        [Dict("cell_id" => string(REACTIVE_INPUT_WEIGHT_ID), "code" => "weight = 2")])
+    @test_throws ArgumentError Sourcebooks.session_action!(s, "add_cell",
+        Dict("sheet" => "inputs.jl", "code" => "extra = 1"))
+    @test Sourcebooks.get_cell(s, REACTIVE_INPUT_WEIGHT_ID).code == "weight = 1"
+    @test s.stats.cells_evaluated == runs_before_guards
+
+    restart!(s)
+    @test !isdefined(s.workspace, :left)
+    @test inspect(s, REACTIVE_INPUT_WEIGHT_ID).status === :disabled
+
+    rename_sheet!(s, "inputs.jl", "inputs_renamed.jl")
+    @test s.project.disabled_sheets == Set(["inputs_renamed.jl"])
+    @test all(cell -> cell.sheet == "inputs_renamed.jl",
+        Sourcebooks.same_sheet_cells(s.sheets, "inputs_renamed.jl").cells)
+    @test inspect(s, REACTIVE_INPUT_LEFT_ID).status === :disabled
+
+    Sourcebooks.session_action!(s, "set_sheet_disabled",
+        Dict("name" => "inputs_renamed.jl", "disabled" => false))
+    @test isempty(s.project.disabled_sheets)
+    @test inspect(s, REACTIVE_INPUT_WEIGHT_ID).status === :disabled
+    @test inspect(s, REACTIVE_INPUT_LEFT_ID).status === :ok
+    @test inspect(s, REACTIVE_INPUT_RIGHT_ID).status === :ok
+    @test inspect(s, REACTIVE_LEFT_SUM_ID).status === :error
+
+    set_disabled!(s, REACTIVE_INPUT_WEIGHT_ID, false)
+    @test inspect(s, REACTIVE_INPUT_WEIGHT_ID).status === :ok
+    @test value(s, :total) == 17
+end
+
 @testitem "reactivity: add and delete sheets" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
     s = open_project(REACTIVITY_EXAMPLE_ROOT)
     extra_id = UUID("83000000-0000-4000-8000-000000000001")

@@ -9,6 +9,7 @@ const SESSION_WRITE_ACTIONS = Set((
     "move_cell",
     "set_folded",
     "set_disabled",
+    "set_sheet_disabled",
     "add_sheet",
     "rename_sheet",
     "delete_sheet",
@@ -128,6 +129,11 @@ function session_action!(session::Session, kind::AbstractString, data::AbstractD
         cell_id = parse_uuid_value(get(data, "cell_id", nothing), "cell id")
         disabled = required_bool_field(data, "disabled")
         set_disabled!(session, cell_id, disabled)
+        return Dict{String,Any}()
+    elseif kind == "set_sheet_disabled"
+        name = required_string(data, "name")
+        disabled = required_bool_field(data, "disabled")
+        set_sheet_disabled!(session, name, disabled)
         return Dict{String,Any}()
     elseif kind == "add_sheet"
         raw_name = required_string(data, "name")

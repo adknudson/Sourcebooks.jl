@@ -648,7 +648,7 @@ throws `SheetCycleError`.
 appearance. When `previous` holds the last result, the analysis can reuse its
 cell execution order if the cell dependency graph has not changed.
 """
-function analyze(cells::AbstractVector{<:Cell}; include_hint::Union{Nothing,Vector{String}}=nothing, sheet_kinds::Union{Nothing,AbstractDict{String,Symbol}}=nothing, previous::Union{Nothing,ProjectTopology}=nothing)
+function analyze(cells::AbstractVector{<:Cell}; include_hint::Union{Nothing,Vector{String}}=nothing, sheet_kinds::Union{Nothing,AbstractDict{String,Symbol}}=nothing, previous::Union{Nothing,ProjectTopology}=nothing, disabled_sheets::AbstractSet{String}=Set{String}())
     seen = Set{String}()
     appearance = String[]
     for cell in cells
@@ -671,7 +671,7 @@ function analyze(cells::AbstractVector{<:Cell}; include_hint::Union{Nothing,Vect
     nodes = Dict{Cell,ExpressionExplorer.ReactiveNode}()
     analysis_cache = Dict{UUID,CellAnalysis}()
     for cell in cells
-        cell.disabled && continue
+        (cell.disabled || (cell.sheet !== nothing && cell.sheet in disabled_sheets)) && continue
         cached = previous === nothing ? nothing : get(previous.analysis_cache, cell.id, nothing)
         if cached !== nothing && cached.code == cell.code && cached.sheet == cell.sheet
             if cached.syntax_message !== nothing
@@ -716,7 +716,7 @@ function analyze(cells::AbstractVector{<:Cell}; include_hint::Union{Nothing,Vect
     statuses = Dict{UUID,Symbol}()
     diagnostics = Dict{UUID,Exception}()
     for cell in cells
-        if cell.disabled
+        if cell.disabled || (cell.sheet !== nothing && cell.sheet in disabled_sheets)
             statuses[cell.id] = :disabled
         elseif haskey(parse_errors, cell)
             statuses[cell.id] = :error
@@ -726,7 +726,9 @@ function analyze(cells::AbstractVector{<:Cell}; include_hint::Union{Nothing,Vect
         end
     end
 
-    active = Cell[cell for cell in cells if !cell.disabled && haskey(parsed, cell)]
+    active = Cell[cell for cell in cells
+        if !cell.disabled && !(cell.sheet !== nothing && cell.sheet in disabled_sheets) &&
+           haskey(parsed, cell)]
     topology = build_notebook_topology(active, parsed, nodes)
 
     # Check sheet-kind and layer rules before cycle detection so layer violations
@@ -815,5 +817,6 @@ function analyze(source::ProjectSource; previous::Union{Nothing,ProjectTopology}
         include_hint=source.project.includes,
         sheet_kinds=sheet_kinds,
         previous=previous,
+        disabled_sheets=source.project.disabled_sheets,
     )
 end

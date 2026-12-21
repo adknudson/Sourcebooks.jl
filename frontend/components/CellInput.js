@@ -247,12 +247,14 @@ export function CellInput({
     };
 
     const keyMapSubmit = (/** @type {EditorView} */ cm) => {
+      if (cm.state.readOnly) return true;
       autocomplete.closeCompletion(cm);
       callbacksRef.current.onSubmit();
       return true;
     };
 
     const keyMapRunAndAdd = (/** @type {EditorView} */ cm) => {
+      if (cm.state.readOnly) return true;
       autocomplete.closeCompletion(cm);
       callbacksRef.current.onRunAndAdd();
       return true;
@@ -343,7 +345,8 @@ export function CellInput({
       {
         key: "Ctrl-Shift-[",
         mac: "Cmd-Alt-[",
-        run: () => {
+        run: (/** @type {EditorView} */ cm) => {
+          if (cm.state.readOnly) return true;
           callbacksRef.current.onFold(true);
           return true;
         },
@@ -351,7 +354,8 @@ export function CellInput({
       {
         key: "Ctrl-Shift-]",
         mac: "Cmd-Alt-]",
-        run: () => {
+        run: (/** @type {EditorView} */ cm) => {
+          if (cm.state.readOnly) return true;
           callbacksRef.current.onFold(false);
           return true;
         },

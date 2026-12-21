@@ -109,7 +109,10 @@ by moving them into folders. Empty folders persist in the entry file and are
 created on disk when the project saves.
 
 Each sheet file stores its cells in display order, and comment markers record
-cell ids and layer metadata. To load or save a project from Julia:
+cell ids and layer metadata. A disabled sheet stays visible and read-only in
+Sourcebooks. Its entry-file line is written as a commented include, such as
+`#= disabled include("scratch.jl") =#`, so plain Julia skips the sheet. To load
+or save a project from Julia:
 
 ```julia
 using Sourcebooks

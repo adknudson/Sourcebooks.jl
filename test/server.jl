@@ -760,6 +760,24 @@ end
             running = state.sessions[UUID(session_id)]
             @test running.session.cells[UUID("10000000-0000-4000-8000-000000000003")].code == "weight = 3"
 
+            disabled_sheet = ws_send_action(ws, "set_sheet_disabled", Dict(
+                "name" => "inputs.jl", "disabled" => true))
+            @test disabled_sheet["type"] == "ack"
+            inputs_payload = only(filter(sheet -> sheet["name"] == "inputs.jl",
+                disabled_sheet["session"]["sheets"]))
+            @test inputs_payload["disabled"]
+            @test inputs_payload["status"] == "disabled"
+            locked_read = ws_send_action(ws, "read_text_file", Dict("path" => "src/inputs.jl"))
+            locked_write = ws_send_action(ws, "write_text_file", Dict(
+                "path" => "src/inputs.jl",
+                "text" => locked_read["text"] * "\n# locked\n",
+                "revision" => locked_read["revision"],
+                "confirmed" => true,
+            ))
+            @test locked_write["type"] == "error"
+            @test locked_write["code"] == "invalid_argument"
+            @test occursin("disabled", locked_write["message"])
+
             project_read = ws_send_action(ws, "read_text_file", Dict("path" => "Project.toml"))
             @test project_read["protected"]
             @test occursin("Project.toml", project_read["protected_reason"])
