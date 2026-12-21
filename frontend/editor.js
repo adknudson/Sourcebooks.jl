@@ -1884,15 +1884,6 @@ function EditorApp() {
       body = html`
         <div class="sb-editor-empty">
           <p>No open sheets in this group.</p>
-          ${(session.sheets || []).length > 0
-            ? html`
-                <button
-                  type="button"
-                  onClick=${() => updateEditors((current) =>
-                    openDocument(current, group.id, sheetTab(session.sheets[0].name)))}
-                >Open ${session.sheets[0].name}</button>
-              `
-            : null}
         </div>
       `;
     } else if (tab.kind === "file") {
