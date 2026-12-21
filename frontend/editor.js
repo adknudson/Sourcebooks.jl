@@ -1493,9 +1493,9 @@ function EditorApp() {
   const staleNotice = (() => {
     if (runnerStatus === "paused") {
       return {
-        title: "Opened paused. Stored results are not live.",
-        message: "No Julia process is running. Edit freely, then start the project when you need live values.",
-        action: "Start project",
+        title: "Opened paused.",
+        message: "Cick 'Run code' when ready.",
+        action: "Run code",
       };
     }
     if (runnerStatus === "lost") {
@@ -1506,10 +1506,8 @@ function EditorApp() {
       };
     }
     return {
-      title: "Loading workspace. Stored results are not live.",
-      message: totalCells > 0
-        ? `${staleCount} of ${totalCells} cells still show stored values until live results arrive.`
-        : "Stored values stay marked not live until live results arrive.",
+      title: "Loading workspace.",
+      message: "Stored values are marked 'not live' until ready.",
     };
   })();
   // An existing project can use sheet1.jl as its module entry file.
@@ -2171,11 +2169,11 @@ function EditorApp() {
               type="button"
               class="secondary sb-topbar-btn sb-restart-btn"
               disabled=${paused ? startingProject : restarting}
-              title=${paused ? "Start the project workspace" : "Rerun every cell in a fresh workspace"}
+              title=${paused ? "Run the project workspace" : "Rerun every cell in a fresh workspace"}
               onClick=${paused ? handleStartProject : handleRestartProject}
             >
               ${paused
-                ? (startingProject ? "Starting…" : "Start project")
+                ? (startingProject ? "Starting…" : "Run code")
                 : (restarting ? "Restarting…" : "Restart project")}
             </button>
 

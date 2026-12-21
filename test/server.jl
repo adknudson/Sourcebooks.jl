@@ -53,6 +53,36 @@
         return state, config
     end
 
+    function open_active_session!(state, root)
+        id, running = Sourcebooks.open_session!(state, root)
+        Sourcebooks.start_session!(state, id, running)
+        Sourcebooks.wait_for_session_ready(running) === :ready ||
+            error("Session did not reach ready.")
+        return id, running
+    end
+
+    function ws_start_and_wait_ready(ws, session_id)
+        request_id = string(uuid4())
+        HTTP.WebSockets.send(ws, Sourcebooks.pack_msgpack(Dict(
+            "type" => "start_project",
+            "request_id" => request_id,
+            "session_id" => String(session_id),
+        )))
+        ack_seen = false
+        ready_seen = false
+        for _ in 1:300
+            message = Sourcebooks.unpack_msgpack(HTTP.WebSockets.receive(ws))
+            get(message, "request_id", nothing) == request_id && (ack_seen = true)
+            session = get(message, "session", nothing)
+            if session !== nothing &&
+               get(session, "runner_status", nothing) == "ready"
+                ready_seen = true
+            end
+            ack_seen && ready_seen && return
+        end
+        error("Session did not reach ready after start_project.")
+    end
+
     struct ServerHTMLPreview end
     Base.show(io::IO, ::MIME"text/html", ::ServerHTMLPreview) = print(io, "<strong>rich</strong>")
     Base.show(io::IO, ::MIME"image/svg+xml", ::ServerHTMLPreview) = print(io, "<svg/>")
@@ -444,14 +474,28 @@ end
             session = response_msgpack(response)["session"]
             @test session["name"] == "ReactiveProject"
             @test session["status"] == "ready"
+            @test session["runner_status"] == "paused"
             @test session["sheets"] == 5
             id = String(session["id"])
+            session_id = UUID(id)
+            running = state.sessions[session_id]
 
-            # A repeated open reuses the live session, even with a trailing slash.
+            # A repeated open reuses the paused session, even with a trailing slash.
             response = server_post(base * "/api/open", SERVER_TOKEN, Dict("path" => root * "/"))
             @test String(response_msgpack(response)["session"]["id"]) == id
             home = response_msgpack(server_get(base * "/api/home"))
             @test any(item -> String(item["id"]) == id, home["sessions"])
+
+            # Starting the project is manual. A repeated open keeps a live session running.
+            Sourcebooks.start_session!(state, session_id, running)
+            @test Sourcebooks.wait_for_session_ready(running) === :ready
+            response = server_post(base * "/api/open", SERVER_TOKEN, Dict("path" => root))
+            @test response.status == 200
+            reopened = response_msgpack(response)["session"]
+            @test String(reopened["id"]) == id
+            @test reopened["runner_status"] == "ready"
+            @test state.sessions[session_id] === running
+            @test running.runner_status === :ready
 
             response = server_post(base * "/api/sessions/$id/close", SERVER_TOKEN)
             @test response.status == 200
@@ -460,6 +504,20 @@ end
 
             response = server_post(base * "/api/sessions/$id/close", SERVER_TOKEN)
             @test response.status == 404
+
+            parent = mktempdir()
+            response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
+                "folder" => "FreshPaused",
+                "root" => parent,
+            ))
+            @test response.status == 201
+            created = response_msgpack(response)["session"]
+            @test created["runner_status"] == "paused"
+            created_id = UUID(String(created["id"]))
+            @test state.sessions[created_id].worker === nothing
+            response = server_post(base * "/api/sessions/$(created["id"])/close",
+                SERVER_TOKEN)
+            @test response.status == 200
         end
     finally
         Sourcebooks.stop_server!(state)
@@ -482,7 +540,8 @@ end
 
             initial = ws_receive_until(ws, msg -> msg["type"] == "session")
             @test initial["session"]["id"] == session_id
-            @test initial["session"]["status"] == "ready"
+            @test initial["session"]["runner_status"] == "paused"
+            ws_start_and_wait_ready(ws, session_id)
 
             diagnostics = ws_send_action(ws, "diagnostics", Dict("code" => "α = (1 + 2"))
             @test diagnostics["type"] == "diagnostics"
@@ -684,16 +743,14 @@ end
     state, _ = start_test_server()
     try
         root = copy_server_example()
-        id, running = Sourcebooks.open_session!(state, root)
-        @test Sourcebooks.wait_for_session_ready(running) === :ready
+        id, running = open_active_session!(state, root)
         @test Sourcebooks.worker_alive(running.worker)
         worker = running.worker
         @test Sourcebooks.close_session!(state, id)
         @test !Malt.isrunning(worker)
 
         root2 = copy_server_example()
-        _, running2 = Sourcebooks.open_session!(state, root2)
-        @test Sourcebooks.wait_for_session_ready(running2) === :ready
+        _, running2 = open_active_session!(state, root2)
         worker2 = running2.worker
         @test Sourcebooks.worker_alive(worker2)
         Sourcebooks.stop_server!(state)
@@ -814,8 +871,7 @@ end
     state, _ = start_test_server()
     try
         root = copy_server_example()
-        id, running = Sourcebooks.open_session!(state, root)
-        @test Sourcebooks.wait_for_session_ready(running) === :ready
+        id, running = open_active_session!(state, root)
         project_path = joinpath(root, "Project.toml")
         manifest_path = joinpath(root, "Manifest-v$(VERSION.major).$(VERSION.minor).toml")
         cp(joinpath(root, "Manifest.toml"), manifest_path)
@@ -950,8 +1006,7 @@ end
     state, _ = start_test_server()
     try
         root = copy_server_example()
-        id, running = Sourcebooks.open_session!(state, root)
-        @test Sourcebooks.wait_for_session_ready(running) === :ready
+        id, running = open_active_session!(state, root)
         weight_id = "10000000-0000-4000-8000-000000000003"
         total_id = "20000000-0000-4000-8000-000000000004"
         @test running.runner_status === :ready
@@ -1001,10 +1056,13 @@ end
         id, running = Sourcebooks.open_session!(state, root)
         @test running.session !== nothing
         @test running.worker === nothing
-        @test running.payload["runner_status"] == "starting"
+        @test running.payload["runner_status"] == "paused"
         @test running.payload["stale"]
         @test all(cell -> cell["stale"], values(running.payload["cells"]))
         @test !isempty(running.payload["cells"])
+
+        starting_frame = Sourcebooks.start_session!(state, id, running)
+        @test starting_frame.session["runner_status"] == "starting"
         @test Sourcebooks.wait_for_session_ready(running) === :ready
         @test running.payload["runner_status"] == "ready"
         @test !running.payload["stale"]
@@ -1025,7 +1083,8 @@ end
         @test !frame.session["stale"]
 
         root2 = copy_server_example()
-        id2, _ = Sourcebooks.open_session!(state, root2)
+        id2, running2 = Sourcebooks.open_session!(state, root2)
+        Sourcebooks.start_session!(state, id2, running2)
         ws_url = "ws://127.0.0.1:$(state.port)/ws?session_id=$id2"
         headers = ["Cookie" => "sourcebooks_token=$SERVER_TOKEN"]
         HTTP.WebSockets.open(ws_url; headers=headers) do ws
@@ -1049,8 +1108,7 @@ end
     state, _ = start_test_server()
     try
         root = copy_server_example()
-        id, running = Sourcebooks.open_session!(state, root)
-        @test Sourcebooks.wait_for_session_ready(running) === :ready
+        id, running = open_active_session!(state, root)
         Sourcebooks.worker_mutate!(state, id, running, "update_cell", Dict(
             "cell_id" => "10000000-0000-4000-8000-000000000003",
             "code" => "weight = 2",
@@ -1151,7 +1209,7 @@ end
     @test length(capped) == stored
 end
 
-@testitem "server: paused open serves a stored snapshot without starting a worker" tags=[:server, :fast] setup=[ServerSetup] begin
+@testitem "server: open serves a stored snapshot without starting a worker" tags=[:server, :fast] setup=[ServerSetup] begin
     root = joinpath(mktempdir(), "PausedProject")
     session = Sourcebooks.new_project(root; name="PausedProject")
     x_id = UUID("82000000-0000-4000-8000-000000000001")
@@ -1164,7 +1222,7 @@ end
     state, _ = start_test_server()
     try
         Sourcebooks.write_snapshot(state.config_path, root, cells)
-        id, running = Sourcebooks.open_session!(state, root; paused=true)
+        id, running = Sourcebooks.open_session!(state, root)
         @test running.runner_status === :paused
         @test running.worker === nothing
         @test running.starting === nothing
@@ -1186,21 +1244,22 @@ end
     total_id = "20000000-0000-4000-8000-000000000004"
     try
         root = copy_server_example()
-        id, running = Sourcebooks.open_session!(state, root)
-        @test Sourcebooks.wait_for_session_ready(running) === :ready
+        id, running = open_active_session!(state, root)
         @test running.payload["cells"][total_id]["output"]["body"] == "17"
         snapshot_file = Sourcebooks.snapshot_path(state.config_path, root)
         @test isfile(snapshot_file)
         @test Sourcebooks.read_snapshot(state.config_path, root) !== nothing
         @test Sourcebooks.close_session!(state, id)
 
-        # A normal reopen serves the stored frame before hydration finishes.
+        # A reopen serves the stored frame paused before hydration starts.
         reopened_id, reopened = Sourcebooks.open_session!(state, root)
-        @test reopened.runner_status === :stored
-        @test reopened.payload["runner_status"] == "stored"
+        @test reopened.runner_status === :paused
+        @test reopened.worker === nothing
+        @test reopened.payload["runner_status"] == "paused"
         @test reopened.payload["stale"]
         @test all(cell -> cell["stale"], values(reopened.payload["cells"]))
         @test reopened.payload["cells"][total_id]["output"]["body"] == "17"
+        Sourcebooks.start_session!(state, reopened_id, reopened)
         @test Sourcebooks.wait_for_session_ready(reopened) === :ready
         @test !reopened.payload["stale"]
         @test reopened.payload["cells"][total_id]["output"]["body"] == "17"
@@ -1220,8 +1279,8 @@ end
         @test Sourcebooks.read_snapshot(state.config_path, root)[UUID(total_id)].body == "17"
         @test Sourcebooks.close_session!(state, reopened_id)
 
-        # Paused open boots nothing until the user starts the project.
-        paused_id, paused = Sourcebooks.open_session!(state, root; paused=true)
+        # Opening a project boots nothing until the user runs the code.
+        paused_id, paused = Sourcebooks.open_session!(state, root)
         @test paused.runner_status === :paused
         @test paused.worker === nothing
         @test paused.payload["cells"][total_id]["output"]["body"] == "17"
@@ -1310,12 +1369,14 @@ end
         @test paused.payload["cells"][total_id]["output"]["body"] == "17"
         @test Sourcebooks.close_session!(state, paused_id)
 
-        # The HTTP open route accepts paused mode and returns the stored status.
+        # The HTTP open route opens projects paused.
         response = server_post(base * "/api/open", SERVER_TOKEN,
-            Dict{String,Any}("path" => root, "paused" => true))
+            Dict{String,Any}("path" => root))
         @test response.status == 200
         session_summary = response_msgpack(response)["session"]
         @test session_summary["runner_status"] == "paused"
+        paused_running = state.sessions[UUID(String(session_summary["id"]))]
+        @test paused_running.worker === nothing
         @test Sourcebooks.close_session!(state, UUID(String(session_summary["id"])))
 
         # A corrupt snapshot file does not block open.
@@ -1323,7 +1384,7 @@ end
         broken_file = Sourcebooks.snapshot_path(state.config_path, broken_root)
         mkpath(dirname(broken_file))
         write(broken_file, "{broken")
-        broken_id, broken = Sourcebooks.open_session!(state, broken_root; paused=true)
+        broken_id, broken = Sourcebooks.open_session!(state, broken_root)
         @test broken.runner_status === :paused
         @test broken.payload["cells"][total_id]["output"] === nothing
         @test Sourcebooks.close_session!(state, broken_id)
