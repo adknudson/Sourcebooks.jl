@@ -193,6 +193,10 @@
 }
 
 /* Sheet tab bar */
+.sb-center > .sb-sheetbar {
+  flex: 0 0 auto;
+}
+
 .sb-sheetbar {
   background: var(--bg);
   border-bottom: 1px solid var(--line);
@@ -230,6 +234,33 @@
 
 .sb-tab-wrap.dragging {
   opacity: 0.45;
+}
+
+.sb-tab-wrap.drop-before,
+.sb-tab-wrap.drop-after {
+  z-index: 3;
+}
+
+.sb-tab-wrap.drop-before::before,
+.sb-tab-wrap.drop-after::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--bg), 0 0 8px var(--accent);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.sb-tab-wrap.drop-before::before {
+  left: -0.17rem;
+}
+
+.sb-tab-wrap.drop-after::after {
+  right: -0.17rem;
 }
 
 .sb-tab {
@@ -2258,67 +2289,6 @@ button.sb-explorer-target > .sb-trace-tag {
   text-align: center;
 }
 
-/* Explorer sheet list reuses the sheet bar markup in a vertical panel. */
-.sb-explorer-sheetbar {
-  padding: 0.4rem 0.45rem;
-}
-
-.sb-explorer-sheetbar .sb-sheetbar {
-  background: transparent;
-  border: 0;
-  padding: 0;
-}
-
-.sb-explorer-sheetbar .sb-tab-list {
-  flex-direction: column;
-  align-items: stretch;
-  flex-wrap: nowrap;
-  gap: 0.15rem;
-}
-
-.sb-explorer-sheetbar .sb-tab-wrap {
-  border: 1px solid transparent;
-  border-bottom: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-}
-
-.sb-explorer-sheetbar .sb-tab-wrap.active {
-  background: var(--code-bg);
-  border-color: var(--line);
-}
-
-.sb-explorer-sheetbar .sb-tab-wrap.drop-before::before,
-.sb-explorer-sheetbar .sb-tab-wrap.drop-after::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 3px;
-  border-radius: 999px;
-  background: var(--accent);
-  box-shadow: 0 0 0 1px var(--bg), 0 0 8px var(--accent);
-  pointer-events: none;
-  z-index: 2;
-}
-
-.sb-explorer-sheetbar .sb-tab-wrap.drop-before::before {
-  top: -0.2rem;
-}
-
-.sb-explorer-sheetbar .sb-tab-wrap.drop-after::after {
-  bottom: -0.2rem;
-}
-
-.sb-explorer-sheetbar .sb-tab {
-  flex: 1;
-  justify-content: flex-start;
-}
-
-.sb-explorer-sheetbar .sb-add-sheet {
-  margin-top: 0.35rem;
-}
-
 /* Project tree and read-only text tabs */
 .sb-explorer-body {
   display: flex;
@@ -2327,7 +2297,6 @@ button.sb-explorer-target > .sb-trace-tag {
 }
 
 .sb-project-tree {
-  border-top: 1px solid var(--line);
   padding: 0.45rem 0.45rem 0.85rem;
 }
 

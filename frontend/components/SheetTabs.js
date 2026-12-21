@@ -126,7 +126,7 @@ export function SheetTabs({
     const rect = event.currentTarget.getBoundingClientRect();
     const position = dropTarget?.name === targetName
       ? dropTarget.position
-      : dropSide(event.clientY, rect.top, rect.height);
+      : dropSide(event.clientX, rect.left, rect.width);
     setDraggedSheet(null);
     setDropTarget(null);
     if (!source || source === targetName) return;
@@ -141,7 +141,7 @@ export function SheetTabs({
   }
 
   return html`
-    <nav class="sb-sheetbar" aria-label="Sheets">
+    <nav class="sb-sheetbar" aria-label="Workbook sheets">
       <div class="sb-tab-list" role="tablist">
         ${sheets.map((sheet, index) => {
           const active = sheet.name === activeSheet;
@@ -174,7 +174,7 @@ export function SheetTabs({
                 event.preventDefault();
                 if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
                 const rect = event.currentTarget.getBoundingClientRect();
-                const position = dropSide(event.clientY, rect.top, rect.height);
+                const position = dropSide(event.clientX, rect.left, rect.width);
                 setDropTarget((current) =>
                   current?.name === sheet.name && current.position === position
                     ? current

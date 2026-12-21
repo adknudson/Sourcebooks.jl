@@ -1498,19 +1498,6 @@ function EditorApp() {
     if (toolId === "explorer") {
       return html`
         <div class="sb-explorer-body">
-          <div class="sb-explorer-sheetbar">
-            <${SheetTabs}
-              sheets=${session.sheets || []}
-              activeSheet=${activeSheet}
-              marks=${marks}
-              onSelectSheet=${selectSheet}
-              onPinSheet=${pinSheet}
-              onAddSheet=${handleAddSheet}
-              onRenameSheet=${handleRenameSheet}
-              onDeleteSheet=${handleDeleteSheet}
-              onMoveSheet=${handleMoveSheet}
-            />
-          </div>
           <${ProjectTree}
             tree=${projectTree}
             loading=${treeLoading}
@@ -1972,7 +1959,7 @@ function EditorApp() {
           ? html`<div class=${`sb-tab-drop-overlay ${tabDropTarget.zone}`} aria-hidden="true"></div>`
           : null}
         <div class="sb-group-header">
-          <div class="sb-group-tabs" role="tablist">
+          <div class="sb-group-tabs" role="tablist" aria-label="Open documents in this pane">
             ${group.tabs.map((groupTab) => {
               const key = tabKey(groupTab);
               const active = group.active === key;
@@ -2384,6 +2371,17 @@ function EditorApp() {
             `}
 
         <div class="sb-center">
+          <${SheetTabs}
+            sheets=${session.sheets || []}
+            activeSheet=${activeSheet}
+            marks=${marks}
+            onSelectSheet=${selectSheet}
+            onPinSheet=${pinSheet}
+            onAddSheet=${handleAddSheet}
+            onRenameSheet=${handleRenameSheet}
+            onDeleteSheet=${handleDeleteSheet}
+            onMoveSheet=${handleMoveSheet}
+          />
           <div class="sb-editor-area">
             ${renderEditorNode(editors.root)}
             ${undoNotice
