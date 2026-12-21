@@ -3731,12 +3731,6 @@ button.sb-explorer-target > .sb-trace-tag {
   width: 100%;
 }
 
-.sb-value-row-actions {
-  display: flex;
-  gap: 0.2rem;
-}
-
-.sb-value-row-actions button,
 .sb-value-dict-row > button {
   align-self: flex-end;
   padding: 0.2rem 0.45rem;

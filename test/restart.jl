@@ -16,19 +16,6 @@
         root = mktempdir()
         return new_project(joinpath(root, prefix); name=prefix, imports=String[]), root
     end
-
-    function file_snapshot(root::AbstractString)
-        snapshot = Dict{String,Tuple{String,Float64,Integer}}()
-        for (directory, _, files) in walkdir(root)
-            for name in files
-                path = joinpath(directory, name)
-                stat_result = stat(path)
-                snapshot[relpath(path, root)] = (read(path, String), stat_result.mtime,
-                    stat_result.size)
-            end
-        end
-        return snapshot
-    end
 end
 
 @testitem "restart: restart reruns every runnable cell" tags=[:restart, :fast] setup=[RestartSetup] begin

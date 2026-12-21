@@ -1486,8 +1486,6 @@ function EditorApp() {
     : session.status;
   const runnerLabel = runnerStatus === "hydrating" ? "loading workspace" : runnerStatus;
   const runnerActive = Boolean(session.runner_status && session.runner_status !== "ready");
-  const staleCount = Object.values(session.cells ?? {}).filter((cell) => cell.stale).length;
-  const totalCells = Object.keys(session.cells ?? {}).length;
   const paused = session.runner_status === "paused";
   const canStartProject = paused || session.runner_status === "lost";
   const staleNotice = (() => {
@@ -1510,8 +1508,6 @@ function EditorApp() {
       message: "Stored values are marked 'not live' until ready.",
     };
   })();
-  // An existing project can use sheet1.jl as its module entry file.
-  const firstCalculationSheet = session.name.toLowerCase() === "sheet1" ? "sheet2.jl" : "sheet1.jl";
 
   const toolTitle = (toolId) => toolDefinition(toolId)?.title ?? toolId;
   const tabLabel = (tab) => tab.kind === "sheet" ? tab.id : tab.id.split("/").pop() || tab.id;
