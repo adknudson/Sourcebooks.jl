@@ -3,28 +3,25 @@
 
 The `src/<Name>.jl` entry file of a Sourcebooks package. `imports` holds the
 shared `using` and `import` lines in source order. `includes` holds the sheet
-files in include order. `sheet_order` holds the sheet files in UI tab order.
+files in dependency order.
 """
 struct ProjectFile
     name::String
     version::String
     imports::Vector{String}
     includes::Vector{String}
-    sheet_order::Vector{String}
 end
 
 function ProjectFile(name::AbstractString;
     version::AbstractString="0.1.0",
     imports=String[],
     includes=String[],
-    sheet_order=includes,
 )
     return ProjectFile(
         String(name),
         String(version),
         String[String(line) for line in imports],
         String[String(file) for file in includes],
-        String[String(file) for file in sheet_order],
     )
 end
 
@@ -95,8 +92,7 @@ function Base.:(==)(a::ProjectFile, b::ProjectFile)
     return a.name == b.name &&
            a.version == b.version &&
            a.imports == b.imports &&
-           a.includes == b.includes &&
-           a.sheet_order == b.sheet_order
+           a.includes == b.includes
 end
 
 Base.hash(project::ProjectFile, h::UInt) = hash(project.name, h)
@@ -121,21 +117,6 @@ function validate_project_order(project::ProjectFile, filename::AbstractString="
     length(unique(project.includes)) == length(project.includes) || throw(ArgumentError(
         "$filename: duplicate sheet include",
     ))
-    length(unique(project.sheet_order)) == length(project.sheet_order) || throw(ArgumentError(
-        "$filename: duplicate sheet in sheet order",
-    ))
-
-    for sheet in project.sheet_order
-        sheet in project.includes || throw(ArgumentError(
-            "$filename: sheet order names unknown sheet $sheet",
-        ))
-    end
-    for sheet in project.includes
-        sheet in project.sheet_order || throw(ArgumentError(
-            "$filename: sheet order omits sheet $sheet",
-        ))
-    end
-
     return project
 end
 
@@ -144,7 +125,6 @@ const CELL_HEADER_RE = Regex("^#\\s*╔═╡\\s*($UUID_PATTERN)\\s*\$")
 const CELL_ORDER_ENTRY_RE = Regex("^#\\s*(╠═|╟─)\\s*($UUID_PATTERN)\\s*\$")
 const SHEET_HEADER = "### A Sourcebooks.jl sheet ###"
 const CELL_ORDER_HEADER = "# ╔═╡ Cell order:"
-const SHEET_ORDER_HEADER = "# ╔═╡ Sheet order:"
 const INCLUDED_SHEET_RE = r"^\s*include\(\"([^\"]+)\"\)\s*$"
 const COMMENTED_CELL_HEADER = "#=╠═╡"
 const ESCAPED_CELL_HEADER = "#=╠═╡ escaped"
@@ -190,9 +170,8 @@ is_automatic_markdown_import(line::AbstractString) =
     parse_project(text; filename="<project>")
 
 Parse the text of a `src/<Name>.jl` entry file. The parser reads the module
-name, version, imports, sheet includes, and UI sheet order. It does not run the
-module or any cell. Automatic Markdown runtime lines stay out of the parsed
-imports.
+name, version, imports, and sheet includes. It does not run the module or any
+cell. Automatic Markdown runtime lines stay out of the parsed imports.
 """
 function parse_project(text::AbstractString; filename::AbstractString="<project>")
     lines = source_lines(text)
@@ -229,27 +208,7 @@ function parse_project(text::AbstractString; filename::AbstractString="<project>
 
     version = something(source_version(lines, module_index - 1), "0.1.0")
 
-    sheet_order = String[]
-    order_index = findfirst(line -> strip(line) == SHEET_ORDER_HEADER, lines)
-    if order_index !== nothing
-        for line in lines[(order_index + 1):end]
-            stripped = strip(line)
-            isempty(stripped) && continue
-
-            matched = match(r"^#\s*[╠╟][─═]\s*(.+)$", stripped)
-            matched === nothing && throw(ArgumentError(
-                "$filename: invalid sheet order line $(repr(stripped))",
-            ))
-            push!(sheet_order, String(matched.captures[1]))
-        end
-    end
-
-    if isempty(sheet_order)
-        append!(sheet_order, includes)
-    end
-
-    project = ProjectFile(name; version=version, imports=imports, includes=includes,
-        sheet_order=sheet_order)
+    project = ProjectFile(name; version=version, imports=imports, includes=includes)
     return validate_project_order(project, filename)
 end
 
@@ -281,11 +240,6 @@ function format_project(project::ProjectFile)
     isempty(project.includes) || push!(lines, "")
 
     push!(lines, "end")
-    push!(lines, "")
-    push!(lines, SHEET_ORDER_HEADER)
-    for sheet in project.sheet_order
-        push!(lines, "# ╠═$sheet")
-    end
 
     return join(lines, "\n") * "\n"
 end

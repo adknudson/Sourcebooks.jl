@@ -58,7 +58,7 @@ import {
   sheetTab,
   tabKey,
 } from "./common/Editors.js";
-import { SheetTabs } from "./components/SheetTabs.js";
+import { SolutionView } from "./components/SolutionView.js";
 import { dropSide, setTransparentDragImage } from "./common/Drag.js";
 import { Cell } from "./components/Cell.js";
 import { DiagnosticLinks } from "./components/DiagnosticLinks.js";
@@ -91,6 +91,10 @@ const MAX_PKG_LINES = 2000;
 
 function fileViewKey(groupId, path) {
   return JSON.stringify([groupId, path]);
+}
+
+function sheetNamesOf(currentSession) {
+  return (currentSession?.sheets || []).map((sheet) => sheet.name);
 }
 
 function cellDropSlot(event) {
@@ -292,7 +296,7 @@ function EditorApp() {
     setClosed(false);
     pruneDrafts(merged);
 
-    // A value or status frame leaves the layout, title, and sheet order alone.
+    // A value or status frame leaves the layout and title alone.
     if (!structural) return;
 
     document.title = `${merged.name} — Sourcebooks`;
@@ -302,7 +306,7 @@ function EditorApp() {
     if (!layoutLoadedRef.current || storedVersion > layoutVersionRef.current) {
       layoutLoadedRef.current = true;
       layoutVersionRef.current = storedVersion;
-      const sheetNames = merged.sheet_order || [];
+      const sheetNames = sheetNamesOf(merged);
       const parsed = parseLayout(merged.layout, sheetNames[0]);
       const editors = removeMissingSheets(parsed.layout.editors, sheetNames);
       nextLayout = { ...parsed.layout, editors };
@@ -317,7 +321,7 @@ function EditorApp() {
     if (Number.isFinite(version) && version <= layoutVersionRef.current) return;
     layoutLoadedRef.current = true;
     layoutVersionRef.current = Number.isFinite(version) ? version : layoutVersionRef.current;
-    const sheetNames = sessionRef.current?.sheet_order || [];
+    const sheetNames = sheetNamesOf(sessionRef.current);
     const parsed = parseLayout(text, sheetNames[0]);
     const editors = removeMissingSheets(parsed.layout.editors, sheetNames);
     applyLayout(editors === parsed.layout.editors ? parsed.layout : { ...parsed.layout, editors });
@@ -616,11 +620,11 @@ function EditorApp() {
     });
   }, []);
 
-  const sheetOrderKey = (session?.sheet_order || []).join("|");
+  const sheetListKey = sheetNamesOf(session).join("|");
   useEffect(() => {
     if (!session) return;
     refreshProjectTree();
-  }, [session?.id, sheetOrderKey, refreshProjectTree]);
+  }, [session?.id, sheetListKey, refreshProjectTree]);
 
   const handleOutputPage = useCallback(async (cellId, page) => {
     const conn = connectionRef.current;
@@ -1065,13 +1069,6 @@ function EditorApp() {
     [sendAction, updateEditors],
   );
 
-  const handleMoveSheet = useCallback(
-    async (name, index) => {
-      await sendAction("move_sheet", { name, index });
-    },
-    [sendAction],
-  );
-
   const pinSheet = useCallback((name) => {
     setFocusCell(null);
     setNarrowTool(null);
@@ -1495,28 +1492,32 @@ function EditorApp() {
   const tabLabel = (tab) => tab.kind === "sheet" ? tab.id : tab.id.split("/").pop() || tab.id;
 
   const renderToolBody = (toolId) => {
-    if (toolId === "explorer") {
+    if (toolId === "solution") {
       return html`
         <div class="sb-explorer-body">
-          <div class="sb-explorer-sheetbar">
-            <${SheetTabs}
-              sheets=${session.sheets || []}
-              activeSheet=${activeSheet}
-              marks=${marks}
-              onSelectSheet=${selectSheet}
-              onPinSheet=${pinSheet}
-              onAddSheet=${handleAddSheet}
-              onRenameSheet=${handleRenameSheet}
-              onDeleteSheet=${handleDeleteSheet}
-              onMoveSheet=${handleMoveSheet}
-            />
-          </div>
+          <${SolutionView}
+            projectName=${session.name}
+            sheets=${session.sheets || []}
+            activeSheet=${activeSheet}
+            marks=${marks}
+            onSelectSheet=${selectSheet}
+            onPinSheet=${pinSheet}
+            onAddSheet=${handleAddSheet}
+            onRenameSheet=${handleRenameSheet}
+            onDeleteSheet=${handleDeleteSheet}
+          />
+        </div>
+      `;
+    }
+    if (toolId === "files") {
+      return html`
+        <div class="sb-explorer-body">
           <${ProjectTree}
             tree=${projectTree}
             loading=${treeLoading}
             error=${treeError}
             truncated=${treeTruncated}
-            sheetNames=${session.sheet_order || []}
+            sheetNames=${sheetNamesOf(session)}
             onRefresh=${refreshProjectTree}
             onOpenFile=${openFile}
             onPreviewSheet=${selectSheet}
@@ -1658,13 +1659,22 @@ function EditorApp() {
                 if (Date.now() < suppressStripClickRef.current) return;
                 toggleToolById(toolId);
               }}
-            >${toolId === "explorer"
+            >${toolId === "solution"
               ? html`
                   <svg class="sb-tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                     stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
+                    <rect x="3" y="4" width="18" height="16" rx="2"/>
+                    <path d="M3 9h18"/>
+                    <path d="M9 9v11"/>
                   </svg>
                 `
+              : toolId === "files"
+                ? html`
+                    <svg class="sb-tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                      stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
+                    </svg>
+                  `
               : toolId === "process"
                 ? html`
                     <svg class="sb-tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -1772,13 +1782,13 @@ function EditorApp() {
       body = html`
         <div class="sb-editor-empty">
           <p>No open sheets in this group.</p>
-          ${(session.sheet_order || []).length > 0
+          ${(session.sheets || []).length > 0
             ? html`
                 <button
                   type="button"
                   onClick=${() => updateEditors((current) =>
-                    openDocument(current, group.id, sheetTab(session.sheet_order[0])))}
-                >Open ${session.sheet_order[0]}</button>
+                    openDocument(current, group.id, sheetTab(session.sheets[0].name)))}
+                >Open ${session.sheets[0].name}</button>
               `
             : null}
         </div>

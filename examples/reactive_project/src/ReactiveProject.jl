@@ -12,8 +12,3 @@ include("calculations.jl")
 include("summary.jl")
 
 end
-
-# ╔═╡ Sheet order:
-# ╠═summary.jl
-# ╠═inputs.jl
-# ╠═calculations.jl

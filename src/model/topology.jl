@@ -163,7 +163,7 @@ cell_filename(cell::Cell) = something(cell.sheet, "<cell>")
 
 The symbols a cell creates when its code runs: plain assignments plus the
 names of function definitions. Symbols used only inside function bodies do
-not exist at load time, so they stay out of the sheet order graph.
+not exist at load time, so they stay out of the sheet include graph.
 """
 function top_level_definitions(symstate::ExpressionExplorer.SymbolsState)::Set{Symbol}
     found = Set{Symbol}(symstate.assignments)
@@ -506,7 +506,6 @@ struct ProjectTopology
     statuses::Dict{UUID,Symbol}
     diagnostics::Dict{UUID,Exception}
     include_order::Vector{String}
-    sheet_order::Vector{String}
     analysis_cache::Dict{UUID,CellAnalysis}
 end
 
@@ -532,7 +531,7 @@ function can_reuse_execution_order(previous::ProjectTopology,
     topology::PlutoDependencyExplorer.NotebookTopology,
     statuses::Dict{UUID,Symbol}, active::Vector{Cell}, sheets::Vector{String})
     isempty(previous.diagnostics) || return false
-    previous.sheet_order == sheets || return false
+    previous.include_order == sheets || return false
     keys(previous.statuses) == keys(statuses) || return false
     all(id -> previous.statuses[id] == statuses[id], keys(statuses)) || return false
     old_cells = PlutoDependencyExplorer.all_cells(previous.topology)
@@ -593,7 +592,7 @@ function schedule_cells!(topology, active, layer_errors, statuses, diagnostics)
 end
 
 """
-    analyze(cells; sheet_order=nothing, include_hint=nothing, previous=nothing)
+    analyze(cells; include_hint=nothing, previous=nothing)
 
 Analyze cells without running them. The answer holds the execution order, the
 per-cell status (`:ok`, `:error`, `:blocked`, `:disabled`), one diagnostic per
@@ -605,12 +604,11 @@ duplicate definitions, layer violations, and blocked dependents. When sheets
 depend on each other's top-level values, no include order exists, so this
 throws `SheetCycleError`.
 
-`sheet_order` records the UI tab order; by default it follows first appearance.
-`include_hint` orders independent sheets; by default it follows `sheet_order`.
-When `previous` holds the last result, the analysis can reuse its cell execution
-order if the cell dependency graph has not changed.
+`include_hint` orders independent sheets; by default it follows first
+appearance. When `previous` holds the last result, the analysis can reuse its
+cell execution order if the cell dependency graph has not changed.
 """
-function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vector{String}}=nothing, include_hint::Union{Nothing,Vector{String}}=nothing, sheet_kinds::Union{Nothing,AbstractDict{String,Symbol}}=nothing, previous::Union{Nothing,ProjectTopology}=nothing)
+function analyze(cells::AbstractVector{<:Cell}; include_hint::Union{Nothing,Vector{String}}=nothing, sheet_kinds::Union{Nothing,AbstractDict{String,Symbol}}=nothing, previous::Union{Nothing,ProjectTopology}=nothing)
     seen = Set{String}()
     appearance = String[]
     for cell in cells
@@ -619,8 +617,8 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
         push!(seen, cell.sheet)
         push!(appearance, cell.sheet)
     end
-    sheets = something(sheet_order, appearance)
-    hint = something(include_hint, sheets)
+    hint = something(include_hint, appearance)
+    sheets = copy(hint)
     known_sheets = Set(sheets)
 
     # Parse every cell. Syntax-error and disabled cells stay out of the
@@ -765,7 +763,6 @@ function analyze(cells::AbstractVector{<:Cell}; sheet_order::Union{Nothing,Vecto
         statuses,
         diagnostics,
         include_order,
-        sheets,
         analysis_cache,
     )
 end
@@ -774,7 +771,6 @@ function analyze(source::ProjectSource; previous::Union{Nothing,ProjectTopology}
     sheet_kinds = Dict{String,Symbol}(sheet.name => sheet.kind for sheet in source.sheets)
     return analyze(
         reduce(vcat, (sheet.cells for sheet in source.sheets); init=Cell[]);
-        sheet_order=source.project.sheet_order,
         include_hint=source.project.includes,
         sheet_kinds=sheet_kinds,
         previous=previous,

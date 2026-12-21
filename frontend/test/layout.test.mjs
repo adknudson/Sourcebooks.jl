@@ -30,9 +30,10 @@ import {
   visibleSlots,
 } from "../common/Layout.js";
 
-test("the default layout places the five built-in tools", () => {
+test("the default layout places the six built-in tools", () => {
   const layout = defaultLayout();
-  assert.deepEqual(layout.toolAreas.left[0].tools, ["explorer"]);
+  assert.deepEqual(layout.toolAreas.left[0].tools, ["solution", "files"]);
+  assert.equal(layout.toolAreas.left[0].active, "solution");
   assert.equal(layout.toolAreas.left[0].visible, true);
   assert.deepEqual(layout.toolAreas.left[1].tools, ["imports"]);
   assert.equal(layout.toolAreas.left[1].visible, false);
@@ -44,7 +45,7 @@ test("the default layout places the five built-in tools", () => {
   const ids = ["left", "right", "bottom"].flatMap((edge) =>
     toolsForEdge(layout, edge).map((entry) => entry.toolId));
   for (const id of ids) {
-    assert.ok(!["test", "tests", "debug", "debugger"].includes(id.toLowerCase()));
+    assert.ok(!["test", "tests", "debug", "debugger", "explorer"].includes(id.toLowerCase()));
   }
 });
 
@@ -92,6 +93,17 @@ test("retired test and debug tool ids are dropped from stored layouts", () => {
   assert.equal(parsed.layout.toolAreas.bottom[0].active, null);
   assert.equal(parsed.layout.toolAreas.bottom[0].visible, false);
   assert.deepEqual(toolsForEdge(parsed.layout, "bottom"), []);
+
+  const legacyExplorer = defaultLayout();
+  legacyExplorer.toolAreas.left[0] = {
+    tools: ["explorer"],
+    active: "explorer",
+    visible: true,
+    size: 280,
+  };
+  const migrated = parseLayout(serializeLayout(legacyExplorer));
+  assert.deepEqual(migrated.layout.toolAreas.left[0].tools, ["solution", "files"]);
+  assert.equal(migrated.layout.toolAreas.left[0].active, "solution");
 });
 
 test("unknown tool ids and fields survive a round trip", () => {
@@ -110,24 +122,24 @@ test("unknown tool ids and fields survive a round trip", () => {
 test("a missing edge uses the default layout", () => {
   const parsed = parseLayout(JSON.stringify({ version: 1, toolAreas: { left: [] } }));
   assert.deepEqual(parsed.layout.toolAreas.right, defaultLayout().toolAreas.right);
-  assert.equal(parsed.layout.toolAreas.left[0].tools[0], "explorer");
+  assert.equal(parsed.layout.toolAreas.left[0].tools[0], "solution");
 });
 
 test("a missing known tool returns to its default position", () => {
   const parsed = parseLayout(JSON.stringify({ version: 1, toolAreas: {} }));
-  assert.deepEqual(parsed.layout.toolAreas.left[0].tools, ["explorer"]);
+  assert.deepEqual(parsed.layout.toolAreas.left[0].tools, ["solution", "files"]);
   assert.deepEqual(parsed.layout.toolAreas.right[0].tools, ["variables"]);
 });
 
 test("moveTool moves between slots and clears the source", () => {
-  const moved = moveTool(defaultLayout(), "explorer", "right", 1);
-  const found = findTool(moved, "explorer");
+  const moved = moveTool(defaultLayout(), "solution", "right", 1);
+  const found = findTool(moved, "solution");
   assert.equal(found.edge, "right");
   assert.equal(found.index, 1);
-  assert.equal(found.slot.active, "explorer");
+  assert.equal(found.slot.active, "solution");
   assert.equal(found.slot.visible, true);
-  assert.deepEqual(moved.toolAreas.left[0].tools, []);
-  assert.equal(moved.toolAreas.left[0].visible, false);
+  assert.deepEqual(moved.toolAreas.left[0].tools, ["files"]);
+  assert.equal(moved.toolAreas.left[0].visible, true);
   assert.deepEqual(moved.toolAreas.left[1].tools, ["imports"]);
 });
 
@@ -143,11 +155,11 @@ test("moveToolRelative reorders tools within a slot", () => {
 
 test("moveToolRelative moves a tool to another slot or edge", () => {
   const layout = defaultLayout();
-  const moved = moveToolRelative(layout, "explorer", "left", "imports", "after");
-  assert.deepEqual(moved.toolAreas.left[0].tools, []);
-  assert.equal(moved.toolAreas.left[0].visible, false);
-  assert.deepEqual(moved.toolAreas.left[1].tools, ["imports", "explorer"]);
-  assert.equal(moved.toolAreas.left[1].active, "explorer");
+  const moved = moveToolRelative(layout, "solution", "left", "imports", "after");
+  assert.deepEqual(moved.toolAreas.left[0].tools, ["files"]);
+  assert.equal(moved.toolAreas.left[0].visible, true);
+  assert.deepEqual(moved.toolAreas.left[1].tools, ["imports", "solution"]);
+  assert.equal(moved.toolAreas.left[1].active, "solution");
   assert.equal(moved.toolAreas.left[1].visible, true);
 
   const crossEdge = moveToolRelative(layout, "imports", "right", "variables", "before");
@@ -157,9 +169,9 @@ test("moveToolRelative moves a tool to another slot or edge", () => {
 
 test("moveToolRelative ignores invalid targets", () => {
   const layout = defaultLayout();
-  assert.equal(moveToolRelative(layout, "explorer", "left", "explorer", "before"), layout);
-  assert.equal(moveToolRelative(layout, "explorer", "right", "missing", "before"), layout);
-  assert.equal(moveToolRelative(layout, "explorer", "left", "imports", "inside"), layout);
+  assert.equal(moveToolRelative(layout, "solution", "left", "solution", "before"), layout);
+  assert.equal(moveToolRelative(layout, "solution", "right", "missing", "before"), layout);
+  assert.equal(moveToolRelative(layout, "solution", "left", "imports", "inside"), layout);
 });
 
 test("drops onto a new slot create that slot", () => {
@@ -177,10 +189,10 @@ test("hide and show a tool through its slot", () => {
 });
 
 test("toggle collapses an active tool and opens an inactive one", () => {
-  const closed = toggleTool(defaultLayout(), "explorer");
-  assert.equal(findTool(closed, "explorer").slot.visible, false);
-  const opened = toggleTool(closed, "explorer");
-  assert.equal(findTool(opened, "explorer").slot.visible, true);
+  const closed = toggleTool(defaultLayout(), "solution");
+  assert.equal(findTool(closed, "solution").slot.visible, false);
+  const opened = toggleTool(closed, "solution");
+  assert.equal(findTool(opened, "solution").slot.visible, true);
 });
 
 test("hiding every tool closes every slot", () => {
@@ -212,7 +224,7 @@ test("active tool falls back when the active tool leaves a slot", () => {
   layout.toolAreas.left[0].tools.push("imports");
   layout.toolAreas.left[0].active = "imports";
   const moved = moveTool(layout, "imports", "right", 0);
-  assert.equal(moved.toolAreas.left[0].active, "explorer");
+  assert.equal(moved.toolAreas.left[0].active, "solution");
 });
 
 test("setActiveTool rejects a tool outside the slot", () => {
@@ -223,7 +235,8 @@ test("setActiveTool rejects a tool outside the slot", () => {
 test("toolsForEdge keeps slot order and slotPlacementValue reports placement", () => {
   const layout = setSlotVisible(defaultLayout(), "left", 1, true);
   assert.deepEqual(toolsForEdge(layout, "left").map((entry) => entry.toolId), [
-    "explorer",
+    "solution",
+    "files",
     "imports",
   ]);
   assert.equal(slotPlacementValue(layout, "variables"), "right:0");
@@ -234,7 +247,7 @@ test("cloneLayout does not share nested arrays", () => {
   const layout = defaultLayout();
   const copy = cloneLayout(layout);
   copy.toolAreas.left[0].tools.push("temporary");
-  assert.deepEqual(layout.toolAreas.left[0].tools, ["explorer"]);
+  assert.deepEqual(layout.toolAreas.left[0].tools, ["solution", "files"]);
 });
 
 test("mergeLayout replaces toolAreas from the stored value but keeps extras", () => {
@@ -242,7 +255,7 @@ test("mergeLayout replaces toolAreas from the stored value but keeps extras", ()
   assert.equal(merged.extra, true);
   assert.deepEqual(merged.toolAreas.bottom[0].tools, ["imports"]);
   assert.equal(merged.toolAreas.bottom[0].size, 250);
-  assert.deepEqual(merged.toolAreas.left[0].tools, ["explorer"]);
+  assert.deepEqual(merged.toolAreas.left[0].tools, ["solution", "files"]);
 });
 
 test("version 2 restores the editor tree beside the tool areas", () => {
@@ -260,7 +273,7 @@ test("version 2 restores the editor tree beside the tool areas", () => {
   assert.equal(parsed.layout.version, 2);
   assert.equal(parsed.layout.editors.root.tabs[0].id, "inputs.jl");
   assert.equal(parsed.layout.editors.activeGroup, "g1");
-  assert.deepEqual(parsed.layout.toolAreas.left[0].tools, ["explorer"]);
+  assert.deepEqual(parsed.layout.toolAreas.left[0].tools, ["solution", "files"]);
 });
 
 test("a version 1 layout upgrades to one editor group with the first sheet open", () => {

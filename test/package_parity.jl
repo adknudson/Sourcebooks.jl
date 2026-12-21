@@ -41,7 +41,6 @@
         root = mktempdir()
         project = Sourcebooks.ProjectFile(name;
             includes=[sheet.name for sheet in sheets],
-            sheet_order=[sheet.name for sheet in sheets],
         )
         Sourcebooks.write_project_files(Sourcebooks.ProjectSource(root, project, sheets))
         write(joinpath(root, "Project.toml"), sprint(io -> TOML.print(io, Dict(
@@ -54,7 +53,7 @@
 
 end
 
-@testitem "package_parity: saved files load in plain Julia after tab and cell moves" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
+@testitem "package_parity: saved files load in plain Julia after cell moves" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
     root = copy_example_project()
     entry = joinpath(root, "src", "ReactiveProject.jl")
     project = Sourcebooks.read_project_file(entry)
@@ -66,18 +65,16 @@ end
     Sourcebooks.write_sheet_file(calculations_path, calculations)
     s = open_project(root)
 
-    move_sheet!(s, "inputs.jl", 1)
     move_cell!(s, PARITY_TOTAL_ID, 2)
     move_cell!(s, PARITY_HEADLINE_ID, 2)
 
     tabs = inspect(s).sheets
-    @test tabs == ["inputs.jl", "summary.jl", "calculations.jl"]
+    @test tabs == ["inputs.jl", "calculations.jl", "summary.jl"]
     @test save_project(s) === s
     @test inspect(s).stats.cells_evaluated == 0
 
     saved = Sourcebooks.read_project_file(entry)
-    @test saved.includes == ["inputs.jl", "calculations.jl", "summary.jl"]
-    @test saved.sheet_order == tabs
+    @test saved.includes == tabs
 
     calculations = Sourcebooks.read_sheet_file(calculations_path)
     ranks = Dict(cell.id => rank for (rank, cell) in enumerate(calculations.cells))
@@ -116,11 +113,11 @@ end
           "Total across branches: 17"
 end
 
-@testitem "package_parity: rename preserves sheet order and updates file locations" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
+@testitem "package_parity: rename preserves include order and updates file locations" tags=[:package_parity, :fast] setup=[PackageParitySetup] begin
     mktempdir() do root
         s = new_project(root; name="ParityRename")
         add_cell!(s, "sheet1.jl", "base_value = 9")
-        add_sheet!(s, "report.jl"; kind=:summary, index=1)
+        add_sheet!(s, "report.jl"; kind=:summary)
         location = Cell("report_path = (@__FILE__, @__DIR__, base_value)";
             layer=:summary, folded=true)
         dependent = Cell("report_location = join(report_path[1:2], \" | \")"; layer=:summary)
@@ -142,10 +139,10 @@ end
             @test_throws ArgumentError rename_sheet!(s, "report.jl", invalid)
         end
         @test rename_sheet!(s, "report.jl", "report") === s
-        @test inspect(s).sheets == ["report.jl", "sheet1.jl", "details.jl"]
+        @test inspect(s).sheets == ["sheet1.jl", "report.jl", "details.jl"]
 
         @test rename_sheet!(s, "report.jl", "reports/overview") === s
-        @test inspect(s).sheets == ["reports/overview.jl", "sheet1.jl", "details.jl"]
+        @test inspect(s).sheets == ["sheet1.jl", "reports/overview.jl", "details.jl"]
         @test inspect(s).sheet_kinds["reports/overview.jl"] === :summary
         @test inspect(s, location.id).sheet == "reports/overview.jl"
         @test Sourcebooks.get_cell(s, location.id).folded

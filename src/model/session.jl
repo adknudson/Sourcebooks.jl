@@ -61,7 +61,7 @@ end
     ProjectInspection
 
 The result of `inspect(s)`. `status` is `:ready`, `:partial`, or `:invalid`.
-`sheets` holds the UI tab order, `sheet_kinds` maps each sheet file name to
+`sheets` holds the sheet include order, `sheet_kinds` maps each sheet file name to
 `:calculation` or `:summary`, `cells` follows sheet and display order, and
 `symbols` links each defined global to a cell. `diagnostics` lists the import
 failure, if any, followed by one error per failing cell.
@@ -143,15 +143,39 @@ Map each sheet file name to its `SheetFile`.
 sheet_by_name(s::Session) = Dict(sheet.name => sheet for sheet in s.sheets)
 
 """
+    ordered_sheet_names(s)
+
+Every sheet file name in Sourcebooks order: the dependency include order, then
+any sheet that is present but missing from the include list.
+"""
+function ordered_sheet_names(s::Session)
+    by_name = sheet_by_name(s)
+    names = String[]
+    seen = Set{String}()
+    for list in (s.topology.include_order, s.project.includes)
+        for name in list
+            haskey(by_name, name) && !(name in seen) || continue
+            push!(names, name)
+            push!(seen, name)
+        end
+    end
+    for sheet in s.sheets
+        sheet.name in seen && continue
+        push!(names, sheet.name)
+        push!(seen, sheet.name)
+    end
+    return names
+end
+
+"""
     ordered_cells(s)
 
-Every cell in UI order: sheet tab order first, then cell display order inside
-each sheet.
+Every cell in sheet include order, then cell display order inside each sheet.
 """
 function ordered_cells(s::Session)
     sheets = sheet_by_name(s)
     ordered = Cell[]
-    for name in s.project.sheet_order
+    for name in ordered_sheet_names(s)
         sheet = get(sheets, name, nothing)
         sheet === nothing && continue
         cells = Dict(cell.id => cell for cell in sheet.cells)
@@ -623,7 +647,6 @@ function new_project(root::AbstractString; name::AbstractString, imports=nothing
     project = ProjectFile(project_name;
         imports=import_lines,
         includes=[sheet.name],
-        sheet_order=[sheet.name],
     )
     source = ProjectSource(root, project, [sheet])
     cells = index_project_cells(source.sheets)
@@ -700,9 +723,9 @@ function copy_cell(cell::Cell;
 end
 
 function project_with(project::ProjectFile; imports=project.imports,
-    includes=project.includes, sheet_order=project.sheet_order)
+    includes=project.includes)
     return ProjectFile(project.name; version=project.version, imports=imports,
-        includes=includes, sheet_order=sheet_order)
+        includes=includes)
 end
 
 """
@@ -879,11 +902,10 @@ sheet_by_name_from(sheets::Vector{SheetFile}) =
 """
     save_project(s, root=s.root)
 
-Save the session's source files under `root/src`. The entry file lists
-the sheet `include` calls in dependency order and keeps the UI tab order in its
-`# ╔═╡ Sheet order:` footer. Each sheet file holds runnable cells in execution
-order, wraps disabled cells and static-error cells in block comments, and keeps
-display order in its `# ╔═╡ Cell order:` footer.
+Save the session's source files under `root/src`. The entry file lists the
+sheet `include` calls in dependency order. Each sheet file holds runnable cells
+in execution order, wraps disabled cells and static-error cells in block
+comments, and keeps display order in its `# ╔═╡ Cell order:` footer.
 
 The destination must supply the package metadata and any data files. This
 function runs no cells. When saving to the session's root, it removes files for
@@ -923,8 +945,9 @@ function add_cell!(s::Session, cell::Cell;
     sheet::Union{Nothing,AbstractString}=cell.sheet,
     index::Union{Nothing,Integer}=nothing,
 )
+    names = ordered_sheet_names(s)
     target = if sheet === nothing
-        isempty(s.project.sheet_order) ? nothing : first(s.project.sheet_order)
+        isempty(names) ? nothing : first(names)
     else
         String(sheet)
     end
@@ -1176,14 +1199,13 @@ function validate_new_sheet_name(s::Session, name::String)
 end
 
 """
-    add_sheet!(s, sheet; index=nothing)
+    add_sheet!(s, sheet)
 
-Add one sheet file to the project. `index` places the tab in the UI sheet order;
-the default appends it. Cells in the new sheet run once.
+Add one sheet file to the project. The sheet name is a path under `src/`, so
+names with folders create those folders on save. Cells in the new sheet run
+once. Sourcebooks maintains the sheet include order.
 """
-function add_sheet!(s::Session, sheet::SheetFile;
-    index::Union{Nothing,Integer}=nothing,
-)
+function add_sheet!(s::Session, sheet::SheetFile)
     name = normalize_sheet_name(sheet.name)
     validate_new_sheet_name(s, name)
 
@@ -1203,14 +1225,7 @@ function add_sheet!(s::Session, sheet::SheetFile;
         validate_cell_layer_for_sheet(cell, new_sheet)
     end
 
-    order = copy(s.project.sheet_order)
-    position = index === nothing ? length(order) + 1 : Int(index)
-    (1 <= position <= length(order) + 1) || throw(ArgumentError(
-        "Sheet index $position is outside the tab order.",
-    ))
-    insert!(order, position, name)
-    project = project_with(s.project; includes=vcat(s.project.includes, String[name]),
-        sheet_order=order)
+    project = project_with(s.project; includes=vcat(s.project.includes, String[name]))
     return apply_change!(s; project=project, sheets=vcat(s.sheets, SheetFile[new_sheet]),
         seeds=Set{UUID}(ids))
 end
@@ -1219,9 +1234,8 @@ function add_sheet!(s::Session, name::AbstractString;
     kind::Union{Symbol,AbstractString}=:calculation,
     cells=Cell[],
     version::AbstractString=string(SOURCEBOOKS_VERSION),
-    index::Union{Nothing,Integer}=nothing,
 )
-    return add_sheet!(s, SheetFile(name; version=version, kind=kind, cells=cells); index=index)
+    return add_sheet!(s, SheetFile(name; version=version, kind=kind, cells=cells))
 end
 
 add_sheet!(s::Session, name::AbstractString, cells::Vector{Cell}; kwargs...) =
@@ -1230,9 +1244,9 @@ add_sheet!(s::Session, name::AbstractString, cells::Vector{Cell}; kwargs...) =
 """
     rename_sheet!(s, old_name, new_name)
 
-Rename a sheet and keep its tab position and cell order. The sheet's cells and
-their dependents rerun with the new file path. `save_project(s)` writes the new
-sheet file and removes the old one.
+Rename or move a sheet to a new path under `src/` and keep its cell order. The
+sheet's cells and their dependents rerun with the new file path.
+`save_project(s)` writes the new sheet file and removes the old one.
 """
 function rename_sheet!(s::Session, old_name::AbstractString, new_name::AbstractString)
     index = sheet_index(s, old_name)
@@ -1254,7 +1268,6 @@ function rename_sheet!(s::Session, old_name::AbstractString, new_name::AbstractS
         cells, display_order=old_sheet.display_order)
     project = project_with(s.project;
         includes=replace(s.project.includes, old_sheet.name => name),
-        sheet_order=replace(s.project.sheet_order, old_sheet.name => name),
     )
     return apply_change!(s; project, sheets)
 end
@@ -1270,33 +1283,11 @@ function delete_sheet!(s::Session, name::AbstractString)
     index = sheet_index(s, name)
     removed = s.sheets[index]
     sheets = SheetFile[file for file in s.sheets if file.name != name]
-    order = String[file for file in s.project.sheet_order if file != name]
     project = project_with(s.project;
         includes=String[file for file in s.project.includes if file != name],
-        sheet_order=order,
     )
     seeds = Set{UUID}(cell.id for cell in removed.cells)
     return apply_change!(s; project=project, sheets=sheets, seeds=seeds)
-end
-
-"""
-    move_sheet!(s, name, index)
-
-Move one sheet tab to a new position. This runs no user code.
-"""
-function move_sheet!(s::Session, name::AbstractString, index::Integer)
-    order = copy(s.project.sheet_order)
-    current = findfirst(==(name), order)
-    current === nothing && throw(ArgumentError("Unknown sheet $(repr(name))."))
-    position = Int(index)
-    (1 <= position <= length(order) + 1) || throw(ArgumentError(
-        "Sheet index $position is outside the tab order.",
-    ))
-    deleteat!(order, current)
-    insert!(order, min(position, length(order) + 1), name)
-    s.project = project_with(s.project; sheet_order=order)
-    s.stats = SessionStats()
-    return s
 end
 
 set_imports!(s::Session, imports::AbstractString) = set_imports!(s, [imports])
@@ -1333,7 +1324,7 @@ function inspect(s::Session)
 
     return ProjectInspection(
         project_status(s),
-        copy(s.project.sheet_order),
+        ordered_sheet_names(s),
         Dict{String,Symbol}(sheet.name => sheet.kind for sheet in s.sheets),
         cells,
         copy(s.symbol_links),

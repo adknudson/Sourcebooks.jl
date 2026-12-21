@@ -24,7 +24,6 @@ fingerprints to choose a frame kind and to find the cells that changed.
 """
 struct PayloadFingerprint
     cells::Dict{String,Any}
-    sheet_order::Vector{String}
     includes::Vector{String}
     imports::Vector{String}
     sheets::Vector{Any}
@@ -58,7 +57,6 @@ function payload_fingerprint(payload::AbstractDict)
     ]
     return PayloadFingerprint(
         cells,
-        String[string(name) for name in payload["sheet_order"]],
         String[string(name) for name in payload["include_order"]],
         String[string(line) for line in payload["imports"]],
         sheets,
@@ -74,7 +72,6 @@ session.
 """
 function is_structural_change(before::PayloadFingerprint, after::PayloadFingerprint)
     return keys(before.cells) != keys(after.cells) ||
-        before.sheet_order != after.sheet_order ||
         before.includes != after.includes ||
         before.imports != after.imports ||
         before.sheets != after.sheets

@@ -33,7 +33,6 @@ const EDITOR_MESSAGE_TYPES = Set((
     "add_sheet",
     "rename_sheet",
     "delete_sheet",
-    "move_sheet",
     "set_imports",
     "set_layout",
     "list_project_files",

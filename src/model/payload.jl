@@ -146,7 +146,7 @@ end
 function ordered_sheets(session::Session)
     by_name = sheet_by_name(session)
     ordered = SheetFile[]
-    for name in session.project.sheet_order
+    for name in ordered_sheet_names(session)
         sheet = get(by_name, name, nothing)
         sheet === nothing || push!(ordered, sheet)
     end
@@ -365,8 +365,7 @@ function session_state_payload(id::UUID, session::Session;
         "status" => string(project_status(session)),
         "imports" => copy(session.project.imports),
         "import_error" => import_error,
-        "sheet_order" => copy(session.project.sheet_order),
-        "include_order" => copy(session.project.includes),
+        "include_order" => copy(session.topology.include_order),
         "sheets" => session_sheets_payload(session),
         "cells" => cells,
         "catalog" => catalog_payload,

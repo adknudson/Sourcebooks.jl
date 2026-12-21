@@ -19,7 +19,7 @@ export const EDGES = ["left", "right", "bottom"];
  * Tool ids from retired test and debugging panes. Stored layouts drop these
  * ids so old layouts do not keep showing unknown panes.
  */
-const RETIRED_TOOL_IDS = new Set(["test", "tests", "debug", "debugger"]);
+const RETIRED_TOOL_IDS = new Set(["test", "tests", "debug", "debugger", "explorer"]);
 
 function isRetiredToolId(toolId) {
   return RETIRED_TOOL_IDS.has(String(toolId).toLowerCase());
@@ -31,7 +31,8 @@ function isRetiredToolId(toolId) {
  * a tool is added or removed. Retired test and debug ids are the exception.
  */
 export const TOOL_DEFINITIONS = [
-  { id: "explorer", title: "Explorer", icon: "▤", edge: "left", slot: 0, size: 280 },
+  { id: "solution", title: "Solution", icon: "◫", edge: "left", slot: 0, size: 280 },
+  { id: "files", title: "Files", icon: "▤", edge: "left", slot: 0, size: 280 },
   { id: "imports", title: "Imports", icon: "⇥", edge: "left", slot: 1, size: 220 },
   { id: "variables", title: "Variables", icon: "{𝑥}", edge: "right", slot: 0, size: 320 },
   { id: "docs", title: "Docs", icon: "?", edge: "right", slot: 1, size: 260 },
@@ -69,9 +70,9 @@ function ensureSlot(layout, edge, index, size = 240) {
 }
 
 /**
- * The default layout: Explorer left top, Imports left bottom (closed),
- * Variables right top, Docs and Process right bottom (closed tabs). A closed
- * tool keeps its strip icon.
+ * The default layout: Solution and Files left top, Imports left bottom
+ * (closed), Variables right top, and Docs and Process right bottom (closed
+ * tabs). A closed tool keeps its strip icon.
  */
 export function defaultLayout(firstSheet = null) {
   const editors = defaultEditors();
@@ -87,6 +88,7 @@ export function defaultLayout(firstSheet = null) {
     slot.active = tool.id;
     slot.visible = true;
   }
+  layout.toolAreas.left[0].active = "solution";
   // A closed default slot keeps its strip icon.
   layout.toolAreas.left[1].visible = false;
   layout.toolAreas.right[1].visible = false;
@@ -154,8 +156,9 @@ export function mergeLayout(raw, firstSheet = null) {
   for (const tool of TOOL_DEFINITIONS) {
     if (findTool(layout, tool.id)) continue;
     const slot = ensureSlot(layout, tool.edge, tool.slot, tool.size);
+    const empty = slot.tools.length === 0;
     slot.tools.push(tool.id);
-    slot.active = tool.id;
+    if (empty) slot.active = tool.id;
     slot.visible = true;
   }
   return layout;

@@ -13,8 +13,7 @@
         cell = Cell(code; id=LOG_CELL_ID, sheet="sheet1.jl")
         sheet = Sourcebooks.SheetFile("sheet1.jl"; kind=:calculation,
             cells=[cell], display_order=[cell.id])
-        project = Sourcebooks.ProjectFile(name;
-            includes=["sheet1.jl"], sheet_order=["sheet1.jl"])
+        project = Sourcebooks.ProjectFile(name; includes=["sheet1.jl"])
         Sourcebooks.write_project_files(Sourcebooks.ProjectSource(root, project, [sheet]))
         write(joinpath(root, "Project.toml"), sprint(io -> TOML.print(io, Dict(
             "name" => name,

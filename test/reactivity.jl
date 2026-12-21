@@ -29,7 +29,6 @@
         project = Sourcebooks.ProjectFile(name;
             imports=imports,
             includes=[sheet.name for sheet in sheets],
-            sheet_order=[sheet.name for sheet in sheets],
         )
         Sourcebooks.write_project_files(Sourcebooks.ProjectSource(root, project, sheets))
         write(joinpath(root, "Project.toml"), sprint(io -> TOML.print(io, Dict(
@@ -56,12 +55,7 @@ end
     @test value(s, :total) == 17
     @test value(s, :headline) == "Total across branches: 17"
 
-    # Sheet and cell moves keep every value and run nothing.
-    move_sheet!(s, "inputs.jl", 1)
-    @test inspect(s).sheets == ["inputs.jl", "summary.jl", "calculations.jl"]
-    @test inspect(s).stats.cells_evaluated == 0
-    @test (value(s, :left_sum), value(s, :right_sum), value(s, :total)) == (5, 12, 17)
-
+    # Cell moves keep every value and run nothing.
     move_cell!(s, REACTIVE_HELPER_ID, 1)
     @test inspect(s).stats.cells_evaluated == 0
     @test Sourcebooks.same_sheet_cells(s.sheets, "calculations.jl").display_order[1] ==
@@ -120,7 +114,7 @@ end
     s = open_project(REACTIVITY_EXAMPLE_ROOT)
     delete_sheet!(s, "calculations.jl")
 
-    @test inspect(s).sheets == ["summary.jl", "inputs.jl"]
+    @test inspect(s).sheets == ["inputs.jl", "summary.jl"]
     @test !isdefined(s.workspace, :weighted_sum)
     @test !isdefined(s.workspace, :total)
     @test inspect(s, REACTIVE_TABLE_ID).status === :error
@@ -196,13 +190,13 @@ end
     @test inspect(s).stats.cells_evaluated == 5
 end
 
-@testitem "reactivity: add, move, and delete sheets" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
+@testitem "reactivity: add and delete sheets" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
     s = open_project(REACTIVITY_EXAMPLE_ROOT)
     extra_id = UUID("83000000-0000-4000-8000-000000000001")
 
-    add_sheet!(s, "extras.jl"; index=1)
+    add_sheet!(s, "extras.jl")
 
-    @test inspect(s).sheets == ["extras.jl", "summary.jl", "inputs.jl", "calculations.jl"]
+    @test inspect(s).sheets == ["inputs.jl", "calculations.jl", "summary.jl", "extras.jl"]
     @test inspect(s).stats.cells_evaluated == 0
 
     add_cell!(s, "extras.jl", "extra_value = total + 1"; id=extra_id)
@@ -210,15 +204,9 @@ end
     @test value(s, :extra_value) == 18
     @test inspect(s).stats.cells_evaluated == 1
 
-    move_sheet!(s, "extras.jl", 4)
-
-    @test inspect(s).sheets == ["summary.jl", "inputs.jl", "calculations.jl", "extras.jl"]
-    @test inspect(s).stats.cells_evaluated == 0
-    @test value(s, :extra_value) == 18
-
     delete_sheet!(s, "extras.jl")
 
-    @test inspect(s).sheets == ["summary.jl", "inputs.jl", "calculations.jl"]
+    @test inspect(s).sheets == ["inputs.jl", "calculations.jl", "summary.jl"]
     @test !isdefined(s.workspace, :extra_value)
     @test inspect(s).stats.cells_evaluated == 0
 end

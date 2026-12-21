@@ -553,10 +553,16 @@ end
             @test sum_cell["type"] == "ack"
             @test sum_cell["session"]["cells"][String(sum_cell["cell_id"])]["layer"] == "summary"
 
-            moved_sheet = ws_send_action(ws, "move_sheet", Dict("name" => "report.jl", "index" => 1))
+            moved_sheet = ws_send_action(ws, "rename_sheet", Dict(
+                "name" => "report.jl",
+                "new_name" => "reports/summary",
+            ))
             @test moved_sheet["type"] == "ack"
-            @test first(moved_sheet["session"]["sheet_order"]) == "report.jl"
-            @test moved_sheet["session"]["stats"]["cells_evaluated"] == 0
+            @test moved_sheet["sheet"] == "reports/summary.jl"
+            @test isfile(joinpath(root, "src", "reports", "summary.jl"))
+            @test !ispath(joinpath(root, "src", "report.jl"))
+            @test any(sheet -> sheet["name"] == "reports/summary.jl",
+                moved_sheet["session"]["sheets"])
 
             # SheetCycleError rejects the edit and preserves the saved project.
             cycle_src = ws_send_action(ws, "add_cell", Dict(
@@ -575,7 +581,7 @@ end
             del_notes = ws_send_action(ws, "delete_sheet", Dict("name" => "notes.jl"))
             @test del_notes["type"] == "ack"
             @test !ispath(joinpath(root, "src", "notes.jl"))
-            del_report = ws_send_action(ws, "delete_sheet", Dict("name" => "report.jl"))
+            del_report = ws_send_action(ws, "delete_sheet", Dict("name" => "reports/summary.jl"))
             @test del_report["type"] == "ack"
 
             bad_imp = ws_send_action(ws, "set_imports", Dict("imports" => ["x = 1"]))
