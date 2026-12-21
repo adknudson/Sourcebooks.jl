@@ -364,6 +364,12 @@
   color: var(--sb-dirty-accent);
 }
 
+.sb-banner > button,
+.sb-banner-actions button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .sb-banner-actions {
   display: flex;
   align-items: center;
