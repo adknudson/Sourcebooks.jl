@@ -824,8 +824,14 @@ function EditorApp() {
   const handleRunAllDirty = useCallback(async () => {
     const current = sessionRef.current;
     if (!current) return;
+    const disabledSheets = new Set(
+      (current.sheets || []).filter((sheet) => sheet.disabled).map((sheet) => sheet.name),
+    );
     const updates = Object.entries(localCodesRef.current)
-      .filter(([id, draft]) => current.cells?.[id] && current.cells[id].code !== draft)
+      .filter(([id, draft]) => {
+        const cell = current.cells?.[id];
+        return cell && !disabledSheets.has(cell.sheet) && cell.code !== draft;
+      })
       .map(([cell_id, code]) => ({ cell_id, code }));
     if (updates.length === 0) return;
 
@@ -905,6 +911,8 @@ function EditorApp() {
 
   const handleAddCell = useCallback(
     async (sheetName, index, groupId) => {
+      const sheet = (sessionRef.current?.sheets || []).find((entry) => entry.name === sheetName);
+      if (!sheet || sheet.disabled) return;
       const payload = { sheet: sheetName, code: "" };
       if (index != null) payload.index = index;
       const reply = await sendAction("add_cell", payload);
@@ -1088,6 +1096,29 @@ function EditorApp() {
       updateEditors((current) => renameSheetTabs(current, name, reply?.sheet ?? newName));
     },
     [sendAction, updateEditors],
+  );
+
+  const handleSetSheetDisabled = useCallback(
+    async (name, disabled) => {
+      await sendAction("set_sheet_disabled", { name, disabled });
+      if (disabled) {
+        const sheet = (sessionRef.current?.sheets || []).find((entry) => entry.name === name);
+        const cellIds = new Set(sheet?.display_order || []);
+        setLocalCodes((prev) => {
+          let changed = false;
+          const next = {};
+          for (const [id, code] of Object.entries(prev)) {
+            if (cellIds.has(id)) {
+              changed = true;
+              continue;
+            }
+            next[id] = code;
+          }
+          return changed ? next : prev;
+        });
+      }
+    },
+    [sendAction],
   );
 
   const handleDeleteItems = useCallback(
@@ -1618,6 +1649,7 @@ function EditorApp() {
             onPinSheet=${pinSheet}
             onAddSheet=${handleAddSheet}
             onRenameSheet=${handleRenameSheet}
+            onToggleSheetDisabled=${handleSetSheetDisabled}
             onDeleteItems=${handleDeleteItems}
             onMoveItems=${handleMoveItems}
             onAddFolder=${handleAddFolder}
@@ -1872,11 +1904,13 @@ function EditorApp() {
     const sheet = tab?.kind === "sheet"
       ? (session.sheets || []).find((candidate) => candidate.name === tab.id) || null
       : null;
+    const sheetDisabled = Boolean(sheet?.disabled);
     const activeCells = sheet
       ? (sheet.display_order || []).map((id) => session.cells?.[id]).filter(Boolean)
       : [];
     const compatibleSheets = sheet
-      ? (session.sheets || []).filter((candidate) => candidate.kind === sheet.kind)
+      ? (session.sheets || []).filter((candidate) =>
+        candidate.kind === sheet.kind && !candidate.disabled)
       : [];
 
     let body;
@@ -1916,14 +1950,14 @@ function EditorApp() {
       `;
     } else {
       body = html`
-        <main class="sb-canvas-scroll"
+        <main class=${`sb-canvas-scroll ${sheetDisabled ? "sheet-disabled" : ""}`}
           data-group=${group.id}
           onFocusIn=${(event) => setFocusedCell(event.target.closest(".sb-cell")?.dataset.cellId ?? null)}
           onFocusOut=${(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setFocusedCell(null);
           }}
           onDragOver=${(event) => {
-            if (!dragCellId) return;
+            if (!dragCellId || sheetDisabled) return;
             event.preventDefault();
             if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
             setDropSlot(cellDropSlot(event));
@@ -1932,23 +1966,34 @@ function EditorApp() {
             if (dragCellId && !event.currentTarget.contains(event.relatedTarget)) setDropSlot(null);
           }}
           onDrop=${(event) => {
-            if (!dragCellId) return;
+            if (!dragCellId || sheetDisabled) return;
             handleCellDrop(group.id, sheet, cellDropSlot(event), event);
           }}>
           <div class="sb-canvas">
+            ${sheetDisabled
+              ? html`
+                  <div class="sb-disabled-sheet-banner" role="note">
+                    This sheet is disabled. Enable it from the sheet menu to edit or run cells.
+                  </div>
+                `
+              : null}
             ${activeCells.length === 0
               ? html`
                   <div class="sb-empty-sheet">
                     <p>No cells in <code>${sheet.name}</code> yet.</p>
-                    <button
-                      type="button"
-                      class="sb-add-cell inline"
-                      title="Add cell"
-                      aria-label="Add cell"
-                      onClick=${() => handleAddCell(sheet.name, undefined, group.id)}
-                    >
-                      <span aria-hidden="true">+</span>
-                    </button>
+                    ${sheetDisabled
+                      ? null
+                      : html`
+                          <button
+                            type="button"
+                            class="sb-add-cell inline"
+                            title="Add cell"
+                            aria-label="Add cell"
+                            onClick=${() => handleAddCell(sheet.name, undefined, group.id)}
+                          >
+                            <span aria-hidden="true">+</span>
+                          </button>
+                        `}
                   </div>
                 `
               : html`
@@ -1967,6 +2012,7 @@ function EditorApp() {
                             compatibleSheets=${compatibleSheets}
                             localCode=${cellSource(cell, localCodes)}
                             running=${runningIds.has(cell.id)}
+                            sheetDisabled=${sheetDisabled}
                             focusAfterCreation=${focusCell?.groupId === group.id && focusCell?.cellId === cell.id}
                             isFirst=${index === 0}
                             dependency=${marks.get(cell.id)}
@@ -2090,6 +2136,7 @@ function EditorApp() {
                 ? (session.sheets || []).find((candidate) => candidate.name === groupTab.id)
                 : null;
               const summaryTab = groupSheet?.kind === "summary";
+              const sheetTabDisabled = Boolean(groupSheet?.disabled);
               const fileDirty = groupTab.kind === "file" && dirtyFiles.has(groupTab.id);
               const reorderPosition = tabReorderTarget?.groupId === group.id &&
                 tabReorderTarget.key === key
@@ -2099,6 +2146,7 @@ function EditorApp() {
                 "sb-group-tab",
                 active ? "active" : "",
                 groupTab.preview ? "preview" : "",
+                sheetTabDisabled ? "disabled" : "",
                 fileDirty ? "dirty" : "",
                 draggedTab?.groupId === group.id && draggedTab.key === key ? "dragging" : "",
                 reorderPosition ? `drop-${reorderPosition}` : "",
@@ -2130,7 +2178,9 @@ function EditorApp() {
                     aria-selected=${active}
                     onClick=${() => openTabFromGroup(group.id, key)}
                     onDblClick=${() => pinTabInGroup(group.id, key)}
-                    title=${groupTab.kind === "sheet" ? `${groupTab.id} (sheet)` : groupTab.id}
+                    title=${groupTab.kind === "sheet"
+                      ? `${groupTab.id} (${sheetTabDisabled ? "disabled sheet" : "sheet"})`
+                      : groupTab.id}
                   >
                     ${groupTab.kind === "sheet"
                       ? html`
@@ -2141,6 +2191,9 @@ function EditorApp() {
                         `
                       : html`<span class="sb-group-tab-kind" aria-hidden="true">▥</span>`}
                     <span class="sb-group-tab-name">${tabLabel(groupTab)}</span>
+                    ${sheetTabDisabled
+                      ? html`<span class="sb-sheet-disabled-tag" title="Sheet is disabled">disabled</span>`
+                      : null}
                     ${fileDirty
                       ? html`<span class="sb-tab-dirty-dot" aria-label="Unsaved changes" title="Unsaved changes"></span>`
                       : null}

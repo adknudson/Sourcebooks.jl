@@ -134,6 +134,7 @@ function cell_error_payload(session::Session, cell::Cell, status::Symbol)
 end
 
 function sheet_status(session::Session, sheet::SheetFile)
+    sheet_disabled(session, sheet) && return "disabled"
     has_blocked = false
     for cell in sheet.cells
         status = get(session.statuses, cell.id, :error)
@@ -328,6 +329,7 @@ function session_sheets_payload(session::Session)
         Dict(
             "name" => sheet.name,
             "kind" => string(sheet.kind),
+            "disabled" => sheet_disabled(session, sheet),
             "display_order" => [string(cell_id) for cell_id in sheet.display_order],
             "status" => sheet_status(session, sheet),
         )
@@ -471,7 +473,7 @@ function update_multiple_cells!(session::Session, updates; format_codes::Bool=fa
             formatted === nothing || (code = formatted)
         end
         existing = get(replacements, id) do
-            get_cell(session, id)
+            ensure_cell_enabled(session, id)
         end
         replacements[id] = copy_cell(existing; code=code)
         existing.disabled || push!(seeds, id)

@@ -760,6 +760,25 @@ button.sb-explorer-target > .sb-trace-tag {
   font-weight: 700;
 }
 
+.sb-disabled-sheet-banner {
+  margin: 0.5rem 0 0.85rem;
+  padding: 0.45rem 0.75rem;
+  background: var(--sb-disabled-bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.sb-cell.sheet-disabled .sb-shoulder {
+  cursor: default;
+}
+
+.sb-cell.sheet-disabled .sb-add-cell {
+  display: none;
+}
+
 .sb-cell.status-stale .sb-cell-output {
   background: color-mix(in srgb, var(--sb-dirty-accent) 6%, var(--sb-cell-bg));
 }
@@ -1448,6 +1467,22 @@ button.sb-explorer-target > .sb-trace-tag {
   color: var(--muted);
 }
 
+.sb-runarea.locked .sb-runtime {
+  opacity: 0.7;
+}
+
+.sb-sheet-disabled-tag {
+  margin-left: auto;
+  padding: 0.05rem 0.3rem;
+  border-radius: 999px;
+  background: var(--sb-disabled-bg);
+  color: var(--muted);
+  font-size: 0.62rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
 .sb-pill-stale {
   background: var(--sb-dirty-accent);
   color: #ffffff;
@@ -2088,6 +2123,11 @@ button.sb-explorer-target > .sb-trace-tag {
   font-style: italic;
 }
 
+.sb-group-tab.disabled .sb-group-tab-name,
+.sb-group-tab.disabled .sb-tab-kind-icon {
+  opacity: 0.62;
+}
+
 .sb-tab-dirty-dot {
   display: inline-block;
   flex: 0 0 auto;
@@ -2348,6 +2388,11 @@ button.sb-explorer-target > .sb-trace-tag {
 .sb-solution-sheet.active {
   background: var(--code-bg);
   box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.sb-solution-sheet.disabled .sb-solution-sheet-name,
+.sb-solution-sheet.disabled .sb-tab-kind-icon {
+  opacity: 0.62;
 }
 
 .sb-solution-row.selected {

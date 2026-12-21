@@ -52,6 +52,7 @@ function payload_fingerprint(payload::AbstractDict)
         Dict(
             "name" => sheet["name"],
             "kind" => sheet["kind"],
+            "disabled" => get(sheet, "disabled", false),
             "display_order" => sheet["display_order"],
         )
         for sheet in payload["sheets"]

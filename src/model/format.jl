@@ -43,7 +43,8 @@ end
 
 The `src/<Name>.jl` entry file of a Sourcebooks package. `imports` holds the
 shared `using` and `import` lines in source order. `includes` holds the sheet
-files in dependency order. `folders` holds the solution folders under `src/`,
+files in dependency order. `disabled_sheets` names the sheets whose include
+line is commented out. `folders` holds the solution folders under `src/`,
 including empty folders.
 """
 struct ProjectFile
@@ -52,6 +53,7 @@ struct ProjectFile
     imports::Vector{String}
     includes::Vector{String}
     folders::Vector{String}
+    disabled_sheets::Set{String}
 end
 
 function ProjectFile(name::AbstractString;
@@ -59,14 +61,17 @@ function ProjectFile(name::AbstractString;
     imports=String[],
     includes=String[],
     folders=String[],
+    disabled_sheets=String[],
 )
     include_list = String[String(file) for file in includes]
+    disabled = Set{String}(String(file) for file in disabled_sheets)
     return ProjectFile(
         String(name),
         String(version),
         String[String(line) for line in imports],
         include_list,
         ordered_folder_paths(folders, include_list),
+        disabled,
     )
 end
 
@@ -138,7 +143,8 @@ function Base.:(==)(a::ProjectFile, b::ProjectFile)
            a.version == b.version &&
            a.imports == b.imports &&
            a.includes == b.includes &&
-           a.folders == b.folders
+           a.folders == b.folders &&
+           a.disabled_sheets == b.disabled_sheets
 end
 
 Base.hash(project::ProjectFile, h::UInt) = hash(project.name, h)
@@ -166,6 +172,9 @@ function validate_project_order(project::ProjectFile, filename::AbstractString="
     length(unique(project.folders)) == length(project.folders) || throw(ArgumentError(
         "$filename: duplicate solution folder",
     ))
+    issubset(project.disabled_sheets, project.includes) || throw(ArgumentError(
+        "$filename: disabled sheet is not in the include list",
+    ))
     for folder in project.folders
         validate_folder_path(folder)
         for included in project.includes
@@ -186,6 +195,7 @@ const SHEET_HEADER = "### A Sourcebooks.jl sheet ###"
 const CELL_ORDER_HEADER = "# ╔═╡ Cell order:"
 const SOLUTION_FOLDERS_HEADER = "# ╔═╡ Solution folders:"
 const INCLUDED_SHEET_RE = r"^\s*include\(\"([^\"]+)\"\)\s*$"
+const DISABLED_SHEET_RE = r"^\s*#=\s*disabled\s+include\(\"([^\"]+)\"\)\s*=\#\s*$"
 const COMMENTED_CELL_HEADER = "#=╠═╡"
 const ESCAPED_CELL_HEADER = "#=╠═╡ escaped"
 const COMMENTED_CELL_END = "╠═╡ =#"
@@ -253,6 +263,7 @@ function parse_project(text::AbstractString; filename::AbstractString="<project>
 
     imports = String[]
     includes = String[]
+    disabled_sheets = Set{String}()
     for line in lines[(module_index + 1):(module_end - 1)]
         stripped = strip(line)
         isempty(stripped) && continue
@@ -260,7 +271,16 @@ function parse_project(text::AbstractString; filename::AbstractString="<project>
         included = match(INCLUDED_SHEET_RE, line)
         if included !== nothing
             push!(includes, String(included.captures[1]))
-        elseif (startswith(stripped, "using ") || startswith(stripped, "import ")) &&
+            continue
+        end
+        disabled = match(DISABLED_SHEET_RE, line)
+        if disabled !== nothing
+            sheet_name = String(disabled.captures[1])
+            push!(includes, sheet_name)
+            push!(disabled_sheets, sheet_name)
+            continue
+        end
+        if (startswith(stripped, "using ") || startswith(stripped, "import ")) &&
                !is_automatic_markdown_import(stripped)
             push!(imports, stripped)
         end
@@ -283,7 +303,7 @@ function parse_project(text::AbstractString; filename::AbstractString="<project>
     end
 
     project = ProjectFile(name; version=version, imports=imports, includes=includes,
-        folders=folders)
+        folders=folders, disabled_sheets=disabled_sheets)
     return validate_project_order(project, filename)
 end
 
@@ -310,7 +330,11 @@ function format_project(project::ProjectFile)
     isempty(imports) || push!(lines, "")
 
     for included in project.includes
-        push!(lines, "include(\"$included\")")
+        if included in project.disabled_sheets
+            push!(lines, "#= disabled include(\"$included\") =#")
+        else
+            push!(lines, "include(\"$included\")")
+        end
     end
     isempty(project.includes) || push!(lines, "")
 

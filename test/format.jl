@@ -41,6 +41,34 @@ end
     @test project.folders == ["model", "notes", "reports"]
 end
 
+@testitem "format: disabled sheet includes round-trip" tags=[:format, :fast] setup=[FormatSetup] begin
+    text = """
+    ### A Sourcebooks.jl project ###
+    # v0.1.0
+
+    module DisabledIncludes
+
+    using Markdown
+
+    include("inputs.jl")
+    #= disabled include("scratch.jl") =#
+    include("summary.jl")
+
+    end
+    """
+
+    project = Sourcebooks.parse_project(text)
+    @test project.includes == ["inputs.jl", "scratch.jl", "summary.jl"]
+    @test project.disabled_sheets == Set(["scratch.jl"])
+
+    formatted = Sourcebooks.format_project(project)
+    @test occursin("include(\"inputs.jl\")", formatted)
+    @test occursin("#= disabled include(\"scratch.jl\") =#", formatted)
+    @test Sourcebooks.parse_project(formatted) == project
+    @test_throws ArgumentError Sourcebooks.format_project(Sourcebooks.ProjectFile(
+        "Bad"; includes=["a.jl"], disabled_sheets=["b.jl"]))
+end
+
 @testitem "format: the example sheets parse" tags=[:format, :fast] setup=[FormatSetup] begin
     source = Sourcebooks.read_project_files(EXAMPLE_ROOT)
     sheets = Dict(sheet.name => sheet for sheet in source.sheets)

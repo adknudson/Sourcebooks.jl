@@ -44,6 +44,7 @@ function FoldIcon({ folded }) {
  *   compatibleSheets: Array<{ name: string, kind: string }>,
  *   localCode: string,
  *   running: boolean,
+ *   sheetDisabled?: boolean,
  *   focusAfterCreation: boolean,
  *   isFirst: boolean,
  *   dependency?: import("../common/Dependencies.js").DependencyRole,
@@ -81,6 +82,7 @@ export function Cell({
   compatibleSheets,
   localCode,
   running,
+  sheetDisabled = false,
   focusAfterCreation,
   isFirst,
   dependency,
@@ -149,7 +151,8 @@ export function Cell({
     `status-${cell.status}`,
     cell.stale ? "status-stale" : "",
     cell.folded ? "folded" : "unfolded",
-    cell.disabled ? "disabled" : "",
+    cell.disabled || sheetDisabled ? "disabled" : "",
+    sheetDisabled ? "sheet-disabled" : "",
     codeDiffers ? "code-differs" : "",
     running ? "running" : "",
     menuOpen ? "menu-open" : "",
@@ -166,7 +169,11 @@ export function Cell({
               ${definitions.join(", ")}
             </span>`
           : null}
-        ${cell.disabled ? html`<span class="sb-pill-disabled">Disabled</span>` : null}
+        ${sheetDisabled
+          ? html`<span class="sb-pill-disabled" title="Enable the sheet to edit or run cells">Sheet disabled</span>`
+          : cell.disabled
+            ? html`<span class="sb-pill-disabled">Disabled</span>`
+            : null}
         ${cell.stale
           ? html`<span class="sb-pill-stale" title="Stored result. Not live.">Not live</span>`
           : null}
@@ -179,23 +186,26 @@ export function Cell({
               <button
                 type="button"
                 class="secondary sb-edit-value-btn"
-                disabled=${editState.disabled}
-                title=${editState.title}
-                onClick=${(event) => onEditValue?.(editEntry, event.currentTarget)}
+                disabled=${sheetDisabled || editState.disabled}
+                title=${sheetDisabled ? "Enable the sheet to edit values" : editState.title}
+                onClick=${(event) => {
+                  if (!sheetDisabled) onEditValue?.(editEntry, event.currentTarget);
+                }}
               >Edit Value</button>
             `
           : null}
         <button
           type="button"
           class="sb-icon-btn"
-          title="Cell actions"
+          title=${sheetDisabled ? "Enable the sheet to change cells" : "Cell actions"}
           aria-label="Cell actions"
+          disabled=${sheetDisabled}
           aria-expanded=${menuOpen}
           onClick=${() => setMenuOpen((open) => !open)}
         >
           ⋯
         </button>
-        ${menuOpen
+        ${menuOpen && !sheetDisabled
           ? html`
               <div class="sb-popover-menu" ref=${menuRef} role="menu">
                 <button
@@ -294,8 +304,9 @@ export function Cell({
       <button
         type="button"
         class="sb-add-cell before"
-        title="Add cell above"
+        title=${sheetDisabled ? "Enable the sheet to add cells" : "Add cell above"}
         tabIndex=${isFirst ? undefined : -1}
+        disabled=${sheetDisabled}
         onClick=${() => onAddBefore(cell.id)}
       >
         <span aria-hidden="true">+</span>
@@ -303,17 +314,22 @@ export function Cell({
 
       <div
         class="sb-shoulder"
-        draggable="true"
-        title="Drag to move cell"
-        onDragStart=${(event) => onDragStart(cell.id, event, cell.code)}
+        draggable=${!sheetDisabled}
+        title=${sheetDisabled ? "Sheet is disabled" : "Drag to move cell"}
+        onDragStart=${(event) => {
+          if (!sheetDisabled) onDragStart(cell.id, event, cell.code);
+        }}
         onDragEnd=${onDragEnd}
       >
         <button
           type="button"
           class="sb-fold-btn"
-          title=${cell.folded ? "Show code" : "Hide code"}
+          title=${sheetDisabled
+            ? "Enable the sheet to change cells"
+            : cell.folded ? "Show code" : "Hide code"}
           aria-label=${cell.folded ? "Show code" : "Hide code"}
           aria-expanded=${!cell.folded}
+          disabled=${sheetDisabled}
           onClick=${() => onToggleFold(cell.id, !cell.folded)}
         >
           <${FoldIcon} folded=${cell.folded} />
@@ -371,37 +387,56 @@ export function Cell({
             group=${group}
             localCode=${localCode}
             visible=${!cell.folded}
+            readOnly=${sheetDisabled}
             focusAfterCreation=${focusAfterCreation}
-            onChange=${(nextCode) => onChangeCode(cell.id, nextCode)}
-            onSubmit=${() => onRunCell(cell.id)}
-            onRunAndAdd=${() => onRunAndAdd(cell.id)}
-            onDelete=${() => onDelete(cell.id)}
+            onChange=${(nextCode) => {
+              if (!sheetDisabled) onChangeCode(cell.id, nextCode);
+            }}
+            onSubmit=${() => {
+              if (!sheetDisabled) onRunCell(cell.id);
+            }}
+            onRunAndAdd=${() => {
+              if (!sheetDisabled) onRunAndAdd(cell.id);
+            }}
+            onDelete=${() => {
+              if (!sheetDisabled) onDelete(cell.id);
+            }}
             onComplete=${onComplete}
             onCompleteSymbols=${onCompleteSymbols}
             onDiagnose=${onDiagnose}
-            onFormat=${() => onFormat(cell.id)}
+            onFormat=${() => {
+              if (!sheetDisabled) onFormat(cell.id);
+            }}
             formatEdit=${formatEdit}
             onCursorQuery=${onCursorQuery}
             onDocsKey=${onDocsKey}
             onFocus=${onFocusCode}
             onFocusNeighbor=${(delta, atEnd) => onFocusNeighbor(cell.id, delta, atEnd)}
-            onMoveCell=${(delta) => onMoveDelta(cell.id, delta)}
-            onFold=${(nextFolded) => onToggleFold(cell.id, nextFolded)}
+            onMoveCell=${(delta) => {
+              if (!sheetDisabled) onMoveDelta(cell.id, delta);
+            }}
+            onFold=${(nextFolded) => {
+              if (!sheetDisabled) onToggleFold(cell.id, nextFolded);
+            }}
           />
         </div>
         <${RunArea}
           runtimeNs=${result?.runtime_ns}
           running=${running}
           disabled=${cell.disabled}
+          locked=${sheetDisabled}
           codeDiffers=${codeDiffers}
-          onRun=${() => onRunCell(cell.id)}
+          onRun=${() => {
+            if (!sheetDisabled) onRunCell(cell.id);
+          }}
         />
       </div>
 
       <button
         type="button"
         class="sb-add-cell after"
-        title="Add cell below (Ctrl+Enter)"
+        title=${sheetDisabled ? "Enable the sheet to add cells" : "Add cell below (Ctrl+Enter)"}
+        disabled=${sheetDisabled}
         onClick=${() => onAddAfter(cell.id)}
       >
         <span aria-hidden="true">+</span>

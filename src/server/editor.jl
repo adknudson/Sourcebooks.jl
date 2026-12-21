@@ -30,6 +30,7 @@ const EDITOR_MESSAGE_TYPES = Set((
     "move_cell",
     "set_folded",
     "set_disabled",
+    "set_sheet_disabled",
     "add_sheet",
     "rename_sheet",
     "delete_sheet",
@@ -255,6 +256,7 @@ function validate_managed_text_write(running::RunningSession, kind::Symbol,
         any(sheet -> sheet.name == sheet_name, session.sheets) || throw(ArgumentError(
             "Unknown workbook sheet $(repr(sheet_name)).",
         ))
+        ensure_sheet_enabled(session, sheet_name)
         replacement = parse_sheet(String(text); name=sheet_name, filename=relative)
         sheets = SheetFile[
             sheet.name == sheet_name ? replacement : sheet for sheet in session.sheets

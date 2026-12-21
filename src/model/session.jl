@@ -221,7 +221,7 @@ succeeded or the module imports failed. Disabled cells do not count either way.
 function project_status(s::Session)
     s.import_error === nothing || return :invalid
 
-    runnable = Cell[cell for cell in all_cells(s) if !cell.disabled]
+    runnable = Cell[cell for cell in all_cells(s) if !cell_disabled(s, cell)]
     isempty(runnable) && return :ready
 
     ok_count = count(cell -> get(s.statuses, cell.id, :error) === :ok, runnable)
@@ -725,9 +725,31 @@ function copy_cell(cell::Cell;
 end
 
 function project_with(project::ProjectFile; imports=project.imports,
-    includes=project.includes, folders=project.folders)
+    includes=project.includes, folders=project.folders,
+    disabled_sheets=project.disabled_sheets)
     return ProjectFile(project.name; version=project.version, imports=imports,
-        includes=includes, folders=folders)
+        includes=includes, folders=folders, disabled_sheets=disabled_sheets)
+end
+
+sheet_disabled(s::Session, name::Union{Nothing,AbstractString}) =
+    name !== nothing && String(name) in s.project.disabled_sheets
+sheet_disabled(s::Session, sheet::SheetFile) = sheet_disabled(s, sheet.name)
+
+cell_disabled(s::Session, cell::Cell) = cell.disabled || sheet_disabled(s, cell.sheet)
+
+function ensure_sheet_enabled(s::Session, name::AbstractString)
+    if String(name) in s.project.disabled_sheets
+        throw(ArgumentError(
+            "Sheet $(repr(String(name))) is disabled. Enable it before editing or running cells.",
+        ))
+    end
+    return nothing
+end
+
+function ensure_cell_enabled(s::Session, id::UUID)
+    cell = get_cell(s, id)
+    ensure_sheet_enabled(s, containing_sheet(s, id).name)
+    return cell
 end
 
 """
@@ -967,6 +989,7 @@ function add_cell!(s::Session, cell::Cell;
     target === nothing && throw(ArgumentError(
         "Choose a sheet for the new cell.",
     ))
+    ensure_sheet_enabled(s, target)
     sheet_file = same_sheet_cells(s.sheets, target)
     haskey(s.cells, cell.id) && throw(ArgumentError(
         "Cell UUID $(cell.id) already exists.",
@@ -1027,6 +1050,8 @@ function update_cell!(s::Session, id::UUID;
     force_run::Bool=false,
 )
     cell = get_cell(s, id)
+    current_sheet = containing_sheet(s, id)
+    ensure_sheet_enabled(s, current_sheet.name)
     new_cell = copy_cell(cell;
         code=something(code, cell.code),
         sheet=sheet === nothing ? cell.sheet : sheet,
@@ -1036,12 +1061,12 @@ function update_cell!(s::Session, id::UUID;
         metadata=something(metadata, cell.metadata),
     )
 
-    current_sheet = containing_sheet(s, id)
     target = if new_cell.sheet == cell.sheet || new_cell.sheet == current_sheet.name
         current_sheet
     else
         same_sheet_cells(s.sheets, new_cell.sheet)
     end
+    ensure_sheet_enabled(s, target.name)
     validate_cell_layer_for_sheet(new_cell, target)
 
     sheets = if target.name == current_sheet.name
@@ -1097,7 +1122,7 @@ Remove one cell from its sheet. The session clears bindings it no longer
 defines, then reruns former dependents so a missing global fails cleanly.
 """
 function delete_cell!(s::Session, id::UUID)
-    get_cell(s, id)
+    ensure_cell_enabled(s, id)
     sheets = SheetFile[
         SheetFile(file.name; version=file.version, kind=file.kind,
             cells=Cell[cell for cell in file.cells if cell.id != id],
@@ -1122,7 +1147,9 @@ function move_cell!(s::Session, id::UUID, index::Integer;
     cell = get_cell(s, id)
     current_sheet = containing_sheet(s, id).name
     target = sheet === nothing ? current_sheet : String(sheet)
+    ensure_sheet_enabled(s, current_sheet)
     file = same_sheet_cells(s.sheets, target)
+    ensure_sheet_enabled(s, target)
     position = Int(index)
     (1 <= position <= length(file.display_order) + 1) || throw(ArgumentError(
         "Cell index $position is outside the sheet display order.",
@@ -1177,7 +1204,7 @@ Disable or enable one cell. Disabling clears the bindings that the cell no
 longer defines and reruns former dependents. Enabling runs the cell again.
 """
 function set_disabled!(s::Session, id::UUID, disabled::Bool=true)
-    cell = get_cell(s, id)
+    cell = ensure_cell_enabled(s, id)
     cell.disabled == disabled && return s
     new_cell = copy_cell(cell; disabled=disabled)
     return apply_change!(s; sheets=replace_session_cell(s, new_cell))
@@ -1192,7 +1219,7 @@ set_disabled!(s::Session, cell::Cell, disabled::Bool=true) =
 Set the folded display state of one cell. This runs no user code.
 """
 function set_folded!(s::Session, id::UUID, folded::Bool=true)
-    cell = get_cell(s, id)
+    cell = ensure_cell_enabled(s, id)
     cell.folded = folded
     s.stats = SessionStats()
     return s
@@ -1200,6 +1227,32 @@ end
 
 set_folded!(s::Session, cell::Cell, folded::Bool=true) =
     set_folded!(s, cell.id, folded)
+
+"""
+    set_sheet_disabled!(s, name, disabled=true)
+
+Disable or enable one sheet. A disabled sheet keeps its cells and per-cell
+disabled flags, but its include line is commented out on save and its cells do
+not run. Disabling clears its bindings and reruns former dependents. Enabling
+runs the sheet again.
+"""
+function set_sheet_disabled!(s::Session, name::AbstractString, disabled::Bool=true)
+    sheet = same_sheet_cells(s.sheets, String(name))
+    currently_disabled = sheet_disabled(s, sheet)
+    currently_disabled == disabled && return s
+    disabled_sheets = Set{String}(s.project.disabled_sheets)
+    if disabled
+        push!(disabled_sheets, sheet.name)
+    else
+        delete!(disabled_sheets, sheet.name)
+    end
+    project = project_with(s.project; disabled_sheets=disabled_sheets)
+    seeds = Set{UUID}(cell.id for cell in sheet.cells)
+    return apply_change!(s; project=project, seeds=seeds)
+end
+
+set_sheet_disabled!(s::Session, sheet::SheetFile, disabled::Bool=true) =
+    set_sheet_disabled!(s, sheet.name, disabled)
 
 function validate_new_sheet_name(s::Session, name::String)
     validate_sheet_path(name)
@@ -1279,8 +1332,13 @@ function rename_sheet!(s::Session, old_name::AbstractString, new_name::AbstractS
     sheets = copy(s.sheets)
     sheets[index] = SheetFile(name; version=old_sheet.version, kind=old_sheet.kind,
         cells, display_order=old_sheet.display_order)
+    disabled_sheets = Set{String}(
+        existing == old_sheet.name ? name : existing
+        for existing in s.project.disabled_sheets
+    )
     project = project_with(s.project;
         includes=replace(s.project.includes, old_sheet.name => name),
+        disabled_sheets=disabled_sheets,
     )
     return apply_change!(s; project, sheets)
 end
@@ -1296,8 +1354,12 @@ function delete_sheet!(s::Session, name::AbstractString)
     index = sheet_index(s, name)
     removed = s.sheets[index]
     sheets = SheetFile[file for file in s.sheets if file.name != name]
+    disabled_sheets = Set{String}(
+        existing for existing in s.project.disabled_sheets if existing != name
+    )
     project = project_with(s.project;
         includes=String[file for file in s.project.includes if file != name],
+        disabled_sheets=disabled_sheets,
     )
     seeds = Set{UUID}(cell.id for cell in removed.cells)
     return apply_change!(s; project=project, sheets=sheets, seeds=seeds)
@@ -1359,7 +1421,11 @@ function delete_folder!(s::Session, name::AbstractString; recursive::Bool=false)
     end
     remaining_includes = String[sheet for sheet in s.project.includes
         if !startswith(sheet, prefix)]
-    project = project_with(s.project; includes=remaining_includes, folders=folders)
+    remaining_disabled = Set{String}(
+        name for name in s.project.disabled_sheets if !startswith(name, prefix)
+    )
+    project = project_with(s.project; includes=remaining_includes, folders=folders,
+        disabled_sheets=remaining_disabled)
     validate_project_order(project, "<session>")
     seeds = Set{UUID}(cell.id for sheet in removed_sheets for cell in sheet.cells)
     return apply_change!(s; project=project, sheets=remaining_sheets, seeds=seeds)
@@ -1426,8 +1492,11 @@ function delete_solution_items!(s::Session; sheets=String[], folders=String[])
     remaining_includes = String[name for name in s.project.includes if !(name in removed_names)]
     remaining_folders = String[folder for folder in s.project.folders
         if !(folder in removed_folders)]
+    remaining_disabled = Set{String}(
+        name for name in s.project.disabled_sheets if !(name in removed_names)
+    )
     project = project_with(s.project; includes=remaining_includes,
-        folders=remaining_folders)
+        folders=remaining_folders, disabled_sheets=remaining_disabled)
     validate_project_order(project, "<session>")
 
     removed_sheets = String[sheet.name for sheet in s.sheets if sheet.name in removed_names]
@@ -1542,7 +1611,11 @@ function move_solution_items!(s::Session; sheets=String[], folders=String[],
             cells=cells, display_order=copy(sheet.display_order)))
     end
     new_includes = String[get(sheet_map, name, name) for name in s.project.includes]
-    project = project_with(s.project; includes=new_includes, folders=new_folders)
+    new_disabled = Set{String}(
+        get(sheet_map, name, name) for name in s.project.disabled_sheets
+    )
+    project = project_with(s.project; includes=new_includes, folders=new_folders,
+        disabled_sheets=new_disabled)
     validate_project_order(project, "<session>")
     if isempty(changed) && project == s.project
         return Dict{String,String}()
