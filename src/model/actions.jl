@@ -142,8 +142,13 @@ function session_action!(session::Session, kind::AbstractString, data::AbstractD
         raw_name = required_string(data, "name")
         sheet_name = normalize_sheet_name(strip(raw_name))
         raw_kind = something(optional_string_field(data, "kind"), "calculation")
-        add_sheet!(session, sheet_name; kind=Symbol(raw_kind))
-        return Dict{String,Any}("sheet" => sheet_name)
+        sheet_kind = Symbol(raw_kind)
+        starter = Cell(""; layer=default_cell_layer(sheet_kind))
+        add_sheet!(session, sheet_name; kind=sheet_kind, cells=Cell[starter])
+        return Dict{String,Any}(
+            "sheet" => sheet_name,
+            "cell_id" => string(starter.id),
+        )
     elseif kind == "rename_sheet"
         name = required_string(data, "name")
         sheet_name = normalize_sheet_name(strip(required_string(data, "new_name")))
