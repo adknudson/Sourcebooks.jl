@@ -1086,6 +1086,9 @@ function EditorApp() {
       const sheet = reply?.sheet ?? name;
       const groupId = layoutRef.current.editors.activeGroup;
       updateEditors((current) => openDocument(current, groupId, sheetTab(sheet)));
+      if (reply?.cell_id) {
+        setFocusCell({ groupId, cellId: reply.cell_id });
+      }
     },
     [sendAction, updateEditors],
   );

@@ -680,10 +680,16 @@ end
             @test add_calc["type"] == "ack"
             @test add_calc["sheet"] == "notes.jl"
             @test isfile(joinpath(root, "src", "notes.jl"))
+            calc_starter = add_calc["session"]["cells"][add_calc["cell_id"]]
+            @test calc_starter["code"] == ""
+            @test calc_starter["layer"] == "calculation"
 
             add_sum = ws_send_action(ws, "add_sheet", Dict("name" => "report", "kind" => "summary"))
             @test add_sum["type"] == "ack"
             @test Sourcebooks.read_sheet_file(joinpath(root, "src", "report.jl")).kind === :summary
+            sum_starter = add_sum["session"]["cells"][add_sum["cell_id"]]
+            @test sum_starter["code"] == ""
+            @test sum_starter["layer"] == "summary"
 
             added_folder = ws_send_action(ws, "add_folder", Dict("name" => "empty_folder"))
             @test added_folder["type"] == "ack"

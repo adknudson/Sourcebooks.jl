@@ -414,6 +414,28 @@ end
     @test inspect(s).stats.cells_evaluated == 0
 end
 
+@testitem "reactivity: add_sheet action creates a blank starter cell" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
+    s = open_project(REACTIVITY_EXAMPLE_ROOT)
+
+    calculation = Sourcebooks.session_action!(s, "add_sheet", Dict(
+        "name" => "notes", "kind" => "calculation"))
+    calculation_sheet = Sourcebooks.same_sheet_cells(s.sheets, calculation["sheet"])
+    @test length(calculation_sheet.cells) == 1
+    calculation_cell = only(calculation_sheet.cells)
+    @test string(calculation_cell.id) == calculation["cell_id"]
+    @test calculation_cell.code == ""
+    @test calculation_cell.layer === :calculation
+
+    summary = Sourcebooks.session_action!(s, "add_sheet", Dict(
+        "name" => "report", "kind" => "summary"))
+    summary_sheet = Sourcebooks.same_sheet_cells(s.sheets, summary["sheet"])
+    @test length(summary_sheet.cells) == 1
+    summary_cell = only(summary_sheet.cells)
+    @test string(summary_cell.id) == summary["cell_id"]
+    @test summary_cell.code == ""
+    @test summary_cell.layer === :summary
+end
+
 @testitem "reactivity: cross-sheet moves update locations and values" tags=[:reactivity, :fast] setup=[ReactivitySetup] begin
     root = write_reactivity_project([
         Sourcebooks.SheetFile("a.jl"),
