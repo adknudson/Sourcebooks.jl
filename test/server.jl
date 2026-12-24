@@ -579,14 +579,17 @@ end
 
             parent = mktempdir()
             response = server_post(base * "/api/new", SERVER_TOKEN, Dict(
-                "folder" => "FreshPaused",
+                "folder" => "FreshLive",
                 "root" => parent,
             ))
             @test response.status == 201
             created = response_msgpack(response)["session"]
-            @test created["runner_status"] == "paused"
+            @test created["runner_status"] in ("starting", "hydrating", "ready")
             created_id = UUID(String(created["id"]))
-            @test state.sessions[created_id].worker === nothing
+            created_running = state.sessions[created_id]
+            @test Sourcebooks.wait_for_session_ready(created_running) === :ready
+            @test created_running.worker !== nothing
+            @test !created_running.payload["stale"]
             response = server_post(base * "/api/sessions/$(created["id"])/close",
                 SERVER_TOKEN)
             @test response.status == 200

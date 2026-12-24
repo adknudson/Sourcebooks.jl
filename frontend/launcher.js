@@ -324,7 +324,7 @@ function OpenProject({ onOpened, busy, setBusy, setError }) {
         />
         <button type="submit" disabled=${busy !== "" || !path.trim()}>Open project</button>
       </div>
-      <p class="hint">The directory must hold a Sourcebooks package with Project.toml. Projects open paused until you click Run code in the editor.</p>
+      <p class="hint">The directory must hold a Sourcebooks package with Project.toml. Opened projects start paused until you click Run code; new projects start running.</p>
     </form>
   `;
 }

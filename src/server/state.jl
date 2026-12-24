@@ -559,11 +559,12 @@ end
 """
     create_session!(state; folder, module_name, root)
 
-Create a new project in a folder inside the parent directory `root`, then open
-it. `folder` keeps the user's spelling. `module_name` names the Julia module;
-when it is empty, the backend builds one from `folder` with
-`normalize_module_name`. A new project starts with one calculation sheet,
-`sheet1.jl`. An existing folder is reused only when it is empty.
+Create a new project in a folder inside the parent directory `root`, open it,
+and start its worker so the starter cells evaluate. `folder` keeps the user's
+spelling. `module_name` names the Julia module; when it is empty, the backend
+builds one from `folder` with `normalize_module_name`. A new project starts
+with one calculation sheet, `sheet1.jl`. An existing folder is reused only
+when it is empty.
 """
 function create_session!(state::ServerState;
     folder::AbstractString,
@@ -592,7 +593,9 @@ function create_session!(state::ServerState;
         # the first evaluation already uses the workbook environment.
         new_project(path; name=module_name)
     end
-    return open_session!(state, path)
+    id, running = open_session!(state, path)
+    start_session!(state, id, running)
+    return id, running
 end
 
 """

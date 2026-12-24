@@ -73,7 +73,8 @@ runtime, and value summaries. They never return a full session snapshot.
 1. `open_session!` reads and analyzes the project on the server, loads the
    stored render snapshot when one matches, and builds an initial `Session`.
    Cells that match the snapshot show its output and every cell is marked
-   stale. A new session starts paused and starts no worker.
+   stale. An opened session starts paused and starts no worker. A newly
+   created project starts its worker immediately after opening.
 2. Opening a project that is already live returns the existing session. It
    does not pause or restart the running workspace.
 3. Clicking **Run code** sends `start_project`, which starts hydration. The
