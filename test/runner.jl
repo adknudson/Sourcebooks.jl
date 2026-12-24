@@ -41,6 +41,14 @@ end
     @test [summary.name for summary in summaries] == [:x]
     @test summaries[1].value_type === Int
 
+    SourcebooksRunner.evaluate_cell!(ws, uuid4(), "v = [1, 2]", path)
+    SourcebooksRunner.evaluate_cell!(ws, uuid4(), "m = [1 2; 3 4]", path)
+    SourcebooksRunner.evaluate_cell!(ws, uuid4(), "d = Dict(\"a\" => 1)", path)
+    container_summaries = SourcebooksRunner.workspace_value_summaries(ws, [:v, :m, :d])
+    @test [summary.value_type for summary in container_summaries] == Any[
+        Vector{Int}, Matrix{Int}, Dict{String,Int},
+    ]
+
     y_id = uuid4()
     second = SourcebooksRunner.evaluate_cell!(ws, y_id, "y = x + 1", path)
     @test second.output == 2

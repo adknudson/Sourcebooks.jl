@@ -74,6 +74,8 @@ function safe_type_supported(T)
         owner = Base.typename(T).module
         (owner === Core || owner === Base) || return false
         return all(safe_type_supported, T.parameters)
+    elseif !(T isa Type)
+        return isbits(T) || T isa Symbol
     end
     return false
 end
